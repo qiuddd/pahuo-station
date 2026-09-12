@@ -55,6 +55,8 @@ export default function SettingsPage() {
           ...(v.exchange_rate_mode === 'manual' && v.exchange_rate != null ? { exchange_rate: v.exchange_rate } : {}),
           ...(v.exchange_rate_mode === 'manual' && v.exchange_rate_usd != null ? { exchange_rate_usd: v.exchange_rate_usd } : {}),
           backup_keep_count: v.backup_keep_count,
+          backup_dir: v.backup_dir ?? '',
+          firecrawl_fallback_1688: v.firecrawl_fallback_1688,
         },
         { onSuccess: () => message.success('设置已保存'), onError: (e) => message.error(e.message) },
       )
@@ -185,7 +187,26 @@ export default function SettingsPage() {
             <Form.Item label="备份保留数量" name="backup_keep_count">
               <InputNumber min={1} max={100} style={{ width: 120 }} />
             </Form.Item>
+            <Form.Item
+              label="备份目录（可选）"
+              name="backup_dir"
+              tooltip="备份文件保存位置；留空使用程序默认的 data/backups 目录。填写本机任意文件夹的完整路径，如 D:\\爬货小站备份。"
+            >
+              <Input
+                placeholder="默认 data/backups"
+                style={{ width: 300 }}
+                allowClear
+              />
+            </Form.Item>
           </Space>
+          <Form.Item
+            label="1688 采集云端兜底"
+            name="firecrawl_fallback_1688"
+            valuePropName="checked"
+            tooltip="开启后，1688 本地浏览器采集失败或数据不完整时，自动用 Firecrawl 云端通道重试一次（消耗 Firecrawl 配额）。"
+          >
+            <Switch checkedChildren="开" unCheckedChildren="关" />
+          </Form.Item>
           <Form.Item label="汇率模式" name="exchange_rate_mode">
             <Radio.Group
               options={[
@@ -330,7 +351,13 @@ export default function SettingsPage() {
         }
       >
         <p style={{ color: '#888' }}>
-          每天首次启动程序会自动备份；备份数据位于 data/backups 目录，仅保留最近 {settings?.backup_keep_count ?? 10} 份。
+          每天首次启动程序会自动备份；当前备份目录为
+          {settings?.backup_dir ? (
+            <b> {settings.backup_dir}</b>
+          ) : (
+            <b> data/backups</b>
+          )}
+          （可在上方“备份目录”修改），仅保留最近 {settings?.backup_keep_count ?? 10} 份。
         </p>
         <Table
           className="dense-table" size="small" rowKey="name" pagination={false}

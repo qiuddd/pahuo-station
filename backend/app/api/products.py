@@ -1,7 +1,9 @@
 """商品 API（PRD #127）。"""
 from typing import Optional
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -70,6 +72,21 @@ def list_products(
                             has_override=has_override, unorganized=unorganized,
                             library=library,
                             sort=sort, page=page, page_size=page_size)
+
+
+@router.get("/export")
+def export_products(library: Optional[str] = None, db: Session = Depends(get_db)):
+    """一键导出商品库表格（xlsx，浏览器直接下载）。"""
+    from app.services.export_service import build_workbook
+    if library not in (None, "domestic", "overseas"):
+        raise HTTPException(400, "library 只能是 domestic / overseas")
+    buf, filename = build_workbook(db, library)
+    encoded = quote(filename)
+    return StreamingResponse(
+        buf,
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition":
+                 f"attachment; filename*=UTF-8''{encoded}"})
 
 
 @router.post("", status_code=201)

@@ -26,6 +26,8 @@ class SettingsIn(BaseModel):
     exchange_rate: Optional[float] = None         # manual 模式下 1 CNY = x AUD
     exchange_rate_usd: Optional[float] = None     # manual 模式下 1 CNY = x USD
     backup_keep_count: Optional[int] = None
+    backup_dir: Optional[str] = None              # 备份目录；空 = data/backups
+    firecrawl_fallback_1688: Optional[bool] = None  # 1688 Firecrawl 兜底开关
 
 
 @router.get("/settings")
@@ -42,6 +44,8 @@ def get_settings(db: Session = Depends(get_db)):
         "exchange_rate_date": s.exchange_rate_date,
         "exchange_rate_mode": s.exchange_rate_mode,
         "backup_keep_count": s.backup_keep_count,
+        "backup_dir": s.backup_dir,
+        "firecrawl_fallback_1688": getattr(s, "firecrawl_fallback_1688", True),
     }
 
 
@@ -247,5 +251,5 @@ def create_backup(db: Session = Depends(get_db)):
 
 
 @router.get("/backups")
-def list_backups():
-    return backup_service.list_backups()
+def list_backups(db: Session = Depends(get_db)):
+    return backup_service.list_backups(db)
