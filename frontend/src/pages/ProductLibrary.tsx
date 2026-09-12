@@ -4,8 +4,8 @@ import {
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import {
-  CaretRightOutlined, DeleteOutlined, ReloadOutlined, SearchOutlined, SlidersOutlined,
-  ThunderboltOutlined,
+  CaretRightOutlined, DeleteOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined,
+  SlidersOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import {
   useAutoPrice, useBulkUpdate, useCategories, useDeleteProduct, usePatchProduct,
@@ -263,7 +263,10 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       render: (_: unknown, row: Row) => {
         const u = row.product.source_url
         if (!u) return '-'
-        const label = row.product.source_platform === 'amazon' ? '亚马逊' : '1688'
+        const PLATFORM_LABELS: Record<string, string> = {
+          '1688': '1688', amazon: '亚马逊', ebay: 'eBay', manual: '手工',
+        }
+        const label = PLATFORM_LABELS[row.product.source_platform] ?? row.product.source_platform
         return (
           <Tooltip title={u}>
             <a href={u} target="_blank" rel="noreferrer">{label}</a>
@@ -304,6 +307,23 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'stock',
       width: 80,
       render: (_: unknown, row: Row) => (row.sku ? <StockTag status={row.sku.stock_status} stock={row.sku.source_stock} /> : '-'),
+    },
+    {
+      title: '销量',
+      key: 'sales',
+      width: 80,
+      onCell: rowSpanCell,
+      render: (_: unknown, row: Row) => {
+        if (!row.isFirst) return null
+        const t = row.product.sales_text
+        return t ? (
+          <Tooltip title={row.product.sales_count != null ? `约 ${row.product.sales_count.toLocaleString()} 件` : t}>
+            <span style={{ color: '#555' }}>{t}</span>
+          </Tooltip>
+        ) : (
+          <span style={{ color: '#bbb' }}>无</span>
+        )
+      },
     },
     {
       title: '货源价',
@@ -627,6 +647,12 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           重置
         </Button>
         <div style={{ flex: 1 }} />
+        <Button
+          icon={<DownloadOutlined />}
+          onClick={() => window.open(`/api/products/export?library=${library}`, '_blank')}
+        >
+          导出表格
+        </Button>
         <Button
           size="small"
           type={costDetailOpen ? 'primary' : 'default'}

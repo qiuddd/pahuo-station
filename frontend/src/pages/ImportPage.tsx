@@ -10,6 +10,7 @@ const ITEM_STATUS: Record<string, { color: string; text: string }> = {
   pending: { color: 'default', text: '等待中' },
   scraping: { color: 'processing', text: '采集中' },
   success: { color: 'success', text: '成功' },
+  partial: { color: 'warning', text: '数据不完整' },
   duplicate: { color: 'purple', text: '重复商品' },
   human_required: { color: 'warning', text: '需要人机验证' },
   failed: { color: 'error', text: '失败' },
@@ -40,7 +41,7 @@ export default function ImportPage() {
 
   const submit = async () => {
     if (!urlsText.trim()) {
-      message.warning('请先粘贴 1688 / 亚马逊商品链接（每行一个）')
+      message.warning('请先粘贴商品链接（每行一个，支持 1688 / 亚马逊 / eBay）')
       return
     }
     setSubmitting(true)
@@ -63,7 +64,7 @@ export default function ImportPage() {
   return (
     <div style={{ maxWidth: 1000, margin: '0 auto' }}>
       <Card
-        title="批量导入商品（1688 / 亚马逊，自动识别平台）"
+        title="批量导入商品（1688 / 亚马逊 / eBay，自动识别平台）"
         extra={
           <Tooltip title={usage?.period_end ? `额度周期至 ${new Date(usage.period_end).toLocaleDateString()}；海外商品走 Firecrawl 云端采集，额度用尽自动回退本地浏览器` : '海外商品走 Firecrawl 云端采集（未配置时走本地浏览器）'}>
             <Tag
@@ -82,7 +83,7 @@ export default function ImportPage() {
       >
         <Input.TextArea
           rows={6}
-          placeholder={'每行一个商品链接（自动识别 1688 / 亚马逊），例如：\nhttps://detail.1688.com/offer/xxxxxxxxx.html\nhttps://www.amazon.com/dp/B0XXXXXXXX\n1688 入商品库，亚马逊按 USD 汇率换算后入海外商品库'}
+          placeholder={'每行一个商品链接（自动识别 1688 / 亚马逊 / eBay），例如：\nhttps://detail.1688.com/offer/xxxxxxxxx.html\nhttps://www.amazon.com/dp/B0XXXXXXXX\nhttps://www.ebay.com/itm/xxxxxxxxxxxx\n1688 入国内商品库，亚马逊 / eBay 按汇率换算后入海外商品库'}
           value={urlsText}
           onChange={(e) => setUrlsText(e.target.value)}
           style={{ marginBottom: 12 }}
@@ -97,7 +98,7 @@ export default function ImportPage() {
             开始导入
           </Button>
           <span style={{ color: '#888' }}>
-            亚马逊优先 Firecrawl 云端采集（失败自动回退本地浏览器）；1688 走本地浏览器，如遇人机验证会暂停等待。多条链接每条间隔 10 秒限速采集。
+            亚马逊 / eBay 优先 Firecrawl 云端采集（失败自动回退本地浏览器）；1688 走本地浏览器（失败可自动云端兜底），如遇人机验证会暂停等待。多条链接每条间隔 10 秒限速采集。
           </span>
         </Space>
       </Card>

@@ -170,6 +170,8 @@ def serialize_product(db: Session, product: Product, rules, esettings,
         "shipping_addon_cents": shipping_addon,
         "source_currency": product.source_currency or "CNY",
         "source_video_url": product.source_video_url,
+        "sales_text": product.sales_text,
+        "sales_count": product.sales_count,
         "local_video_url": (f"/files/{product.local_video_path}"
                             if product.local_video_path else None),
         "work_title": product.work_title,

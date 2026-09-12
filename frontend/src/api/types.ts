@@ -95,6 +95,8 @@ export interface Product {
   source_currency: string
   source_video_url: string | null
   local_video_url: string | null
+  sales_text: string | null
+  sales_count: number | null
   work_title: string | null
   work_description: string | null
   notes: string | null
@@ -161,12 +163,14 @@ export interface AppSettings {
   exchange_rate_date: string | null
   exchange_rate_mode: 'auto' | 'manual'
   backup_keep_count: number
+  backup_dir: string | null
+  firecrawl_fallback_1688: boolean
 }
 
 export interface ImportJobItem {
   id: number
   source_url: string
-  status: 'pending' | 'scraping' | 'success' | 'duplicate' | 'human_required' | 'failed'
+  status: 'pending' | 'scraping' | 'success' | 'partial' | 'duplicate' | 'human_required' | 'failed'
   product_id: number | null
   product_code: string | null
   error_code: string | null

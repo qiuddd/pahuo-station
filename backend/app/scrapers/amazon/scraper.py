@@ -175,6 +175,28 @@ def _strip_tags(s: str) -> str:
     return _TAG_RE.sub("", s).replace("&nbsp;", " ").strip()
 
 
+_AMAZON_BOUGHT_RE = re.compile(
+    r"([\d.,]+\s*[Kk]?\+?)\s*bought\s+in\s+past\s+month", re.I)
+_AMAZON_RATINGS_RE = re.compile(
+    r"([\d.,]+)\s+(?:global\s+)?ratings", re.I)
+
+
+def _extract_sales(html: str) -> tuple[Optional[str], Optional[int]]:
+    """销量提取：'XK+ bought in past month'（月售）优先，其次评分人数。"""
+    from app.scrapers.common import parse_sales_count
+    if not html:
+        return None, None
+    m = _AMAZON_BOUGHT_RE.search(html)
+    if m:
+        n = m.group(1).strip().rstrip("+")
+        return f"月售 {m.group(1).strip()}", parse_sales_count(n)
+    m = _AMAZON_RATINGS_RE.search(html)
+    if m:
+        n = m.group(1).replace(",", "")
+        return f"评分 {m.group(1)}", parse_sales_count(n)
+    return None, None
+
+
 def _pick_video_url(html: str) -> Optional[str]:
     """从页面 HTML 里挑真实商品视频 mp4。
 
@@ -295,6 +317,8 @@ def _parse_static_html(html: str, url: str, asin: str) -> Optional[ScrapedProduc
                 if k and v and k not in attributes:
                     attributes[k] = v
 
+    sales_text, sales_count = _extract_sales(html)
+
     return ScrapedProduct(
         source_product_id=asin,
         url=url,
@@ -308,6 +332,8 @@ def _parse_static_html(html: str, url: str, asin: str) -> Optional[ScrapedProduc
         moq=1,
         shipping_fee_cents=0,
         video_url=video_url,
+        sales_text=sales_text,
+        sales_count=sales_count,
     )
 
 
@@ -452,6 +478,7 @@ async def _extract(page, url: str) -> ScrapedProduct:
         video_url = _pick_video_url(html)
 
     shop = ScrapedShop(company_name="Amazon")
+    sales_text, sales_count = _extract_sales(html)
 
     return ScrapedProduct(
         source_product_id=asin,
@@ -466,6 +493,8 @@ async def _extract(page, url: str) -> ScrapedProduct:
         moq=1,
         shipping_fee_cents=0,
         video_url=video_url,
+        sales_text=sales_text,
+        sales_count=sales_count,
     )
 
 

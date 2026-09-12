@@ -12,7 +12,7 @@ import ImportPage from './pages/ImportPage'
 import SettingsPage from './pages/SettingsPage'
 
 const MENU_ITEMS = [
-  { key: '/library', icon: <AppstoreOutlined />, label: '商品库' },
+  { key: '/library', icon: <AppstoreOutlined />, label: '国内商品库' },
   { key: '/overseas', icon: <GlobalOutlined />, label: '海外商品库' },
   { key: '/import', icon: <CloudDownloadOutlined />, label: '商品导入' },
   { key: '/settings', icon: <SettingOutlined />, label: '设置' },

@@ -12,12 +12,16 @@ from app.logging_setup import init_logging
 from app.models import (ImportJob, ImportJobItem, Product, ProductImage,
                         ProductSku, SourceSnapshot, Supplier)
 from app.scrapers.alibaba1688.parsers import extract_offer_id
+from app.scrapers.alibaba1688 import reliable as s1688_reliable
 from app.scrapers.alibaba1688 import scraper as s1688
 from app.scrapers import amazon as samazon
+from app.scrapers import ebay as sebays
 from app.scrapers.alibaba1688.parsers import ScrapeError
 from app.scrapers.amazon.scraper import ScrapeError as AmazonScrapeError
+from app.scrapers.ebay.scraper import ScrapeError as EbayScrapeError
 from app.scrapers.alibaba1688.browser import BrowserLaunchError as BrowserError1688
 from app.scrapers.amazon.browser import BrowserLaunchError as BrowserErrorAmazon
+from app.scrapers.ebay.browser import BrowserLaunchError as BrowserErrorEbay
 from app.services import code_service
 from app.services.product_service import DuplicateProductError, stock_status
 
@@ -37,12 +41,14 @@ def parse_urls(text: str) -> list[str]:
 
 
 def detect_platform(url: str) -> str:
-    """识别链接所属平台：1688 | amazon | unknown。"""
+    """识别链接所属平台：1688 | amazon | ebay | unknown。"""
     u = (url or "").lower()
     if "1688.com" in u:
         return "1688"
     if "amazon." in u:
         return "amazon"
+    if "ebay." in u:
+        return "ebay"
     return "unknown"
 
 
@@ -51,27 +57,52 @@ def _platform_product_id(platform: str, url: str) -> str | None:
         return extract_offer_id(url)
     if platform == "amazon":
         return samazon.extract_asin(url)
+    if platform == "ebay":
+        return sebays.extract_item_id(url)
     return None
 
 
-async def scrape_by_url(url: str):
-    """按平台分流到对应爬虫。"""
+SUPPORTED_PLATFORMS_TEXT = "1688 / 亚马逊 / eBay"
+
+
+def _allow_firecrawl_fallback(db: Session) -> bool:
+    """1688 本地采集失败后的 Firecrawl 兜底开关（设置页可关，默认开）。"""
+    try:
+        from app.services.pricing_service import get_settings_row
+        return bool(getattr(get_settings_row(db), "firecrawl_fallback_1688", True))
+    except Exception:  # noqa: BLE001
+        return True
+
+
+async def scrape_by_url(url: str, allow_firecrawl_fallback: bool = True):
+    """按平台分流到对应爬虫，统一返回 (商品, 快照, 缺失项清单)。
+
+    1688 走可靠采集（重试 + Firecrawl 兜底）；亚马逊/eBay 采集后
+    同样做完整性检查（缺什么标记什么，不静默标成功）。
+    """
     platform = detect_platform(url)
     if platform == "1688":
-        return await s1688.scrape_product(url)
+        return await s1688_reliable.scrape_product_reliable(
+            url, allow_firecrawl=allow_firecrawl_fallback)
     if platform == "amazon":
-        return await samazon.scrape_product(url)
-    raise ScrapeError("invalid_url", "无法识别链接平台（目前支持 1688 / 亚马逊）")
+        product, raw = await samazon.scrape_product(url)
+        return product, raw, s1688_reliable.check_completeness(product, platform)
+    if platform == "ebay":
+        product, raw = await sebays.scrape_product(url)
+        return product, raw, s1688_reliable.check_completeness(product, platform)
+    raise ScrapeError("invalid_url",
+                      f"无法识别链接平台（目前支持 {SUPPORTED_PLATFORMS_TEXT}）")
 
 
 def create_job(db: Session, urls_text: str) -> ImportJob:
     urls = parse_urls(urls_text)
     if not urls:
-        raise ValueError("请至少输入一个 1688 / 亚马逊商品链接")
+        raise ValueError(f"请至少输入一个商品链接（支持 {SUPPORTED_PLATFORMS_TEXT}）")
 
     unknown = [u for u in urls if detect_platform(u) == "unknown"]
     if unknown:
-        raise ValueError("存在无法识别的链接（目前支持 1688 / 亚马逊）：" + unknown[0])
+        raise ValueError(f"存在无法识别的链接（支持 {SUPPORTED_PLATFORMS_TEXT}）："
+                         + unknown[0])
 
     job = ImportJob(status="pending", total_count=len(urls))
     db.add(job)
@@ -79,7 +110,7 @@ def create_job(db: Session, urls_text: str) -> ImportJob:
 
     # 按平台分组查重
     existing_map: dict[tuple[str, str], Product] = {}
-    for platform in ("1688", "amazon"):
+    for platform in ("1688", "amazon", "ebay"):
         ids = [pid for pid in (_platform_product_id(platform, u) for u in urls
                                if detect_platform(u) == platform) if pid]
         if ids:
@@ -144,20 +175,24 @@ def save_product_from_scrape(db: Session, scraped, source_url: str) -> Product:
     if existing:
         raise DuplicateProductError(existing)
 
-    # 海外平台：原始价格按当前 USD 汇率换算为 CNY 分入库
+    # 海外平台：原始价格按当前汇率换算为 CNY 分入库（amazon/eBay 站点默认 USD）
     source_currency = "CNY"
     rate = None
-    if platform == "amazon":
-        source_currency = "USD"
-        from app.services.exchange_rate_service import get_usd_rate
-        rate = get_usd_rate(db)
-        if not rate or rate <= 0:
-            raise ValueError("USD 汇率未配置，请先在设置页配置汇率后重试")
+    if platform in ("amazon", "ebay"):
+        source_currency = getattr(scraped, "source_currency", None) or "USD"
+        if source_currency != "CNY":
+            from app.services.exchange_rate_service import get_usd_rate
+            rate = get_usd_rate(db)
+            if not rate or rate <= 0:
+                raise ValueError("USD 汇率未配置，请先在设置页配置汇率后重试")
 
-        def to_cny_cents(usd_cents):
-            if usd_cents is None:
-                return None
-            return round(usd_cents / rate)
+            def to_cny_cents(fx_cents):
+                if fx_cents is None:
+                    return None
+                return round(fx_cents / rate)
+        else:
+            def to_cny_cents(cents):
+                return cents
     else:
         def to_cny_cents(cents):
             return cents
@@ -179,6 +214,8 @@ def save_product_from_scrape(db: Session, scraped, source_url: str) -> Product:
         source_shipping_fee_cents=scraped.shipping_fee_cents,
         source_currency=source_currency,
         source_video_url=scraped.video_url,
+        sales_text=getattr(scraped, "sales_text", None),
+        sales_count=getattr(scraped, "sales_count", None),
         work_title=scraped.title,      # 初始化 work = source（PRD #14）
         work_description=scraped.description,
         supplier_id=supplier.id if supplier else None,
@@ -250,7 +287,7 @@ class ImportRunner:
 
             try:
                 await self._process_items(db, job)
-            except (BrowserError1688, BrowserErrorAmazon) as e:
+            except (BrowserError1688, BrowserErrorAmazon, BrowserErrorEbay) as e:
                 job.status = "failed"
                 job.current_stage = str(e)
                 for it in job.items:
@@ -289,6 +326,7 @@ class ImportRunner:
 
             scraped = None
             raw = None
+            missing_fields: list[str] = []
             job.current_title = None
             db.commit()
             attempts = 0
@@ -297,12 +335,15 @@ class ImportRunner:
                 try:
                     item.status = "scraping"
                     db.commit()
-                    scraped, raw = await scrape_by_url(item.source_url)
+                    allow_fb = _allow_firecrawl_fallback(db)
+                    scraped, raw, missing_fields = await scrape_by_url(
+                        item.source_url, allow_firecrawl_fallback=allow_fb)
                     job.current_title = scraped.title
                     db.commit()
                     break
                 except (s1688.HumanVerificationRequired,
-                        samazon.HumanVerificationRequired):
+                        samazon.HumanVerificationRequired,
+                        sebays.HumanVerificationRequired):
                     platform = detect_platform(item.source_url)
                     item.status = "human_required"
                     item.error_code = "human_verification"
@@ -314,9 +355,9 @@ class ImportRunner:
                     await self.resume_event.wait()
                     job.status = "running"
                     db.commit()
-                except (BrowserError1688, BrowserErrorAmazon):
+                except (BrowserError1688, BrowserErrorAmazon, BrowserErrorEbay):
                     raise  # 浏览器不可用，中止整批任务
-                except (ScrapeError, AmazonScrapeError) as e:
+                except (ScrapeError, AmazonScrapeError, EbayScrapeError) as e:
                     # 单个商品失败不能中止整批任务（PRD #48）
                     item.status = "failed"
                     item.error_code = e.code
@@ -380,15 +421,21 @@ class ImportRunner:
                         product.local_video_path = local_video
                         db.commit()
                 save_snapshot(db, product, raw)
-                item.status = "success"
                 item.product_id = product.id
                 item.error_code = None
-                item.error_message = None
+                if missing_fields:
+                    # 数据不完整：商品照常入库，但任务明细明确标注缺什么
+                    item.status = "partial"
+                    item.error_code = "incomplete_data"
+                    item.error_message = f"数据不完整，缺失：{'、'.join(missing_fields)}"
+                else:
+                    item.status = "success"
+                    item.error_message = None
                 job.success_count += 1
             except DuplicateProductError as dup:
                 item.status = "duplicate"
                 item.product_id = dup.product.id
-                item.error_message = "该 1688 商品已经存在于商品库"
+                item.error_message = "该商品已经存在于商品库"
             except Exception as e:  # noqa: BLE001
                 logger.exception("商品入库失败：%s", item.source_url)
                 item.status = "failed"

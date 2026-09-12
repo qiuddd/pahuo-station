@@ -68,6 +68,9 @@ class Product(TimestampMixin, Base):
     source_currency: Mapped[Optional[str]] = mapped_column(Text, default="CNY")  # 采集源货币（amazon=USD）
     source_video_url: Mapped[Optional[str]] = mapped_column(Text)
     local_video_path: Mapped[Optional[str]] = mapped_column(Text)
+    # 销量（有则展示；sales_text 为平台原始文案，sales_count 为解析出的数字）
+    sales_text: Mapped[Optional[str]] = mapped_column(Text)
+    sales_count: Mapped[Optional[int]] = mapped_column(Integer)
 
     # 工作数据（work_*，人工整理，重新采集时绝不覆盖）
     work_title: Mapped[Optional[str]] = mapped_column(Text)

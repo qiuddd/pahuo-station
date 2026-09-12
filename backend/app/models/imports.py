@@ -11,7 +11,7 @@ from app.models.catalog import Product
 
 JOB_STATUSES = ("pending", "running", "paused_for_human",
                 "completed", "completed_with_errors", "failed")
-ITEM_STATUSES = ("pending", "scraping", "success",
+ITEM_STATUSES = ("pending", "scraping", "success", "partial",
                  "duplicate", "human_required", "failed")
 
 

@@ -11,6 +11,7 @@ from app.api import categories, images, import_jobs, products, settings_api, sku
 from app.config import DATA_DIR, ensure_dirs
 from app.db import Base, SessionLocal, engine
 from app.logging_setup import init_logging
+from app.migrations import run_migrations
 from app.services.backup_service import auto_backup_on_startup
 from app.services.exchange_rate_service import refresh_exchange_rate_async
 from app.services.settings_service import ensure_defaults
@@ -24,6 +25,7 @@ logger = init_logging()
 async def lifespan(app: FastAPI):
     ensure_dirs()
     Base.metadata.create_all(engine)
+    run_migrations()
     with SessionLocal() as db:
         ensure_defaults(db)
         try:
@@ -35,8 +37,10 @@ async def lifespan(app: FastAPI):
     yield
     from app.scrapers.alibaba1688 import browser
     from app.scrapers.amazon import browser as amazon_browser
+    from app.scrapers.ebay import browser as ebay_browser
     await browser.close_browser()
     await amazon_browser.close_browser()
+    await ebay_browser.close_browser()
 
 
 app = FastAPI(title="爬货小站", version="0.1.0", lifespan=lifespan)
