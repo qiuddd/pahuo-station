@@ -73,3 +73,4 @@ class AppSettings(TimestampMixin, Base):
     backup_keep_count: Mapped[int] = mapped_column(Integer, default=10)
     backup_dir: Mapped[Optional[str]] = mapped_column(Text)  # 备份目录；空 = data/backups
     firecrawl_fallback_1688: Mapped[bool] = mapped_column(Boolean, default=True)  # 1688 本地失败后用 Firecrawl 兜底（消耗配额）
+    skip_1688_human_verification: Mapped[bool] = mapped_column(Boolean, default=False)  # 跳过人工验证弹窗，直接走云端（风控拉黑浏览器时自动置真）

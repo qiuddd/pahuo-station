@@ -101,11 +101,15 @@ def _better(a: ScrapedProduct | None, b: ScrapedProduct | None) -> ScrapedProduc
 async def scrape_product_reliable(
         url: str, allow_firecrawl: bool = True,
         local_attempts: int = 2,
+        allow_human_popup: bool = True,
 ) -> tuple[ScrapedProduct, dict, list[str]]:
     """可靠采集入口。返回 (商品数据, 原始快照, 缺失项清单)。
 
     流程：本地尝试 N 次（含完整性择优）→ 仍失败/不完整时
     Firecrawl 兜底一次（allow_firecrawl 且已配置）→ 全败抛最后一个异常。
+
+    allow_human_popup=False 时（验证环境已被风控拉黑的场景），
+    人机验证不再弹窗转人工，而是记为失败继续走云端兜底。
     """
     last_error: Exception | None = None
     best: ScrapedProduct | None = None
@@ -122,8 +126,11 @@ async def scrape_product_reliable(
                 return best, best_raw or {}, []
             logger.info("第 %s 次采集不完整（缺 %s）：%s",
                         attempt, "、".join(missing), url)
-        except s1688.HumanVerificationRequired:
-            raise  # 人机验证交给上层人工接管流程，不做自动重试
+        except s1688.HumanVerificationRequired as e:
+            if allow_human_popup:
+                raise  # 人机验证交给上层人工接管流程，不做自动重试
+            last_error = e
+            logger.warning("人工验证被风控拒绝（%s），转云端通道：%s", e, url)
         except ScrapeError as e:
             last_error = e
             if getattr(e, "raw", None):

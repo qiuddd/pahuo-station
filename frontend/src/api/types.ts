@@ -166,6 +166,7 @@ export interface AppSettings {
   backup_keep_count: number
   backup_dir: string | null
   firecrawl_fallback_1688: boolean
+  skip_1688_human_verification: boolean
 }
 
 export interface ImportJobItem {

@@ -16,6 +16,7 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("products", "sales_count", "INTEGER"),
     ("app_settings", "backup_dir", "TEXT"),
     ("app_settings", "firecrawl_fallback_1688", "BOOLEAN DEFAULT 1"),
+    ("app_settings", "skip_1688_human_verification", "BOOLEAN DEFAULT 0"),
     ("categories", "code_prefix", "TEXT"),
 ]
 
@@ -42,9 +43,10 @@ def _needs_skus_rebuild(conn) -> bool:
 
 
 def _rebuild_table(conn, table_name: str) -> None:
-    """按当前模型定义重建表（去掉旧的列级唯一约束）。"""
+    """按当前模型定义重建表（去掉旧的列级唯一约束/修复悬空外键）。"""
     from sqlalchemy.schema import CreateTable
 
+    import app.models  # noqa: F401  确保全部模型注册进 metadata
     from app.db import Base
     table = Base.metadata.tables[table_name]
     ddl = str(CreateTable(table).compile(bind=engine))
@@ -57,7 +59,22 @@ def _rebuild_table(conn, table_name: str) -> None:
         f"INSERT INTO {table_name} ({col_list}) "
         f"SELECT {col_list} FROM {table_name}_old"))
     conn.execute(text(f"DROP TABLE {table_name}_old"))
-    logger.info("迁移：%s 表已重建（唯一约束改为组合唯一）", table_name)
+    logger.info("迁移：%s 表已重建", table_name)
+
+
+def _dangling_fk_tables(conn) -> list[str]:
+    """外键仍指向 products_old 的子表（表重建改名的历史遗留）。"""
+    out = []
+    for t in ("product_skus", "product_images", "product_rule_overrides",
+              "import_job_items", "source_snapshots"):
+        try:
+            fks = conn.execute(text(f"PRAGMA foreign_key_list({t})")).fetchall()
+        except Exception:  # noqa: BLE001
+            continue
+        # fk 行: (id, seq, table, from, to, on_update, on_delete, match)
+        if any(fk[2] == "products_old" for fk in fks):
+            out.append(t)
+    return out
 
 
 def run_migrations() -> None:
@@ -65,7 +82,8 @@ def run_migrations() -> None:
     # 关外键是必须的——否则 DROP 旧表会级联删除子表数据
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         rebuild = _needs_products_rebuild(conn) or _needs_skus_rebuild(conn)
-        if rebuild:
+        dangling = _dangling_fk_tables(conn)
+        if rebuild or dangling:
             conn.execute(text("PRAGMA foreign_keys=OFF"))
         for table, column, ddl in MIGRATIONS:
             cols = conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
@@ -77,5 +95,9 @@ def run_migrations() -> None:
             _rebuild_table(conn, "products")
         if _needs_skus_rebuild(conn):
             _rebuild_table(conn, "product_skus")
-        if rebuild:
+        # 修复指向 products_old 的悬空外键（重建子表，数据保留）
+        for t in dangling:
+            _rebuild_table(conn, t)
+            logger.info("迁移：%s 外键已修复（products_old → products）", t)
+        if rebuild or dangling:
             conn.execute(text("PRAGMA foreign_keys=ON"))

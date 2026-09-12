@@ -126,6 +126,9 @@ cd backend ; python -m pytest
 | eBay 导入没详情图 | 多数 eBay 描述是纯文本，无图属正常（完整性检查已按平台适配，不标缺失） |
 | Firecrawl 剩余次数变橙 | 免费档 1000 次/月已接近用完；等下月刷新或在 firecrawl.dev 升级；未配置 key 时检查 `data/firecrawl_key.txt`（一行纯 key） |
 | 1688 解析全失败 / 标题乱 | 大概率页面结构又变了：跑 `diag_1688_sample.py <链接>` 采样，对照 `data/raw/failed-*/` 更新 parsers 与测试 fixture |
+| 滑块怎么拖都提示「验证失败」 | 浏览器环境已被 1688 风控拉黑（拖对了也失败）。在设置页打开「跳过 1688 人工验证」，采集改走 Firecrawl 云端通道 |
+| 1688 云端采集缺主图/规格图 | 页面版本差异：SKU 容器外壳可能是 `skuModel`（非 `skuSelectorBizModel`），主图/运费在同级节点。解析器已兼容（`extract_sku_container_from_html` + `parse_selector_fields_from_html`）；若又出现，用快照复现并更新 parser |
+| 导入任务一直「采集中」不动 | 重启服务会杀掉正在跑的采集任务（数据库仍记 running 但无进程执行）。对卡住的条目点「重试」即可重新拉起 |
 | 图片破图 | 1688 规格图有防盗链，必须走本地落盘 `/files/`；详情抽屉里点「补下载缺失图片」 |
 | 价格显示异常 / 换算不对 | 确认汇率方向：外币 = CNY × rate（乘法）；设置页切手动汇率后分别填 AUD/USD |
 | 库存/价格改了没保存 | 价格单元格失焦后才提交；详情抽屉内改动即时保存，注意看右上角提示 |

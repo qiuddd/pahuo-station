@@ -173,6 +173,60 @@ _SCRIPT_JSON_RE = re.compile(
     r"<script(?:\s[^>]*)?>\s*(\{.{500,}?\})\s*</script>", re.S)
 
 
+def _balanced_object(text: str, start: int) -> Optional[str]:
+    """从 text[start]（应为 '{'）起取配对的完整 JSON 对象文本（考虑字符串与转义）。"""
+    if start >= len(text) or text[start] != "{":
+        return None
+    depth = 0
+    in_str = False
+    esc = False
+    for i in range(start, len(text)):
+        c = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        else:
+            if c == '"':
+                in_str = True
+            elif c == "{":
+                depth += 1
+            elif c == "}":
+                depth -= 1
+                if depth == 0:
+                    return text[start:i + 1]
+    return None
+
+
+def extract_sku_container_from_html(html: str) -> Optional[dict]:
+    """从页面 HTML 文本中直接提取 SKU 容器（兼容 skuModel / skuSelectorBizModel 等）。
+
+    不少页面的内嵌 JSON 嵌在 JS 赋值里（非纯 JSON script 块），
+    正则提取会截断，故按「键名定位 + 平衡括号取完整对象」精确提取。
+    """
+    if not html:
+        return None
+    for key in ("skuSelectorBizModel", "skuModel", "skuSelectorModel"):
+        for m in re.finditer(rf'"{key}"\s*:', html):
+            brace = html.find("{", m.end())
+            if brace < 0 or brace - m.end() > 20:
+                continue
+            blob = _balanced_object(html, brace)
+            if not blob:
+                continue
+            try:
+                data = json.loads(blob)
+            except Exception:
+                continue
+            if isinstance(data, dict) and ("skuProps" in data
+                                          or "skuInfoMap" in data):
+                return data
+    return None
+
+
 def extract_embedded_json(html: str, min_size: int = 1000) -> list[dict]:
     """提取页面内联 <script> 中的大 JSON 对象（1688 新版页面数据载体）。
 
@@ -461,6 +515,38 @@ def _extract_sku_selector(raw: dict) -> Optional[dict]:
     return biz if isinstance(biz, dict) else None
 
 
+# SKU 数据可能的外壳键名（页面结构多变，2026-09 实测两种都存在）
+_SELECTOR_KEYS = ("skuSelectorBizModel", "skuModel", "skuSelectorModel")
+
+
+def _find_sku_container(obj: Any, depth: int = 0) -> Optional[dict]:
+    """深度搜索含 skuProps + skuInfoMap 的容器（兼容 skuModel 等变体外壳）。
+
+    Firecrawl 通道无 XHR，只能从页面内嵌 JSON 找；不同页面版本外壳名不同
+    （skuSelectorBizModel / skuModel），但内部的 skuProps/skuInfoMap 结构一致。
+    """
+    if depth > 12:
+        return None
+    if isinstance(obj, dict):
+        for key in _SELECTOR_KEYS:
+            v = obj.get(key)
+            if isinstance(v, dict) and ("skuProps" in v or "skuInfoMap" in v):
+                return v
+        # 没有标准外壳时，接受任一同时含 skuProps 与 skuInfoMap 的 dict
+        if "skuProps" in obj and ("skuInfoMap" in obj or "originalSkuInfoMap" in obj):
+            return obj
+        for v in obj.values():
+            found = _find_sku_container(v, depth + 1)
+            if found is not None:
+                return found
+    elif isinstance(obj, list):
+        for v in obj[:40]:
+            found = _find_sku_container(v, depth + 1)
+            if found is not None:
+                return found
+    return None
+
+
 def _build_prop_image_map(biz: dict) -> dict[str, str]:
     """skuProps[].value[]: {name, imageUrl} → 归一化规格名 → 规格图 URL。
 
@@ -575,46 +661,176 @@ def _parse_skus_from_selector(biz: dict) -> list[ScrapedSku]:
     return skus
 
 
+def _extract_json_value(html: str, key: str) -> Any:
+    """按字段名从整页 HTML 提取其 JSON 值（对象/数组/标量）。
+
+    新版页面里 mainImageList / freightInfo 等常与 SKU 容器并列在外层，
+    容器内搜不到，必须按字段名整页取值。
+    """
+    if not html:
+        return None
+    for m in re.finditer(rf'"{re.escape(key)}"\s*:\s*', html):
+        i = m.end()
+        if i >= len(html):
+            continue
+        ch = html[i]
+        if ch in "[{":
+            close = "]" if ch == "[" else "}"
+            blob = _balanced_object(html, i) if ch == "{" else _balanced_array(html, i)
+            if not blob:
+                continue
+            try:
+                return json.loads(blob)
+            except Exception:
+                continue
+        # 标量：字符串 / 数字 / 布尔 / null
+        mm = re.match(r'("(?:[^"\\]|\\.)*"|[\d.]+|true|false|null)', html[i:])
+        if not mm:
+            continue
+        raw_val = mm.group(1)
+        try:
+            return json.loads(raw_val)
+        except Exception:
+            continue
+    return None
+
+
+def _balanced_array(text: str, start: int) -> Optional[str]:
+    """从 text[start]（应为 '['）起取配对的完整 JSON 数组文本。"""
+    if start >= len(text) or text[start] != "[":
+        return None
+    depth = 0
+    in_str = False
+    esc = False
+    for i in range(start, len(text)):
+        c = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif c == "\\":
+                esc = True
+            elif c == '"':
+                in_str = False
+        else:
+            if c == '"':
+                in_str = True
+            elif c == "[":
+                depth += 1
+            elif c == "]":
+                depth -= 1
+                if depth == 0:
+                    return text[start:i + 1]
+    return None
+
+
+def parse_selector_fields_from_html(html: str) -> dict:
+    """从整页 HTML 补齐 SKU 容器外的字段（主图 / 运费 / 店铺 / 属性 / 起订量）。"""
+    out: dict = {}
+    if not html:
+        return out
+
+    raw_imgs = _extract_json_value(html, "mainImageList")
+    imgs: list[str] = []
+    if isinstance(raw_imgs, list):
+        for item in raw_imgs:
+            if isinstance(item, dict):
+                u = normalize_url(item.get("fullPathImageURI")
+                                  or item.get("imageURI") or "")
+                if is_image_url(u) and u not in imgs:
+                    imgs.append(u)
+    if imgs:
+        out["main_images"] = imgs
+
+    freight = _extract_json_value(html, "freightInfo")
+    if isinstance(freight, dict) and freight.get("totalCost") is not None:
+        cents = parse_price_to_cents(freight["totalCost"])
+        if cents is not None:
+            out["shipping_fee_cents"] = cents
+        if freight.get("sellerUserId"):
+            out["supplier_id"] = str(freight["sellerUserId"])
+
+    seller = _extract_json_value(html, "sellerLoginId")
+    if isinstance(seller, str) and seller.strip():
+        out["shop_name"] = clean_text(seller)
+    elif not out.get("supplier_id"):
+        uid = _extract_json_value(html, "sellerUserId")
+        if uid:
+            out["supplier_id"] = str(uid)
+
+    sell_info = _extract_json_value(html, "offerIDatacenterSellInfo")
+    if isinstance(sell_info, dict):
+        attrs: dict = {}
+        for k, v in sell_info.items():
+            if k in ATTR_SKIP_KEYS:
+                continue
+            name, value = clean_text(k), clean_text(v)
+            if name and value and name not in attrs:
+                attrs[name] = value
+        if attrs:
+            out["attributes"] = attrs
+
+    begin = _extract_json_value(html, "beginAmount")
+    if begin is not None:
+        try:
+            out["moq"] = int(float(str(begin)))
+        except ValueError:
+            pass
+    return out
+
+
 def _parse_selector_data(biz: dict) -> dict:
-    """从 skuSelectorBizModel 提取主图 / 店铺 / 属性 / 起订量。"""
+    """从 SKU 容器提取主图 / 店铺 / 属性 / 起订量 / 运费。
+
+    容器外壳名随页面版本变化（skuSelectorBizModel / skuModel…），
+    字段位置也随之不同，因此用「按键名深搜」而非固定路径取值。
+    """
     out: dict = {}
     model = biz.get("skuSelectorModel") or {}
     trade = model.get("tradeModel") or {}
 
+    # 主图：mainImageList（可能在容器根上，也可能在 skuSelectorModel 里）
     imgs: list[str] = []
-    for item in model.get("mainImageList") or []:
-        if isinstance(item, dict):
-            u = normalize_url(item.get("fullPathImageURI") or "")
-            if is_image_url(u) and u not in imgs:
-                imgs.append(u)
+    raw_list = find_first(biz, ("mainImageList",)) or []
+    if isinstance(raw_list, list):
+        for item in raw_list:
+            if isinstance(item, dict):
+                u = normalize_url(item.get("fullPathImageURI")
+                                  or item.get("imageURI") or "")
+                if is_image_url(u) and u not in imgs:
+                    imgs.append(u)
     if imgs:
         out["main_images"] = imgs
 
-    seller = clean_text(model.get("sellerLoginId"))
+    seller = find_first(biz, ("sellerLoginId", "shopName", "storeName"))
+    seller = clean_text(seller) if isinstance(seller, str) else None
     if seller:
         out["shop_name"] = seller
-    freight = model.get("freightInfo") or {}
-    seller_uid = freight.get("sellerUserId")
-    if seller_uid:
-        out["supplier_id"] = str(seller_uid)
-    total_cost = freight.get("totalCost")
-    if total_cost is not None:
-        cents = parse_price_to_cents(total_cost)
-        if cents is not None:
-            out["shipping_fee_cents"] = cents
+    supplier_id = find_first(biz, ("sellerUserId", "memberId", "supplierId"))
+    if supplier_id:
+        out["supplier_id"] = str(supplier_id)
 
-    sell_info = trade.get("offerIDatacenterSellInfo") or {}
-    attrs: dict = {}
-    for k, v in sell_info.items():
-        if k in ATTR_SKIP_KEYS:
-            continue
-        name, value = clean_text(k), clean_text(v)
-        if name and value and name not in attrs:
-            attrs[name] = value
-    if attrs:
-        out["attributes"] = attrs
+    # 运费：freightInfo.totalCost（各版本 freightInfo 位置不同，深搜）
+    freight = find_first(biz, ("freightInfo",))
+    if isinstance(freight, dict):
+        total_cost = freight.get("totalCost")
+        if total_cost is not None:
+            cents = parse_price_to_cents(total_cost)
+            if cents is not None:
+                out["shipping_fee_cents"] = cents
 
-    begin = trade.get("beginAmount")
+    sell_info = find_first(biz, ("offerIDatacenterSellInfo",))
+    if isinstance(sell_info, dict):
+        attrs: dict = {}
+        for k, v in sell_info.items():
+            if k in ATTR_SKIP_KEYS:
+                continue
+            name, value = clean_text(k), clean_text(v)
+            if name and value and name not in attrs:
+                attrs[name] = value
+        if attrs:
+            out["attributes"] = attrs
+
+    begin = find_first(biz, ("beginAmount",))
     if begin is not None:
         try:
             out["moq"] = int(str(begin))
@@ -647,14 +863,17 @@ def parse_product(raw: dict, url: str) -> ScrapedProduct:
 
     # 结构化 SKU 选择器数据（最可靠的一手来源）
     biz = _extract_sku_selector(raw)
-    if biz is None and embedded:
-        # Firecrawl 兜底通道：无 XHR，从内嵌 JSON 深搜 skuSelectorBizModel
-        for d in _walk(embedded):
-            if isinstance(d, dict) and "skuSelectorBizModel" in d \
-                    and isinstance(d["skuSelectorBizModel"], dict):
-                biz = d["skuSelectorBizModel"]
-                break
+    if biz is None:
+        # XHR 未捕获（Firecrawl 通道）或外壳名变化：先按平衡括号从 HTML 精确取，
+        # 再退化为内嵌 JSON / globals 深度搜索
+        biz = extract_sku_container_from_html(html) \
+            or _find_sku_container(embedded) or _find_sku_container(globals_data) \
+            or _find_sku_container(blobs)
     sel = _parse_selector_data(biz) if biz else {}
+    # 补齐 SKU 容器外的字段（新版页面主图/运费等在容器同级，容器内搜不到）
+    if html:
+        for k, v in parse_selector_fields_from_html(html).items():
+            sel.setdefault(k, v)
 
     # 标题：document <title> > 内嵌 JSON offerTitle/subject > XHR currentOffer.title
     # > DOM（DOM 选择器易命中店铺模块杂值，仅兜底）> 深度搜索

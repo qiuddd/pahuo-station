@@ -58,6 +58,7 @@ export default function SettingsPage() {
           backup_keep_count: v.backup_keep_count,
           backup_dir: v.backup_dir ?? '',
           firecrawl_fallback_1688: v.firecrawl_fallback_1688,
+          skip_1688_human_verification: v.skip_1688_human_verification,
         },
         { onSuccess: () => message.success('设置已保存'), onError: (e) => message.error(e.message) },
       )
@@ -205,6 +206,14 @@ export default function SettingsPage() {
             name="firecrawl_fallback_1688"
             valuePropName="checked"
             tooltip="开启后，1688 本地浏览器采集失败或数据不完整时，自动用 Firecrawl 云端通道重试一次（消耗 Firecrawl 配额）。"
+          >
+            <Switch checkedChildren="开" unCheckedChildren="关" />
+          </Form.Item>
+          <Form.Item
+            label="跳过 1688 人工验证"
+            name="skip_1688_human_verification"
+            valuePropName="checked"
+            tooltip="开启后 1688 采集不再弹出验证窗口等到您手动验证，直接走 Firecrawl 云端通道。当系统连续两次人工验证失败（浏览器环境被风控拉黑）时会自动打开。滑块一直提示验证失败时可保持开启。"
           >
             <Switch checkedChildren="开" unCheckedChildren="关" />
           </Form.Item>

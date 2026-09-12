@@ -253,6 +253,22 @@ async def _fetch_mobile_detail_url(context, offer_id: str) -> Optional[str]:
     return None
 
 
+# 风控/未登录时 1688 会把页面重定向到首页，标题特征（2026-09-13 实测）
+_HOME_TITLE_MARKERS = ("阿里1688首页", "1688首页", "阿里巴巴 - 全球领先的", "阿里巴巴官网")
+
+
+def _check_home_redirect(document_title: str | None) -> None:
+    """页面标题是 1688 首页 → 视为风控重定向，转人工验证。
+
+    否则会把首页 HTML 误解析成商品（脏数据"阿里1688首页"入库）。
+    """
+    if not document_title:
+        return
+    if any(k in document_title for k in _HOME_TITLE_MARKERS):
+        raise HumanVerificationRequired(
+            "1688 把页面重定向到了首页（风控/登录失效），请在弹出的浏览器中完成验证后点「继续」")
+
+
 async def scrape_product(url: str) -> tuple[ScrapedProduct, dict]:
     """采集单个商品。返回 (结果, 原始快照 raw)。
 
@@ -302,6 +318,8 @@ async def scrape_product(url: str) -> tuple[ScrapedProduct, dict]:
             document_title = await page.title()
         except Exception:
             document_title = None
+        # 解析前最后一道检查：被重定向到首页 = 验证未通过
+        _check_home_redirect(document_title)
         try:
             html_content = await page.content()
         except Exception:

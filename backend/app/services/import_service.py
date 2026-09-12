@@ -74,7 +74,31 @@ def _allow_firecrawl_fallback(db: Session) -> bool:
         return True
 
 
-async def scrape_by_url(url: str, allow_firecrawl_fallback: bool = True):
+def _skip_human_popup(db: Session) -> bool:
+    """是否跳过人工验证弹窗直接走云端（风控拉黑浏览器时由系统置真，设置页可改）。"""
+    try:
+        from app.services.pricing_service import get_settings_row
+        return bool(getattr(get_settings_row(db),
+                            "skip_1688_human_verification", False))
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _mark_human_blacklisted(db: Session) -> None:
+    """人工验证反复失败 → 记住该状态，后续商品不再弹窗等验证。"""
+    try:
+        from app.services.pricing_service import get_settings_row
+        row = get_settings_row(db)
+        if row is not None and not getattr(row, "skip_1688_human_verification", False):
+            row.skip_1688_human_verification = True
+            db.commit()
+            logger.warning("1688 人工验证反复失败，已自动切换为云端采集（可在设置页改回）")
+    except Exception:  # noqa: BLE001
+        logger.warning("记录人工验证失败状态失败", exc_info=True)
+
+
+async def scrape_by_url(url: str, allow_firecrawl_fallback: bool = True,
+                        allow_human_popup: bool = True):
     """按平台分流到对应爬虫，统一返回 (商品, 快照, 缺失项清单)。
 
     1688 走可靠采集（重试 + Firecrawl 兜底）；亚马逊/eBay 采集后
@@ -83,7 +107,8 @@ async def scrape_by_url(url: str, allow_firecrawl_fallback: bool = True):
     platform = detect_platform(url)
     if platform == "1688":
         return await s1688_reliable.scrape_product_reliable(
-            url, allow_firecrawl=allow_firecrawl_fallback)
+            url, allow_firecrawl=allow_firecrawl_fallback,
+            allow_human_popup=allow_human_popup)
     if platform == "amazon":
         product, raw = await samazon.scrape_product(url)
         return product, raw, s1688_reliable.check_completeness(product, platform)
@@ -328,34 +353,48 @@ class ImportRunner:
             scraped = None
             raw = None
             missing_fields: list[str] = []
+            human_fails = 0
             job.current_title = None
             db.commit()
             attempts = 0
-            while attempts < 3:
+            while attempts < 4:
                 attempts += 1
                 try:
                     item.status = "scraping"
                     db.commit()
                     allow_fb = _allow_firecrawl_fallback(db)
+                    # 已判定浏览器被风控拉黑 → 不再弹窗等验证，直接走云端通道
+                    allow_popup = (not _skip_human_popup(db)) and human_fails < 2
                     scraped, raw, missing_fields = await scrape_by_url(
-                        item.source_url, allow_firecrawl_fallback=allow_fb)
+                        item.source_url, allow_firecrawl_fallback=allow_fb,
+                        allow_human_popup=allow_popup)
                     job.current_title = scraped.title
                     db.commit()
                     break
                 except (s1688.HumanVerificationRequired,
                         samazon.HumanVerificationRequired,
                         sebays.HumanVerificationRequired):
+                    human_fails += 1
                     platform = detect_platform(item.source_url)
-                    item.status = "human_required"
+                    if human_fails < 2:
+                        item.status = "human_required"
+                        item.error_code = "human_verification"
+                        item.error_message = (
+                            f"{platform} 需要人工验证，请在打开的浏览器中完成验证后点击“继续”")
+                        job.status = "paused_for_human"
+                        job.current_stage = "等待人工验证"
+                        db.commit()
+                        self.resume_event.clear()
+                        await self.resume_event.wait()
+                        job.status = "running"
+                        db.commit()
+                        continue
+                    # 第二次验证仍失败：判定浏览器被风控拉黑（持久化），转云端兜底
+                    _mark_human_blacklisted(db)
                     item.error_code = "human_verification"
-                    item.error_message = f"{platform} 需要人工验证，请在打开的浏览器中完成验证后点击“继续”"
-                    job.status = "paused_for_human"
-                    job.current_stage = "等待人工验证"
+                    item.error_message = "人工验证未通过，改用云端采集"
                     db.commit()
-                    self.resume_event.clear()
-                    await self.resume_event.wait()
-                    job.status = "running"
-                    db.commit()
+                    continue
                 except (BrowserError1688, BrowserErrorAmazon, BrowserErrorEbay):
                     raise  # 浏览器不可用，中止整批任务
                 except (ScrapeError, AmazonScrapeError, EbayScrapeError) as e:
@@ -398,7 +437,8 @@ class ImportRunner:
                           for u in scraped.detail_images]
                 saved = await download_images(
                     images, product.product_code,
-                    lib=("domestic" if platform == "1688" else "overseas"))
+                    lib=("domestic" if detect_platform(item.source_url) == "1688"
+                         else "overseas"))
                 for rec in saved:
                     db.add(ProductImage(product_id=product.id,
                                         image_type=rec["image_type"],
@@ -414,7 +454,8 @@ class ImportRunner:
                     ProductSku.product_id == product.id)).scalars().all()
                 await download_sku_images(
                     fresh_skus, product.product_code,
-                    lib=("domestic" if platform == "1688" else "overseas"))
+                    lib=("domestic" if detect_platform(item.source_url) == "1688"
+                         else "overseas"))
                 db.commit()
                 # 商品视频（有则下载，无则跳过）
                 if scraped.video_url:
@@ -422,7 +463,8 @@ class ImportRunner:
                     db.commit()
                     local_video = await download_video(
                         scraped.video_url, product.product_code,
-                        lib=("domestic" if platform == "1688" else "overseas"))
+                        lib=("domestic" if detect_platform(item.source_url) == "1688"
+                             else "overseas"))
                     if local_video:
                         product.local_video_path = local_video
                         db.commit()

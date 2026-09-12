@@ -28,6 +28,7 @@ class SettingsIn(BaseModel):
     backup_keep_count: Optional[int] = None
     backup_dir: Optional[str] = None              # 备份目录；空 = data/backups
     firecrawl_fallback_1688: Optional[bool] = None  # 1688 Firecrawl 兜底开关
+    skip_1688_human_verification: Optional[bool] = None  # 跳过人工验证弹窗
 
 
 @router.get("/settings")
@@ -46,6 +47,7 @@ def get_settings(db: Session = Depends(get_db)):
         "backup_keep_count": s.backup_keep_count,
         "backup_dir": s.backup_dir,
         "firecrawl_fallback_1688": getattr(s, "firecrawl_fallback_1688", True),
+        "skip_1688_human_verification": getattr(s, "skip_1688_human_verification", False),
     }
 
 
