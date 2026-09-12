@@ -284,11 +284,20 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'category',
       width: 110,
       onCell: rowSpanCell,
-      // 外围表格只读展示，编辑入口在详情抽屉
       render: (_: unknown, row: Row) => (
-        <span style={{ color: row.product.category ? undefined : '#bbb' }}>
-          {row.product.category?.name || '未分类'}
-        </span>
+        <Select
+          size="small"
+          allowClear
+          placeholder="分类"
+          style={{ width: '100%' }}
+          value={row.product.category?.id}
+          options={(categories ?? []).map((c) => ({ value: c.id, label: `${c.name}(${c.product_count})` }))}
+          onClick={(e) => e.stopPropagation()}
+          onChange={(v) => patchProduct.mutate(
+            { id: row.product.id, data: { category_id: v ?? 0 } },
+            { onError: (e) => message.error(e.message) },
+          )}
+        />
       ),
     },
     {
@@ -296,7 +305,21 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'status',
       width: 100,
       onCell: rowSpanCell,
-      render: (_: unknown, row: Row) => <StatusTag status={row.product.effective_status} />,
+      render: (_: unknown, row: Row) => (
+        <Select
+          size="small"
+          style={{ width: '100%' }}
+          value={row.product.manual_sale_status}
+          onClick={(e) => e.stopPropagation()}
+          options={Object.entries(SALE_STATUS_LABELS)
+            .filter(([k]) => k !== 'out_of_stock')
+            .map(([value, label]) => ({ value, label }))}
+          onChange={(v) => patchProduct.mutate(
+            { id: row.product.id, data: { manual_sale_status: v } },
+            { onError: (e) => message.error(e.message) },
+          )}
+        />
+      ),
     },
     {
       title: '供应商',

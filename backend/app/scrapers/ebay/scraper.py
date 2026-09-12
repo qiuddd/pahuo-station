@@ -152,7 +152,9 @@ def _parse_static_html(html: str, url: str, item_id: str) -> Optional[ScrapedPro
         attributes=attributes,
         main_images=main_images,
         detail_images=[],
-        skus=[_single_sku(item_id, price_cents, stock)],
+        # eBay 无"规格图"概念：单 SKU 商品用首张主图作为规格图
+        skus=[_single_sku(item_id, price_cents, stock,
+                          main_images[0] if main_images else None)],
         shop=shop,
         moq=1,
         shipping_fee_cents=0,
@@ -161,12 +163,14 @@ def _parse_static_html(html: str, url: str, item_id: str) -> Optional[ScrapedPro
     )
 
 
-def _single_sku(item_id: str, price_cents: Optional[int], stock: Optional[int]):
+def _single_sku(item_id: str, price_cents: Optional[int], stock: Optional[int],
+                image_url: Optional[str] = None):
     from app.scrapers.alibaba1688.models import ScrapedSku
     return ScrapedSku(source_sku_id=item_id, spec=[],
                       price_cents=price_cents,
                       price_certain=price_cents is not None,
-                      stock=stock)
+                      stock=stock,
+                      image_url=image_url)
 
 
 async def _fetch_detail_images(desc_url: str) -> list[str]:

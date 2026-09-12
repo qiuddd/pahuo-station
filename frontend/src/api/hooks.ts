@@ -172,10 +172,39 @@ export function useBulkStock() {
   })
 }
 
+export function useBulkDeleteSkus() {
+  const inv = useInvalidator()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ productId, skuIds }: { productId: number; skuIds: number[] }) =>
+      api.post<{ deleted: number }>('/api/skus/bulk-delete', { sku_ids: skuIds }).then((r) => ({ productId, ...r })),
+    onSuccess: ({ productId }) => {
+      inv.invalidateProduct(productId)
+      qc.invalidateQueries({ queryKey: ['products'] })
+    },
+  })
+}
+
+export function useReplaceVideo() {
+  const inv = useInvalidator()
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: ({ productId, file }: { productId: number; file: File }) =>
+      api.upload<{ local_video_path: string; url: string }>(`/api/products/${productId}/video`, file),
+    onSuccess: (_r, { productId }) => {
+      inv.invalidateProduct(productId)
+      qc.invalidateQueries({ queryKey: ['products'] })
+    },
+  })
+}
+
 export function useCreateSku() {
   const inv = useInvalidator()
   return useMutation({
-    mutationFn: ({ productId, data }: { productId: number; data: { spec?: string; list_price_cents?: number | null } }) =>
+    mutationFn: ({ productId, data }: {
+      productId: number
+      data: { spec?: string; list_price_cents?: number | null; source_stock?: number | null; source_unit_price_cents?: number | null }
+    }) =>
       api.post<Product>(`/api/skus/by-product/${productId}`, data),
     onSuccess: (p) => inv.invalidateProduct(p.id),
   })

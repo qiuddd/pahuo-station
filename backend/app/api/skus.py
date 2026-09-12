@@ -23,6 +23,8 @@ class SkuPatch(BaseModel):
 class SkuCreate(BaseModel):
     spec: str = ""                       # "颜色：红色" 或 "颜色：红色 / 尺寸：M"
     list_price_cents: Optional[int] = None
+    source_stock: Optional[int] = None             # 库存
+    source_unit_price_cents: Optional[int] = None  # 货源价（分）
 
 
 def _get_sku(db: Session, sku_id: int) -> ProductSku:
@@ -59,11 +61,35 @@ def create_sku(product_id: int, payload: SkuCreate,
         source_sku_id=f"manual-{product_id}-{max_seq + 1}",
         work_specification_json=_json.dumps(spec, ensure_ascii=False),
         list_price_cents=payload.list_price_cents,
+        source_stock=payload.source_stock,
+        source_unit_price_cents=payload.source_unit_price_cents,
         stock_status="unknown",
     )
+    from app.services.product_service import stock_status, _low_stock_threshold
+    sku.stock_status = stock_status(payload.source_stock,
+                                    _low_stock_threshold(db))
     db.add(sku)
     db.commit()
     return ps.get_product_detail(db, product_id)
+
+
+class BulkDeleteIn(BaseModel):
+    sku_ids: list[int]
+
+
+@router.post("/bulk-delete")
+def bulk_delete_skus(payload: BulkDeleteIn, db: Session = Depends(get_db)):
+    """批量删除 SKU（商品详情抽屉勾选后一次删除）。"""
+    if not payload.sku_ids:
+        raise HTTPException(400, "请先勾选要删除的 SKU")
+    deleted = 0
+    for sku_id in payload.sku_ids:
+        sku = db.get(ProductSku, sku_id)
+        if sku:
+            db.delete(sku)
+            deleted += 1
+    db.commit()
+    return {"deleted": deleted}
 
 
 @router.patch("/{sku_id}")

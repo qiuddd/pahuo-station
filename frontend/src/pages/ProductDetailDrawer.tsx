@@ -6,12 +6,13 @@ import {
 import type { ColumnsType } from 'antd/es/table'
 import {
   CaretRightOutlined, CloudDownloadOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined,
-  ThunderboltOutlined,
+  SyncOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import {
-  useBulkStock, useCategories, useCreateSku, useDeleteSku, useDownloadSkuImages,
-  useDownloadSourceImages, useImageMutations, usePatchProduct, usePatchSku,
-  useProduct, useSettings, useSuggestPrices,
+  useBulkDeleteSkus, useBulkStock, useCategories, useCreateSku, useDeleteSku,
+  useDownloadSkuImages, useDownloadSourceImages, useImageMutations,
+  usePatchProduct, usePatchSku, useProduct, useReplaceVideo, useSettings,
+  useSuggestPrices,
 } from '../api/hooks'
 import type { Sku } from '../api/types'
 import { SALE_STATUS_LABELS } from '../api/types'
@@ -35,7 +36,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const createSku = useCreateSku()
   const deleteSku = useDeleteSku()
   const patchProduct = usePatchProduct()
-  const { add: addImage, remove: removeImage } = useImageMutations()
+  const { add: addImage, remove: removeImage, replace: replaceImage, uploadSkuImage: uploadSkuImg } = useImageMutations()
   const downloadSkuImages = useDownloadSkuImages()
   const downloadSourceImages = useDownloadSourceImages()
   const { data: settings } = useSettings()
@@ -43,12 +44,19 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const suggestPrices = useSuggestPrices()
 
   const [addSkuOpen, setAddSkuOpen] = useState(false)
-  const [newSpec, setNewSpec] = useState('')
+  /** 新增 SKU 表单（电商后台风格：逐字段填写） */
+  const [newSpecFields, setNewSpecFields] = useState<{ name: string; value: string }[]>([{ name: '颜色', value: '' }])
+  const [newStock, setNewStock] = useState<number | null>(null)
+  const [newSourcePrice, setNewSourcePrice] = useState<number | null>(null)
   const [newPrice, setNewPrice] = useState<number | null>(null)
+  const [newSpecImage, setNewSpecImage] = useState<File | null>(null)
+  const [selectedSkuIds, setSelectedSkuIds] = useState<number[]>([])
   const [costDetailOpen, setCostDetailOpen] = useState(false)
   const [bulkStockOpen, setBulkStockOpen] = useState(false)
   const [bulkStockValue, setBulkStockValue] = useState<number | null>(null)
   const bulkStock = useBulkStock()
+  const bulkDeleteSkus = useBulkDeleteSkus()
+  const replaceVideo = useReplaceVideo()
 
   // 成本明细列（列级展开）：取首个 SKU 的成本项顺序
   const costItems = useMemo(() => (
@@ -153,22 +161,41 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   }
 
   const submitAddSku = () => {
+    // 规格字段逐项拼接为 "名称：值 / 名称：值"
+    const specText = newSpecFields
+      .filter((f) => f.name.trim() && f.value.trim())
+      .map((f) => `${f.name.trim()}：${f.value.trim()}`)
+      .join(' / ')
+    const toCents = (v: number | null) =>
+      v != null ? Math.round(currency === 'CNY' ? v * 100 : (v / rate) * 100) : null
     createSku.mutate(
       {
         productId: productId!,
         data: {
-          spec: newSpec.trim(),
-          list_price_cents: newPrice != null
-            ? Math.round(currency === 'CNY' ? newPrice * 100 : (newPrice / rate) * 100)
-            : null,
+          spec: specText,
+          list_price_cents: toCents(newPrice),
+          source_stock: newStock,
+          source_unit_price_cents: toCents(newSourcePrice),
         },
       },
       {
-        onSuccess: () => {
-          message.success('已新增 SKU')
+        onSuccess: (created) => {
+          // 有规格图则创建后立即上传替换
+          const newSku = created.skus?.[created.skus.length - 1]
+          if (newSpecImage && newSku) {
+            uploadSkuImg.mutate(
+              { skuId: newSku.id, file: newSpecImage },
+              { onSuccess: () => message.success('已新增 SKU（含规格图）') },
+            )
+          } else {
+            message.success('已新增 SKU')
+          }
           setAddSkuOpen(false)
-          setNewSpec('')
+          setNewSpecFields([{ name: '颜色', value: '' }])
+          setNewStock(null)
+          setNewSourcePrice(null)
           setNewPrice(null)
+          setNewSpecImage(null)
         },
         onError: (e) => message.error(e.message),
       },
@@ -192,17 +219,33 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
         const raw = s.source_sku_image_url
         const remote = raw ? (raw.startsWith('//') ? `https:${raw}` : raw) : null
         const url = s.local_sku_image_path ? `/files/${s.local_sku_image_path}` : remote
-        if (!url) {
-          return <div style={{ width: 44, height: 44, background: '#f5f5f5', borderRadius: 4, lineHeight: '44px', textAlign: 'center', fontSize: 11, color: '#bbb' }}>无</div>
-        }
         return (
-          <Image
-            src={url}
-            width={44}
-            height={44}
-            style={{ objectFit: 'cover', borderRadius: 4 }}
-            fallback="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
-          />
+          <div className="img-card" style={{ width: 44, position: 'relative' }}>
+            {url ? (
+              <Image
+                src={url}
+                width={44}
+                height={44}
+                style={{ objectFit: 'cover', borderRadius: 4 }}
+                fallback="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
+              />
+            ) : (
+              <div style={{ width: 44, height: 44, background: '#f5f5f5', borderRadius: 4, lineHeight: '44px', textAlign: 'center', fontSize: 11, color: '#bbb' }}>无</div>
+            )}
+            {/* 本地替换规格图（上传即覆盖） */}
+            <Upload
+              showUploadList={false}
+              accept="image/*"
+              customRequest={({ file }) => uploadSkuImg.mutate(
+                { skuId: s.id, file: file as File },
+                { onSuccess: () => message.success('规格图已替换'), onError: (e) => message.error(e.message) },
+              )}
+            >
+              <Button className="img-card-del" size="small" type="text" title="上传本地图片替换">
+                <SyncOutlined style={{ fontSize: 12 }} />
+              </Button>
+            </Upload>
+          </div>
         )
       },
     },
@@ -552,6 +595,26 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                     >
                       同步库存到所有规格
                     </Button>
+                    {selectedSkuIds.length > 0 && (
+                      <Popconfirm
+                        title={`删除选中的 ${selectedSkuIds.length} 个 SKU？`}
+                        description="删除后不可恢复（货源价/库存等数据将一并清除）"
+                        onConfirm={() => bulkDeleteSkus.mutate(
+                          { productId: p.id, skuIds: selectedSkuIds },
+                          {
+                            onSuccess: (r) => {
+                              message.success(`已删除 ${r.deleted} 个 SKU`)
+                              setSelectedSkuIds([])
+                            },
+                            onError: (e) => message.error(e.message),
+                          },
+                        )}
+                      >
+                        <Button size="small" danger icon={<DeleteOutlined />}>
+                          删除选中（{selectedSkuIds.length}）
+                        </Button>
+                      </Popconfirm>
+                    )}
                     <Button
                       size="small"
                       icon={<CloudDownloadOutlined />}
@@ -609,6 +672,11 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                     columns={skuColumns}
                     pagination={false}
                     scroll={{ x: costDetailOpen ? 1470 + costItems.length * 72 : 1470 }}
+                    rowSelection={{
+                      selectedRowKeys: selectedSkuIds,
+                      onChange: (keys) => setSelectedSkuIds(keys as number[]),
+                      columnWidth: 36,
+                    }}
                   />
                 </>
               ),
@@ -620,7 +688,22 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                 <>
                   {(p.local_video_url || p.source_video_url) && (
                     <div style={{ marginBottom: 12 }}>
-                      <div style={{ fontWeight: 600, marginBottom: 4 }}>商品视频</div>
+                      <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                        商品视频
+                        <Upload
+                          showUploadList={false}
+                          accept="video/*"
+                          style={{ display: 'inline-block', marginLeft: 8 }}
+                          customRequest={({ file }) => replaceVideo.mutate(
+                            { productId: p.id, file: file as File },
+                            { onSuccess: () => message.success('视频已替换为本地文件'), onError: (e) => message.error(e.message) },
+                          )}
+                        >
+                          <Button size="small" type="link" icon={<SyncOutlined />}>
+                            本地替换视频
+                          </Button>
+                        </Upload>
+                      </div>
                       <video
                         src={p.local_video_url ?? (p.source_video_url ?? undefined)}
                         controls
@@ -682,6 +765,18 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                         {mainImages.map((img) => (
                           <div key={img.id} className="img-card">
                             <Image src={img.url!} width={86} height={86} style={{ objectFit: 'cover' }} />
+                            <Upload
+                              showUploadList={false}
+                              accept="image/*"
+                              customRequest={({ file }) => replaceImage.mutate(
+                                { imageId: img.id, file: file as File },
+                                { onSuccess: () => message.success('主图已替换'), onError: (e) => message.error(e.message) },
+                              )}
+                            >
+                              <Button className="img-card-replace" size="small" type="text" title="本地图片替换">
+                                <SyncOutlined style={{ fontSize: 12 }} />
+                              </Button>
+                            </Upload>
                             <Button
                               className="img-card-del"
                               size="small" type="text" danger
@@ -703,6 +798,18 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                         {detailImages.map((img) => (
                           <div key={img.id} className="img-card">
                             <Image src={img.url!} width={86} height={86} style={{ objectFit: 'cover' }} />
+                            <Upload
+                              showUploadList={false}
+                              accept="image/*"
+                              customRequest={({ file }) => replaceImage.mutate(
+                                { imageId: img.id, file: file as File },
+                                { onSuccess: () => message.success('详情图已替换'), onError: (e) => message.error(e.message) },
+                              )}
+                            >
+                              <Button className="img-card-replace" size="small" type="text" title="本地图片替换">
+                                <SyncOutlined style={{ fontSize: 12 }} />
+                              </Button>
+                            </Upload>
                             <Button
                               className="img-card-del"
                               size="small" type="text" danger
@@ -733,39 +840,86 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
         />
       )}
 
-      {/* 新增 SKU 弹窗 */}
+      {/* 新增 SKU 弹窗（电商后台风格：逐字段填写） */}
       <Modal
         title="新增 SKU"
         open={addSkuOpen}
         onCancel={() => setAddSkuOpen(false)}
         onOk={submitAddSku}
-        okText="添加"
+        okText="添加 SKU"
         cancelText="取消"
         confirmLoading={createSku.isPending}
+        width={560}
       >
-        <Space direction="vertical" style={{ width: '100%', marginTop: 12 }}>
-          <div>
-            <div style={{ marginBottom: 4 }}>规格（多个用「 / 」分隔，如：颜色：红色 / 尺寸：M）</div>
-            <Input
-              value={newSpec}
-              onChange={(e) => setNewSpec(e.target.value)}
-              placeholder="颜色：红色 / 尺寸：M"
-            />
+        <div style={{ marginTop: 12 }}>
+          {/* 规格维度：名称+值 逐行填写（与表格"规格（可编辑）"列一致） */}
+          <div style={{ marginBottom: 6, fontWeight: 600 }}>
+            规格 <span style={{ color: '#999', fontWeight: 400 }}>（名称：值，可加多行，如 颜色：红 / 尺码：M）</span>
           </div>
-          <div>
-            <div style={{ marginBottom: 4 }}>定价（{currency === 'CNY' ? '元' : `${currency} 元`}，可留空）</div>
-            <InputNumber
-              style={{ width: '100%' }}
-              min={0}
-              step={0.1}
-              precision={2}
-              value={newPrice}
-              onChange={(v) => setNewPrice(v)}
-              prefix={symbol}
-              placeholder="未定价"
-            />
+          {newSpecFields.map((f, i) => (
+            <Space key={i} style={{ display: 'flex', marginBottom: 6 }} align="center">
+              <Input
+                style={{ width: 130 }}
+                value={f.name}
+                placeholder="名称（如 颜色）"
+                onChange={(e) => setNewSpecFields((arr) => arr.map((x, j) => (j === i ? { ...x, name: e.target.value } : x)))}
+              />
+              <span style={{ color: '#999' }}>：</span>
+              <Input
+                style={{ width: 240 }}
+                value={f.value}
+                placeholder="值（如 红色 XL）"
+                onChange={(e) => setNewSpecFields((arr) => arr.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))}
+              />
+              {newSpecFields.length > 1 && (
+                <Button size="small" type="text" danger icon={<DeleteOutlined />}
+                  onClick={() => setNewSpecFields((arr) => arr.filter((_, j) => j !== i))} />
+              )}
+            </Space>
+          ))}
+          <Button size="small" type="dashed" icon={<PlusOutlined />}
+            onClick={() => setNewSpecFields((arr) => [...arr, { name: '', value: '' }])}
+            style={{ marginBottom: 12 }}>
+            添加规格行
+          </Button>
+
+          {/* 规格图 */}
+          <div style={{ marginBottom: 12 }}>
+            <div style={{ marginBottom: 4, fontWeight: 600 }}>规格图 <span style={{ color: '#999', fontWeight: 400 }}>（可选，与表格"规格图"列对应）</span></div>
+            <Upload
+              showUploadList={false}
+              accept="image/*"
+              maxCount={1}
+              beforeUpload={(file) => { setNewSpecImage(file); return false }}
+              onRemove={() => setNewSpecImage(null)}
+              fileList={newSpecImage ? [{ uid: 'x', name: newSpecImage.name, status: 'done' }] : []}
+            >
+              <Button size="small" icon={<PlusOutlined />}>选择规格图</Button>
+            </Upload>
           </div>
-        </Space>
+
+          {/* 库存 / 货源价 / 定价（与表格列一一对应） */}
+          <Space size="large" wrap>
+            <div>
+              <div style={{ marginBottom: 4, fontWeight: 600 }}>库存</div>
+              <InputNumber min={0} precision={0} style={{ width: 130 }} value={newStock ?? undefined}
+                onChange={(v) => setNewStock(v ?? null)} placeholder="可留空（未知）" />
+            </div>
+            <div>
+              <div style={{ marginBottom: 4, fontWeight: 600 }}>货源价（{symbol}）</div>
+              <InputNumber min={0} step={0.1} precision={2} style={{ width: 130 }} value={newSourcePrice ?? undefined}
+                onChange={(v) => setNewSourcePrice(v ?? null)} prefix={symbol} placeholder="如 5.80" />
+            </div>
+            <div>
+              <div style={{ marginBottom: 4, fontWeight: 600 }}>定价（{symbol}）</div>
+              <InputNumber min={0} step={0.1} precision={2} style={{ width: 130 }} value={newPrice ?? undefined}
+                onChange={(v) => setNewPrice(v ?? null)} prefix={symbol} placeholder="可留空" />
+            </div>
+          </Space>
+          <div style={{ marginTop: 10, color: '#999', fontSize: 12 }}>
+            运费使用商品的源运费；到手价/利润由定价与全局成本规则自动计算。
+          </div>
+        </div>
       </Modal>
 
       {/* 一键同步库存到所有规格 */}

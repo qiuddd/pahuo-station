@@ -67,6 +67,20 @@ body {
   opacity: 1;
 }
 
+/* 图片卡片替换按钮：hover 浮现（左上角，与删除错开） */
+.img-card-replace {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+  background: rgba(255, 255, 255, 0.9) !important;
+}
+
+.img-card:hover .img-card-replace {
+  opacity: 1;
+}
+
 /* 总成本展开触发：点击展开成本明细 */
 .cost-expand {
   cursor: pointer;

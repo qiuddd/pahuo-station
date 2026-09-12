@@ -161,6 +161,29 @@ def export_images(product_id: int, db: Session = Depends(get_db)):
                  f"attachment; filename*=UTF-8''{quote(filename)}"})
 
 
+@router.post("/api/products/{product_id}/video")
+async def replace_video(product_id: int, file: UploadFile,
+                        db: Session = Depends(get_db)):
+    """上传本地视频替换商品视频（保存到本地 products/{code}/video/）。"""
+    import hashlib
+    from app.config import PRODUCTS_DIR
+
+    product = _get_product(db, product_id)
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "上传文件为空")
+    ext = _ext_from_url(file.filename or "v.mp4") or ".mp4"
+    directory = PRODUCTS_DIR / product.product_code / "video"
+    directory.mkdir(parents=True, exist_ok=True)
+    file_name = f"video{ext}"
+    (directory / file_name).write_bytes(content)
+    rel = f"products/{product.product_code}/video/{file_name}"
+    product.local_video_path = rel.replace("\\", "/")
+    db.commit()
+    return {"local_video_path": product.local_video_path,
+            "url": f"/files/{product.local_video_path}"}
+
+
 @router.post("/api/products/{product_id}/download-sku-images")
 async def download_sku_images_api(product_id: int,
                                   db: Session = Depends(get_db)):

@@ -45,7 +45,8 @@ def _price_to_cents_usd(text: str) -> Optional[int]:
 
 
 # 亚马逊缩略图尺寸标记 → 高清标记（_AC_US40_ 是 40px 缩略图）
-_THUMB_SIZE_RE = re.compile(r"\._AC_[A-Z0-9_,]+_\.")
+# ._AC_US40_. / ._AC_. （colorImages 变体图为无尺寸标记的中图）都升级为 SL1500
+_THUMB_SIZE_RE = re.compile(r"\._AC_[A-Z0-9_,]*_?\.")
 
 
 def _upgrade_image_url(url: str) -> str:
@@ -124,6 +125,29 @@ def _extract_json_block(html: str, key: str) -> Optional[dict]:
     return None
 
 
+def _variant_image_map(html: str) -> dict[str, str]:
+    """colorImages JSON：变体名 → 该变体的图片 URL（升级为高清）。
+
+    2026-09 采样核对：键为维度值空格拼接（如 "Brown 17x13.1x32"），
+    条目形如 {"large": ".../I/xxx._AC_.jpg", "thumb": ...}。
+    匹配不到时由调用方做包含匹配兜底。
+    """
+    blob = _extract_json_block(html, "colorImages")
+    if not blob:
+        return {}
+    out: dict[str, str] = {}
+    for name, entries in blob.items():
+        if not isinstance(entries, list) or not entries:
+            continue
+        first = entries[0]
+        if not isinstance(first, dict):
+            continue
+        url = first.get("large") or first.get("thumb") or first.get("main")
+        if isinstance(url, str) and url.startswith("http"):
+            out[name.strip().lower()] = _upgrade_image_url(url)
+    return out
+
+
 def _build_skus_from_html(html: str, asin: str,
                           price_cents: Optional[int]) -> list["ScrapedSku"]:
     """通用变体规格解析：适配任意维度组合（颜色/尺码/款式/图案…）。
@@ -131,10 +155,12 @@ def _build_skus_from_html(html: str, asin: str,
     - variationValues: {dim_key: [值列表]}（维度名→可选值）
     - dimensionValuesDisplayData: {子ASIN: [值组合]}（值顺序与维度顺序不保证一致，
       通过「值匹配」归位维度名，而非依赖顺序）
+    - colorImages: 变体名 → 变体图（维度值空格拼接匹配，失败退化为首维度值/包含匹配）
     - URL 中 ASIN 排第一并携带当前页价格，其余变体价格留空待人工/后续补抓
     """
     variation_values = _extract_json_block(html, "variationValues") or {}
     display_data = _extract_json_block(html, "dimensionValuesDisplayData") or {}
+    image_map = _variant_image_map(html)
 
     # 值 → 维度名（setdefault 保证首个维度优先，避免重复值归错）
     value_to_dim: dict[str, str] = {}
@@ -150,12 +176,22 @@ def _build_skus_from_html(html: str, asin: str,
             dim_key = value_to_dim.get(str(v))
             spec.append({"name": _friendly_dim_name(dim_key) if dim_key else "规格",
                          "value": str(v)})
+        # 变体图：全维度值拼接 → 首维度值 → 互相包含
+        joined = " ".join(str(v) for v in values or []).strip().lower()
+        first_val = str(values[0]).strip().lower() if values else ""
+        img = image_map.get(joined) or image_map.get(first_val)
+        if img is None and joined:
+            for k, u in image_map.items():
+                if joined in k or k in joined:
+                    img = u
+                    break
         skus.append(ScrapedSku(
             source_sku_id=str(v_asin),
             spec=spec,
             price_cents=price_cents if v_asin == asin else None,
             price_certain=bool(v_asin == asin and price_cents),
             stock=None,
+            image_url=img,
         ))
     if not skus:
         skus = [ScrapedSku(source_sku_id=f"{asin}-default", spec=[],
