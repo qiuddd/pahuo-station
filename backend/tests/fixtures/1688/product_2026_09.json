@@ -1,0 +1,416 @@
+{
+ "responses": [
+  {
+   "api": "mtop.1688.wosc.queryofferskuselectormodel",
+   "data": {
+    "debugContext": {},
+    "skuSelectorBizModel": {
+     "extraInfo": {
+      "addCartInfo": {
+       "activityUrl": ""
+      },
+      "needSkuHide": false,
+      "freightInfo": {
+       "unitWeight": 0,
+       "freeEndAmount": 0,
+       "hideDeliveryTime": false,
+       "skuFeatures": {
+        "5816621796187": {
+         "cbu_hot_type": "skuprice_v1",
+         "cbu_hot_sale_type": "千件采购"
+        }
+       },
+       "officialLogistics": false,
+       "sellerUserId": 2216082419211,
+       "sendDivisionCode": "330782",
+       "buyerProtectionScene": "fenxiao",
+       "templateId": 19024545,
+       "queryFlag": true,
+       "sendAddressCode": "37747242",
+       "offerId": 931025898905,
+       "skuWeight": {
+        "6052101880931": 0.14,
+        "5963586845521": 0.14,
+        "5963586845520": 0.14,
+        "5963586845522": 0.14,
+        "5892022897919": 0.14,
+        "6258939251876": 0.14,
+        "6053061217565": 0.14,
+        "6122239169656": 0.14,
+        "6053061217564": 0.14,
+        "6053061217567": 0.14,
+        "6053061217566": 0.14,
+        "5865644384736": 0.14,
+        "5963586845519": 0.14,
+        "5963586845518": 0.14,
+        "6044859283665": 0.14,
+        "6297530543680": 0.14,
+        "5865644384731": 0.14,
+        "6297530543681": 0.14,
+        "5865644384730": 0.14,
+        "6297530543682": 0.14,
+        "6297530543683": 0.14,
+        "5865644384735": 0.14,
+        "5865644384734": 0.14,
+        "5865644384733": 0.14,
+        "5865644384732": 0.14,
+        "6053061217569": 0.14,
+        "6053061217568": 0.14,
+        "5892022897921": 0.14,
+        "5892022897920": 0.14,
+        "6119673316114": 0.14,
+        "5892022897923": 0.14,
+        "5892022897922": 0.14,
+        "5816621796188": 0.14,
+        "5816621796187": 0.14
+       }
+      }
+     },
+     "onePieceFreePostage": false,
+     "orderFlow": "fenxiaonew",
+     "originalSkuInfoMap": {
+      "招财猫+逗猫玩具【自带背胶】&gt;50*80cm": {
+       "canBookCount": 98302,
+       "discountPrice": "11.50",
+       "multiPrice": "11.50",
+       "price": "11.50",
+       "priceAmount": 1,
+       "promotionSku": false,
+       "saleCount": 0,
+       "skuId": 5865644384734,
+       "specAttrs": "招财猫+逗猫玩具【自带背胶】&gt;50*80cm",
+       "specId": "39c8b18571c5b78330c1d56065766085"
+      },
+      "清.5D异型刺绣款+逗猫玩具【汉堡】&gt;50*80cm": {
+       "canBookCount": 94845,
+       "discountPrice": "8.00",
+       "multiPrice": "8.00",
+       "price": "8.00",
+       "priceAmount": 1,
+       "promotionSku": false,
+       "saleCount": 0,
+       "skuId": 6297530543681,
+       "specAttrs": "清.5D异型刺绣款+逗猫玩具【汉堡】&gt;50*80cm",
+       "specId": "25124476159b133ee566171c51df3671"
+      },
+      "皇冠猫+逗猫玩具【自带背胶】&gt;50*80cm": {
+       "canBookCount": 0,
+       "discountPrice": "11.50",
+       "multiPrice": "11.50",
+       "price": "11.50",
+       "priceAmount": 1,
+       "promotionSku": false,
+       "saleCount": 0,
+       "skuId": 5892022897920,
+       "specAttrs": "皇冠猫+逗猫玩具【自带背胶】&gt;50*80cm",
+       "specId": "11b639fd1d31938eaa3d6cfa34fbb97d"
+      }
+     },
+     "skuInfoMap": {
+      "招财猫+逗猫玩具【自带背胶】&gt;50*80cm": {
+       "canBookCount": 98302,
+       "discountPrice": "11.50",
+       "multiPrice": "11.50",
+       "price": "11.50",
+       "priceAmount": 1,
+       "promotionSku": false,
+       "saleCount": 0,
+       "skuId": 5865644384734,
+       "specAttrs": "招财猫+逗猫玩具【自带背胶】&gt;50*80cm",
+       "specId": "39c8b18571c5b78330c1d56065766085"
+      },
+      "清.5D异型刺绣款+逗猫玩具【汉堡】&gt;50*80cm": {
+       "canBookCount": 94845,
+       "discountPrice": "8.00",
+       "multiPrice": "8.00",
+       "price": "8.00",
+       "priceAmount": 1,
+       "promotionSku": false,
+       "saleCount": 0,
+       "skuId": 6297530543681,
+       "specAttrs": "清.5D异型刺绣款+逗猫玩具【汉堡】&gt;50*80cm",
+       "specId": "25124476159b133ee566171c51df3671"
+      },
+      "皇冠猫+逗猫玩具【自带背胶】&gt;50*80cm": {
+       "canBookCount": 0,
+       "discountPrice": "11.50",
+       "multiPrice": "11.50",
+       "price": "11.50",
+       "priceAmount": 1,
+       "promotionSku": false,
+       "saleCount": 0,
+       "skuId": 5892022897920,
+       "specAttrs": "皇冠猫+逗猫玩具【自带背胶】&gt;50*80cm",
+       "specId": "11b639fd1d31938eaa3d6cfa34fbb97d"
+      }
+     },
+     "skuMultiPriceScale": "￥7.00-￥11.50",
+     "skuPriceScale": "￥7.00-￥11.50",
+     "skuPriceType": "skuPrice",
+     "skuProps": [
+      {
+       "fid": 404,
+       "prop": "颜色",
+       "value": [
+        {
+         "imageUrl": "https://cbu01.alicdn.com/img/ibank/O1CN01NkU0qy2HuhHDmje51_!!2216082419211-0-cib.jpg",
+         "name": "清.5D异型刺绣款+逗猫玩具【三花小猫】"
+        },
+        {
+         "imageUrl": "https://cbu01.alicdn.com/img/ibank/O1CN01f7jvH32HuhHJBRT5K_!!2216082419211-0-cib.jpg",
+         "name": "清.5D异型刺绣款+逗猫玩具【汉堡】"
+        },
+        {
+         "imageUrl": "https://cbu01.alicdn.com/img/ibank/O1CN01ZtbT3Z2HuhHK76Ksg_!!2216082419211-0-cib.jpg",
+         "name": "清.5D异型刺绣款+逗猫玩具【面包猫】"
+        }
+       ]
+      },
+      {
+       "fid": 1234,
+       "prop": "规格",
+       "value": [
+        {
+         "name": "50*80cm"
+        }
+       ]
+      }
+     ],
+     "skuSourceType": "default"
+    }
+   },
+   "ret": [
+    "SUCCESS::调用成功"
+   ],
+   "traceId": "213e013817892177983406137e0f6b",
+   "v": "1.0"
+  },
+  {
+   "api": "mtop.1688.mmga.offerdetail.service",
+   "data": {
+    "data": {
+     "data": {
+      "adviseList": [
+       {
+        "colorTag": "gray",
+        "name": "商家代发热度",
+        "value": "841",
+        "key": "dfPoint"
+       },
+       {
+        "colorTag": "gray",
+        "name": "近30天代发数量",
+        "value": "100+",
+        "key": "orderCnt30d"
+       },
+       {
+        "colorTag": "gray",
+        "name": "近7天代发数量",
+        "value": "100以内",
+        "key": "orderCnt7d"
+       },
+       {
+        "colorTag": "gray",
+        "name": "48h揽收率",
+        "value": "100.00%",
+        "key": "offerDelivery48hRate"
+       },
+       {
+        "colorTag": "gray",
+        "name": "24h揽收率",
+        "value": "99.00%",
+        "key": "offerDelivery24hRate"
+       },
+       {
+        "colorTag": "gray",
+        "name": "下游铺货数",
+        "value": "100+",
+        "key": "outDistributeCnt"
+       },
+       {
+        "colorTag": "gray",
+        "name": "铺货分销商数",
+        "value": "7000+",
+        "key": "distributorCnt"
+       },
+       {
+        "colorTag": "gray",
+        "name": "代发品质达标率",
+        "value": "100.00%",
+        "key": "ptRate"
+       },
+       {
+        "colorTag": "gray",
+        "name": "代发买家留货率",
+        "value": "99.00%",
+        "key": "returnRate"
+       },
+       {
+        "colorTag": "gray",
+        "name": "商品发布时间",
+        "value": "2025年5月",
+        "key": "offerPublishDate"
+       }
+      ],
+      "downstreamPerformance": {
+       "highExperienceScoreList": [],
+       "highPerfectLgtRateList": [
+        {
+         "image": "https://gw.alicdn.com/imgextra/i1/O1CN01VTxqDc1J9AoUBqPOA_!!6000000000985-2-tps-45-45.png",
+         "key": "淘宝",
+         "name": "淘宝"
+        }
+       ]
+      },
+      "hasAiMaterials": false,
+      "name": "密文代发",
+      "operateButtonList": [
+       {
+        "backgroundColor": "",
+        "buttonType": "normal",
+        "disType": "TEXT",
+        "imgUrl": "",
+        "name": "立即铺货",
+        "operateDisplayStatus": "ONE_CONSIGN",
+        "operateType": "CONSIGN_DF"
+       },
+       {
+        "backgroundColor": "",
+        "buttonType": "normal",
+        "disType": "TEXT",
+        "imgUrl": "",
+        "name": "加铺货单",
+        "operateDisplayStatus": "CONSIGN_DF",
+        "operateType": "ADD_CONSIGN"
+       },
+       {
+        "backgroundColor": "",
+        "buttonType": "normal",
+        "disType": "TEXT",
+        "imgUrl": "",
+        "name": "代发下单",
+        "operateDisplayStatus": "DX_ORDER",
+        "operateType": "DX_ORDER"
+       }
+      ],
+      "priceInfoList": [
+       {
+        "price": "7",
+        "text": "1件价格"
+       }
+      ],
+      "protectionInfoList": [
+       {
+        "actions": [
+         {
+          "appUrl": "https://air.1688.com/app/ctf-m-page/official-logistics/wireless-work-cloud.html?fromType=fenxiaodaifaod",
+          "jumpPc": "false",
+          "text": "去开通",
+          "url": "https://air.1688.com/app/ctf-m-page/official-logistics/menu-cloud.html?fromType=fenxiaodaifaod"
+         }
+        ],
+        "description": "通过官方退货仓将全网售后包裹转寄1688商家，提升售后效率，降低快递成本，开通服务即可使用。",
+        "serviceName": "官方仓退货"
+       },
+       {
+        "description": "若商家未按订单约定的时间揽收，您可以在订单详情申请赔付。",
+        "serviceName": "晚揽必赔"
+       }
+      ],
+      "showAdviseList": [
+       {
+        "colorTag": "gray",
+        "name": "商家代发热度",
+        "value": "841",
+        "key": "dfPoint"
+       },
+       {
+        "colorTag": "gray",
+        "name": "近30天代发数量",
+        "value": "100+",
+        "key": "orderCnt30d"
+       },
+       {
+        "colorTag": "gray",
+        "name": "近7天代发数量",
+        "value": "100以内",
+        "key": "orderCnt7d"
+       },
+       {
+        "colorTag": "gray",
+        "name": "48h揽收率",
+        "value": "100.00%",
+        "key": "offerDelivery48hRate"
+       },
+       {
+        "colorTag": "gray",
+        "name": "24h揽收率",
+        "value": "99.00%",
+        "key": "offerDelivery24hRate"
+       },
+       {
+        "colorTag": "gray",
+        "name": "下游铺货数",
+        "value": "100+",
+        "key": "outDistributeCnt"
+       },
+       {
+        "colorTag": "gray",
+        "name": "铺货分销商数",
+        "value": "7000+",
+        "key": "distributorCnt"
+       },
+       {
+        "colorTag": "gray",
+        "name": "代发品质达标率",
+        "value": "100.00%",
+        "key": "ptRate"
+       },
+       {
+        "colorTag": "gray",
+        "name": "代发买家留货率",
+        "value": "99.00%",
+        "key": "returnRate"
+       }
+      ],
+      "supportList": [
+       {
+        "name": "淘宝(菜鸟)",
+        "icon": "https://img.alicdn.com/imgextra/i4/O1CN01UeeTW21MbWUkoQ1Fp_!!6000000001453-2-tps-160-160.png"
+       },
+       {
+        "name": "拼多多",
+        "icon": "https://img.alicdn.com/imgextra/i1/O1CN015x7R2k1VhmRqjBGyW_!!6000000002685-2-tps-160-160.png"
+       },
+       {
+        "name": "小红书",
+        "icon": "https://img.alicdn.com/imgextra/i2/O1CN01ceTMBa1dlux6Ulpa9_!!6000000003777-2-tps-160-160.png"
+       },
+       {
+        "name": "抖音",
+        "icon": "https://img.alicdn.com/imgextra/i3/O1CN01Ngz4gU1vHNczFKwnY_!!6000000006147-2-tps-160-160.png"
+       },
+       {
+        "name": "快手",
+        "icon": "https://img.alicdn.com/imgextra/i1/O1CN010bfczI23mXV0qRdme_!!6000000007298-2-tps-160-160.png"
+       }
+      ]
+     },
+     "success": true
+    },
+    "resultCode": "ok"
+   },
+   "ret": [
+    "SUCCESS::调用成功"
+   ],
+   "traceId": "213e013817892177971806015e0f6b",
+   "v": "1.0"
+  }
+ ],
+ "globals": {},
+ "dom": {
+  "title": "猫抓板不掉屑立式墙贴防猫抓沙发保护粘贴式猫抓垫玩具一件代发"
+ },
+ "html": "<html><head><title>猫抓板不掉屑立式墙贴防猫抓沙发保护粘贴式猫抓垫玩具一件代发 - 阿里巴巴</title></head><body><div class=\"title-content\"><span class=\"title-icons\"></span><h1>猫抓板不掉屑立式墙贴防猫抓沙发保护粘贴式猫抓垫玩具一件代发</h1></div><script>{\"tempModel\":{\"offerId\":931025898905,\"offerTitle\":\"猫抓板不掉屑立式墙贴防猫抓沙发保护粘贴式猫抓垫玩具一件代发\",\"companyName\":\"义乌市宠珐宠物用品有限公司\",\"sellerUserId\":2216082419211},\"promotionLink\":\"https://activity.1688.com/page/x.htm\",\"detailUrl\":\"https://itemcdn.tmall.com/1688offer/icoss3470083686232c7e2a6042ebf4\",\"saleNum\":\"4.3万+\"}</script></body></html>",
+ "document_title": "猫抓板不掉屑立式墙贴防猫抓沙发保护粘贴式猫抓垫玩具一件代发 - 阿里巴巴"
+}
