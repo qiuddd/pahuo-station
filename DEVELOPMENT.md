@@ -1,7 +1,7 @@
 # 爬货小站 — 开发与维护手册（DEVELOPMENT.md）
 
 > 本文件是开发与维护问题的**唯一权威**；使用说明见 [README.md](README.md)，需求唯一标准见根目录 PRD 文档。
-> 文档版本：2026-09-12
+> 文档版本：2026-09-12（采集稳定性改造 + eBay + 销量/导出/备份目录）
 
 ---
 
@@ -34,11 +34,16 @@ backend/app/
                     code_service(商品编码 A001…)
   pricing/engine.py 定价引擎（核心口径见 README §4.4，改动必须跑 pytest）
   scrapers/
-    alibaba1688/    browser.py(Playwright 持久化 profile+有头接管) scraper.py
-                    parsers.py(解析) selectors.py models.py
-    amazon/         browser.py scraper.py（本地 Playwright 回退通道）
-    firecrawl_client.py  Firecrawl 云端采集客户端（海外优先通道+配额查询）
+    alibaba1688/    browser.py(Playwright 持久化 profile+有头接管) scraper.py(就绪等待+PC detailUrl)
+                    parsers.py(解析：XHR blob+内嵌 script JSON；标题/规格图/销量/阶梯去重)
+                    reliable.py(可靠采集入口：重试+Firecrawl兜底+check_completeness完整性校验)
+                    selectors.py models.py
+    amazon/         browser.py scraper.py（Firecrawl 优先+本地回退；销量=月售/评分人数）
+    ebay/           browser.py(回退通道) scraper.py（Firecrawl 主通道+Schema 解析；本地无头直连 403）
+    firecrawl_client.py  Firecrawl 云端采集客户端（海外主通道/1688 兜底+配额查询）
+    common.py       parse_sales_count 等跨平台工具
   images/downloader.py   图片本地落盘（规格图防盗链必须本地化）
+  migrations.py     启动时 SQLite 加列迁移（改已有表必须在此登记，勿只靠 create_all）
   logging_setup.py  日志到 data/logs/app.log
 ```
 
@@ -56,11 +61,15 @@ backend/app/
 5. 退出时关闭 1688 / 亚马逊 Playwright 浏览器
 
 ### 2.2 导入任务流程
-1. 前端粘贴 URL 列表 → `POST /api/import-jobs`（自动识别平台：1688 / 亚马逊）
+1. 前端粘贴 URL 列表 → `POST /api/import-jobs`（自动识别平台：1688 / 亚马逊 / eBay）
 2. `import_service` 逐条执行，**条间隔 10 秒限速**（防风控 / 省 Firecrawl 配额）；支持暂停 / 继续 / 取消
-3. 1688：本地 Playwright 无头采集 → 人机验证/登录墙时切有头弹出、任务暂停等人工接管，点「继续」恢复
+3. 1688：`reliable.scrape_product_reliable` —— 本地 Playwright 最多 2 次（就绪等待数据接口 + 完整性择优）→
+   失败/不完整时 Firecrawl 兜底 1 次（设置页开关，默认开）→ 返回缺失清单
 4. 亚马逊：Firecrawl 云端优先（rawHtml + 滚动触发懒加载）→ 失败回退本地 Playwright；变体逐 ASIN 抓价（间隔 10s）
-5. 落库：Product/SKU/图片记录 + 源数据快照（SourceSnapshot）；图片经 `images/downloader.py` 本地落盘到 `data/products/{编码}/`
+5. eBay：Firecrawl 主通道（本地无头 403）→ 本地 Playwright 回退；描述图从 itm.ebaydesc.com iframe 单独请求
+6. 落库：Product/SKU/图片记录 + 源数据快照（SourceSnapshot）；图片经 `images/downloader.py` 本地落盘到
+   `data/products/{编码}/`；采集缺项时任务条目标记 `partial`（error_code=incomplete_data），
+   **失败的原始页面也落盘** `data/raw/failed-{offerId}/`
 
 ### 2.3 定价流程
 - 口径红线：**成本加成率 = 利润 ÷ 总成本**；建议最低价用二分搜索 + 按步长向上取整
@@ -89,8 +98,13 @@ cd backend ; python -m pytest
 ```
 
 - **日志**：`data/logs/app.log`（未处理异常、汇率失败、备份失败都会留痕）
-- **采集诊断脚本**：backend 根下 `probe_detail.py`、`analyze_detail.py`、`repro_parse.py`、`diag_j12.py`、`_diag.py` 等为历次排查 1688/亚马逊页面结构的采样脚本，排查解析问题可参考/复用；对应的样本输出见同名 `*.txt` 与 `m_page.html`
-- **数据库检查**：直接用 SQLite 工具打开 `data/app.db`（WAL 模式，有 -wal/-shm 副文件属正常）
+- **采集诊断脚本**：backend 根下 `diag_1688_sample.py`（1688 实时采样：抓 XHR+HTML 并分析销量字段）、
+  `probe_detail.py`、`analyze_detail.py`、`repro_parse.py`、`diag_j12.py` 等为历次排查采样脚本；
+  采集失败的原始数据自动存 `data/raw/failed-*/`，可直接离线分析
+- **解析测试 fixture**：`tests/fixtures/1688/product_2026_09.json` 来自 2026-09 真实页面采样，
+  页面结构变化导致解析失败时，先用 diag 脚本重新采样、更新 fixture 与解析器
+- **数据库检查**：直接用 SQLite 工具打开 `data/app.db`（WAL 模式，有 -wal/-shm 副文件属正常）；
+  改已有表结构在 `app/migrations.py` 登记，启动时自动加列
 - **环境变量**：本工具暂无专属调试开关；未来新增统一用 `PAHUO_XXX=1` 命名并登记到本节
 
 ---
@@ -99,14 +113,17 @@ cd backend ; python -m pytest
 
 | 现象 | 排查与处理 |
 |---|---|
-| 双击启动后浏览器打不开 / 页面打不开 | 看 8000 端口是否被占用：`netstat -ano | findstr :8000`；换进程 PID 用任务管理器结束，或重启电脑后再试 |
-| 1688 导入弹浏览器窗口等人操作 | 正常流程（触发了人机验证/登录墙）：在弹出的有头窗口完成验证/登录，回到导入页点「继续」；**不要关那个弹窗** |
+| 双击启动后浏览器打不开 / 页面打不开 | 看 8000 端口是否被占用：`netstat -ano \| findstr :8000`；换进程 PID 用任务管理器结束，或重启电脑后再试 |
+| 1688 导入弹浏览器窗口等人操作 | 正常流程（触发了人机验证/登录墙）：在弹出的有头窗口完成验证/登录，回到导入页点「继续」；**不要关那个弹窗**；若弹窗是空白页（about:blank），点「继续」重试通常即可通过 |
+| 1688 导入结果标「数据不完整」 | 商品已入库，缺什么看导入页说明；可在详情抽屉「补下载缺失图片」，或删除后重导（会走 Firecrawl 兜底） |
 | 亚马逊导入很慢 | 正常：优先 Firecrawl 云端 + 逐条限速 10 秒；变体多时更久。可点导入页 Firecrawl 配额查看剩余次数 |
+| eBay 导入没详情图 | 多数 eBay 描述是纯文本，无图属正常（完整性检查已按平台适配，不标缺失） |
 | Firecrawl 剩余次数变橙 | 免费档 1000 次/月已接近用完；等下月刷新或在 firecrawl.dev 升级；未配置 key 时检查 `data/firecrawl_key.txt`（一行纯 key） |
+| 1688 解析全失败 / 标题乱 | 大概率页面结构又变了：跑 `diag_1688_sample.py <链接>` 采样，对照 `data/raw/failed-*/` 更新 parsers 与测试 fixture |
 | 图片破图 | 1688 规格图有防盗链，必须走本地落盘 `/files/`；详情抽屉里点「补下载缺失图片」 |
 | 价格显示异常 / 换算不对 | 确认汇率方向：外币 = CNY × rate（乘法）；设置页切手动汇率后分别填 AUD/USD |
 | 库存/价格改了没保存 | 价格单元格失焦后才提交；详情抽屉内改动即时保存，注意看右上角提示 |
-| 数据库损坏 / 误删 | 从 `data/backups/` 找最近备份；删除的商品在 `data/trash/` |
+| 数据库损坏 / 误删 | 从备份目录（设置页可查）找最近备份；删除的商品在 `data/trash/` |
 | python 命令找不到 | 用 `py -m uvicorn ...` 替代，或重装 Python 3.11 勾选 Add to PATH |
 
 ---
