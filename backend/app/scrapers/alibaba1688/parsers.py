@@ -4,6 +4,7 @@
 1. 页面结构化 JSON（页面全局变量 / XHR 响应）
 2. DOM 提取结果（由 scraper 传入 raw["dom"]）
 """
+import html as _html
 import json
 import re
 from typing import Any, Iterable, Optional
@@ -33,12 +34,13 @@ COMPANY_KEYS = ("companyName", "company")
 
 
 class ScrapeError(Exception):
-    """code + 用户可读信息（PRD #135）。"""
+    """code + 用户可读信息（PRD #135）。raw 可选携带原始快照供失败落盘。"""
 
-    def __init__(self, code: str, message: str):
+    def __init__(self, code: str, message: str, raw: Optional[dict] = None):
         super().__init__(message)
         self.code = code
         self.message = message
+        self.raw = raw
 
 
 # ---------- 基础工具 ----------
@@ -82,7 +84,153 @@ def parse_price_to_cents(value: Any) -> Optional[int]:
 
 
 def normalize_url(url: str) -> str:
-    return (url or "").split("@")[0].strip()
+    u = (url or "").split("@")[0].strip()
+    # 协议相对 URL（//cbu01.alicdn.com/...）补全协议，否则规格图会被误判丢弃
+    if u.startswith("//"):
+        u = "https:" + u
+    return u
+
+
+def unescape_text(value: Any) -> Optional[str]:
+    """HTML 实体反转义：1688 接口的 specAttrs 常带 &gt; 等实体（2026-09 采样确认）。"""
+    if value is None:
+        return None
+    text = str(value)
+    if "&" in text:
+        text = _html.unescape(text)
+    return text
+
+
+def _norm_name(value: Any) -> str:
+    """规格名归一化：反转义 + 去全部空白，用于规格图匹配（页面名字带空格差异）。"""
+    text = unescape_text(value) or ""
+    return re.sub(r"\s+", "", text)
+
+
+def parse_sales_count(text: str) -> Optional[int]:
+    """'4.3万+' → 43000；'100+' → 100；'100以内' → 100；'1.2k' → 1200。"""
+    from app.scrapers.common import parse_sales_count as _parse
+    return _parse(text)
+
+
+# ---------- 页面 HTML 提取（2026-09 采样：数据在内联 script JSON 中） ----------
+
+DOC_TITLE_SUFFIX_RE = re.compile(
+    r"\s*[-_—]\s*(阿里巴巴|1688\.com|阿里巴巴中国站)\s*$")
+
+
+def extract_document_title(html: str) -> Optional[str]:
+    """<title>猫抓板... - 阿里巴巴</title> → 商品标题（SSR 输出，最可靠）。"""
+    if not html:
+        return None
+    m = re.search(r"<title>([^<]+)</title>", html, re.I)
+    if not m:
+        return None
+    title = clean_text(_html.unescape(m.group(1)))
+    if not title:
+        return None
+    return DOC_TITLE_SUFFIX_RE.sub("", title) or None
+
+
+_HTML_OFFER_TITLE_RE = re.compile(r'"(?:offerTitle|subject)":"([^"]{5,300})"')
+
+
+def extract_html_title(html: str) -> Optional[str]:
+    """内嵌 JSON 中的 offerTitle / subject 字段。"""
+    if not html:
+        return None
+    best: Optional[str] = None
+    for m in _HTML_OFFER_TITLE_RE.finditer(html):
+        t = clean_text(_html.unescape(m.group(1)))
+        # 公司名等杂值通常很短；商品标题取最长的候选
+        if t and (best is None or len(t) > len(best)):
+            best = t
+    return best
+
+
+_HTML_DETAIL_URL_RE = re.compile(r'"detailUrl":"(https?://[^"]+)"')
+
+
+def find_detail_url_from_html(html: str) -> Optional[str]:
+    """PC 页面内嵌 JSON 的 detailUrl（详情描述资源地址）。
+
+    页面上同时存在推广活动链接（activity），需要排除；
+    真实详情资源在 itemcdn.tmall.com/1688offer/... 域名（2026-09 采样验证）。
+    """
+    if not html:
+        return None
+    candidates = _HTML_DETAIL_URL_RE.findall(html)
+    if not candidates:
+        return None
+    real = [u for u in candidates if "activity" not in u]
+    for u in real:
+        if "itemcdn" in u or "icoss" in u:
+            return u
+    return real[0] if real else None
+
+
+_SCRIPT_JSON_RE = re.compile(
+    r"<script(?:\s[^>]*)?>\s*(\{.{500,}?\})\s*</script>", re.S)
+
+
+def extract_embedded_json(html: str, min_size: int = 1000) -> list[dict]:
+    """提取页面内联 <script> 中的大 JSON 对象（1688 新版页面数据载体）。
+
+    提取成功的 dict 会作为 blobs 参与深度搜索，与 XHR 响应同等地位；
+    单个解析失败静默跳过（script 里混有 JS 代码，非全部是 JSON）。
+    """
+    out: list[dict] = []
+    if not html:
+        return out
+    for m in _SCRIPT_JSON_RE.finditer(html):
+        try:
+            data = json.loads(m.group(1))
+        except Exception:
+            continue
+        if isinstance(data, dict) and len(m.group(1)) >= min_size:
+            out.append(data)
+    return out
+
+
+_HTML_SALE_NUM_RE = re.compile(r'"saleNum":"([^"]{1,30})"')
+
+
+def parse_sales(blobs: list[Any], html: Optional[str],
+                skus: list[ScrapedSku]) -> tuple[Optional[str], Optional[int]]:
+    """销量提取（2026-09 采样核对），优先级：全网销量 > 近30天代发 > 好评 > SKU 合计。
+
+    返回 (sales_text, sales_count)；text 带简短来源前缀，count 为解析数字。
+    """
+    if html:
+        m = _HTML_SALE_NUM_RE.search(html)
+        if m:
+            text = clean_text(m.group(1))
+            if text:
+                return text, parse_sales_count(text)
+    # 近30天代发数量（offerdetail.service 的 adviseList）
+    for blob in blobs:
+        for d in _walk(blob):
+            adv = d.get("adviseList") if isinstance(d, dict) else None
+            if not isinstance(adv, list):
+                continue
+            for item in adv:
+                if (isinstance(item, dict) and item.get("key") == "orderCnt30d"
+                        and clean_text(item.get("value"))):
+                    value = clean_text(item["value"])
+                    return f"30天 {value}", parse_sales_count(value)
+    # 好评人数（"60+人好评"）
+    if html:
+        m = re.search(r"(\d+\+?)人好评", html)
+        if m:
+            return f"好评 {m.group(1)}", parse_sales_count(m.group(1))
+    # SKU 级 saleCount 合计
+    total = 0
+    for s in skus:
+        if getattr(s, "sale_count", None):
+            total += s.sale_count
+    if total > 0:
+        return str(total), total
+    return None, None
 
 
 def is_image_url(url: Any) -> bool:
@@ -178,6 +326,7 @@ def parse_tier_prices(container: Any) -> tuple[Optional[int], bool, list[dict]]:
             best = tiers
     # 排序整理
     best.sort(key=lambda t: (t["min_qty"] is None, t["min_qty"] or 0))
+    best = _dedupe_tiers(best)
     if not best:
         return None, False, []
     one_unit = next((t for t in best if t["min_qty"] is not None and t["min_qty"] <= 1), None)
@@ -187,6 +336,20 @@ def parse_tier_prices(container: Any) -> tuple[Optional[int], bool, list[dict]]:
         return best[0]["unit_price_cents"], True, best
     # 存在多个阶梯但无 1 件价 → 成本价格待确认（PRD #29）
     return None, False, best
+
+
+def _dedupe_tiers(tiers: list[dict]) -> list[dict]:
+    """同一 min_qty 出现多个价 → 非阶梯，是「一件代发价 / 批发价」区间
+    （2026-09 采样：currentPrices=[{1件,7.00},{1件,11.50}]）。
+    保留最高价，避免向用户展示矛盾阶梯、避免低估成本。"""
+    by_qty: dict[Optional[int], dict] = {}
+    for t in tiers:
+        q = t["min_qty"]
+        cur = by_qty.get(q)
+        if cur is None or (t["unit_price_cents"] or 0) > (cur["unit_price_cents"] or 0):
+            by_qty[q] = t
+    return sorted(by_qty.values(),
+                  key=lambda t: (t["min_qty"] is None, t["min_qty"] or 0))
 
 
 # ---------- SKU（PRD #141） ----------
@@ -299,7 +462,12 @@ def _extract_sku_selector(raw: dict) -> Optional[dict]:
 
 
 def _build_prop_image_map(biz: dict) -> dict[str, str]:
-    """skuProps[].value[]: {name, imageUrl} → 规格名 → 规格图 URL。"""
+    """skuProps[].value[]: {name, imageUrl} → 归一化规格名 → 规格图 URL。
+
+    键经 _norm_name 归一化（反转义 + 去空白），与 specAttrs 拆分后的
+    维度值同规则匹配——2026-09 采样：specAttrs 带 &gt; 实体导致
+    精确匹配全部失败（规格图 0/34），归一化后修复。
+    """
     mapping: dict[str, str] = {}
     for prop in biz.get("skuProps") or []:
         if not isinstance(prop, dict):
@@ -307,24 +475,53 @@ def _build_prop_image_map(biz: dict) -> dict[str, str]:
         for v in prop.get("value") or []:
             if not isinstance(v, dict):
                 continue
-            name = clean_text(v.get("name"))
+            name = v.get("name")
             img = v.get("imageUrl")
-            if name and isinstance(img, str):
-                u = normalize_url(img)
-                if is_image_url(u):
-                    mapping[name] = u
+            if not name or not isinstance(img, str):
+                continue
+            u = normalize_url(img)
+            if is_image_url(u):
+                mapping[_norm_name(name)] = u
     return mapping
 
 
+def _match_spec_image(value: str, prop_images: dict[str, str]) -> Optional[str]:
+    """规格值 → 规格图：归一化精确匹配 > 包含匹配（双向）。"""
+    if not prop_images or not value:
+        return None
+    key = _norm_name(value)
+    if key in prop_images:
+        return prop_images[key]
+    for name, url in prop_images.items():
+        if key and name and (key in name or name in key):
+            return url
+    return None
+
+
+def _build_skus_from_entry(entry: dict, spec_text: str,
+                           prop_names: list[str],
+                           prop_images: dict[str, str]) -> list[dict]:
+    """specAttrs（'颜色值>规格值'，HTML 实体转义过）→ 多维 spec 列表。"""
+    raw_value = unescape_text(entry.get("specAttrs")) or unescape_text(spec_text) or ""
+    values = [v.strip() for v in raw_value.split(">") if v.strip()]
+    if not values:
+        values = [v.strip() for v in unescape_text(spec_text).split(">")] \
+            if spec_text else []
+    spec: list[dict] = []
+    for i, value in enumerate(values):
+        name = prop_names[i] if i < len(prop_names) else (
+            prop_names[-1] if prop_names else "规格")
+        spec.append({"name": name, "value": value})
+    return spec
+
+
 def _parse_skus_from_selector(biz: dict) -> list[ScrapedSku]:
-    """skuInfoMap：key=规格文本，value 含 skuId/price/canBookCount/specAttrs。"""
+    """skuInfoMap：key=规格文本，value 含 skuId/price/canBookCount/specAttrs/saleCount。"""
     sku_map = biz.get("skuInfoMap") or biz.get("originalSkuInfoMap") or {}
     if not isinstance(sku_map, dict) or not sku_map:
         return []
-    props = biz.get("skuProps") or []
-    prop_name = None
-    if isinstance(props, list) and props and isinstance(props[0], dict):
-        prop_name = clean_text(props[0].get("prop")) or "规格"
+    props = [p for p in (biz.get("skuProps") or []) if isinstance(p, dict)]
+    prop_names = [clean_text(p.get("prop")) or "规格" for p in props]
     prop_images = _build_prop_image_map(biz)
 
     skus: list[ScrapedSku] = []
@@ -334,8 +531,13 @@ def _parse_skus_from_selector(biz: dict) -> list[ScrapedSku]:
         sku_id = entry.get("skuId")
         if sku_id is None:
             continue
-        value = clean_text(entry.get("specAttrs")) or clean_text(spec_text)
-        spec = [{"name": prop_name, "value": value}] if value else []
+        spec = _build_skus_from_entry(entry, str(spec_text), prop_names, prop_images)
+        if not spec:
+            # 单值规格（无 > 分隔）时 specAttrs 整体是一个维度值
+            value = clean_text(unescape_text(entry.get("specAttrs"))) \
+                or clean_text(unescape_text(str(spec_text)))
+            spec = [{"name": prop_names[0] if prop_names else "规格",
+                     "value": value}] if value else []
         price = None
         for k in ("discountPrice", "price", "multiPrice"):
             if entry.get(k) is not None:
@@ -348,7 +550,18 @@ def _parse_skus_from_selector(biz: dict) -> list[ScrapedSku]:
                 stock = int(str(entry["canBookCount"]).strip())
             except ValueError:
                 pass
-        image = prop_images.get(value or "")
+        sale_count = None
+        if entry.get("saleCount") is not None:
+            try:
+                sale_count = int(str(entry["saleCount"]).strip())
+            except ValueError:
+                pass
+        # 规格图：按各维度值归一化匹配（颜色维度通常带图）
+        image = None
+        for item in spec:
+            image = _match_spec_image(item["value"], prop_images)
+            if image:
+                break
         skus.append(ScrapedSku(
             source_sku_id=str(sku_id),
             spec=spec,
@@ -357,6 +570,7 @@ def _parse_skus_from_selector(biz: dict) -> list[ScrapedSku]:
             stock=stock,
             image_url=image,
             tier_prices=[],
+            sale_count=sale_count,
         ))
     return skus
 
@@ -412,12 +626,19 @@ def _parse_selector_data(biz: dict) -> dict:
 # ---------- 主入口 ----------
 
 def parse_product(raw: dict, url: str) -> ScrapedProduct:
-    """raw = {"responses": [...], "globals": {...}, "dom": {...}}。"""
+    """raw = {"responses": [...], "globals": {...}, "dom": {...},
+    "html": 页面HTML(可选), "document_title": <title>文本(可选)}。"""
     blobs: list[Any] = list(raw.get("responses") or [])
     globals_data = raw.get("globals") or {}
     if isinstance(globals_data, dict) and globals_data:
         blobs.append(globals_data)
     dom = raw.get("dom") or {}
+    html = raw.get("html") or ""
+
+    # 新版页面（2026-09）数据在内联 <script> JSON 中，与 XHR 同等参与解析
+    embedded = extract_embedded_json(html)
+    if embedded:
+        blobs.extend(embedded)
 
     offer_id = extract_offer_id(url) or _first_str(
         {"blobs": blobs}, ("offerId", "offer_id"))
@@ -426,10 +647,21 @@ def parse_product(raw: dict, url: str) -> ScrapedProduct:
 
     # 结构化 SKU 选择器数据（最可靠的一手来源）
     biz = _extract_sku_selector(raw)
+    if biz is None and embedded:
+        # Firecrawl 兜底通道：无 XHR，从内嵌 JSON 深搜 skuSelectorBizModel
+        for d in _walk(embedded):
+            if isinstance(d, dict) and "skuSelectorBizModel" in d \
+                    and isinstance(d["skuSelectorBizModel"], dict):
+                biz = d["skuSelectorBizModel"]
+                break
     sel = _parse_selector_data(biz) if biz else {}
 
-    # 标题：结构化 API > DOM（DOM 易抓到公司名）> 深度搜索
-    title = _extract_title_from_blobs(raw) or clean_text(dom.get("title")) \
+    # 标题：document <title> > 内嵌 JSON offerTitle/subject > XHR currentOffer.title
+    # > DOM（DOM 选择器易命中店铺模块杂值，仅兜底）> 深度搜索
+    title = extract_document_title(html) \
+        or extract_html_title(html) \
+        or _extract_title_from_blobs(raw) \
+        or clean_text(dom.get("title")) \
         or _first_str(blobs, SUBJECT_KEYS)
     if not title:
         raise ScrapeError("parse_failed", "无法解析商品标题，页面结构可能已变化")
@@ -497,6 +729,8 @@ def parse_product(raw: dict, url: str) -> ScrapedProduct:
         if m:
             video_url = m.group(1)
 
+    sales_text, sales_count = parse_sales(blobs, html, skus)
+
     return ScrapedProduct(
         source_product_id=offer_id,
         url=url,
@@ -512,6 +746,8 @@ def parse_product(raw: dict, url: str) -> ScrapedProduct:
         product_status=dom.get("product_status"),
         shipping_fee_cents=sel.get("shipping_fee_cents"),
         video_url=video_url,
+        sales_text=sales_text,
+        sales_count=sales_count,
     )
 
 

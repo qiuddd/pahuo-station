@@ -15,7 +15,9 @@ CAPTCHA_SELECTORS = (
 )
 
 # --- 商品基本信息 ---
-TITLE = ("h1.title", ".title-text", "h1[class*='title']", "h1")
+# 2026-09 采样：商品标题在 .title-content h1（页面首个 h1 是公司名，勿用裸 h1）
+TITLE = (".title-content h1", "h1.title", ".title-text",
+         "h1[class*='title']")
 MAIN_IMAGES = (
     "ul.image-list img",
     ".offer-img img",

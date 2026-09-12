@@ -7,7 +7,9 @@ from app.logging_setup import init_logging
 from app.scrapers.alibaba1688 import browser, selectors as S
 from app.scrapers.alibaba1688.models import ScrapedProduct
 from app.scrapers.alibaba1688.parsers import (ScrapeError, extract_offer_id,
-                                              find_detail_url, parse_product)
+                                              find_detail_url,
+                                              find_detail_url_from_html,
+                                              parse_product)
 
 logger = init_logging()
 
@@ -66,6 +68,29 @@ async def _wait_ready(page, timeout_s: float = 10.0) -> None:
                                      timeout=int(timeout_s * 1000))
     except Exception:
         pass  # 超时也继续尝试解析
+
+
+async def _wait_data_ready(page, captured: list, timeout_s: float = 20.0) -> None:
+    """就绪等待：等 SKU 数据接口真正返回，替代固定 sleep 赌时序（2026-09 采样根因）。
+
+    每 0.5s 检查一次：queryofferskuselectormodel 已捕获即就绪；
+    超时则退回短暂固定等待（页面可能改用其他通道，不强求）。
+    """
+    from app.scrapers.alibaba1688.parsers import API_SKU_SELECTOR
+    deadline = asyncio.get_event_loop().time() + timeout_s
+    while asyncio.get_event_loop().time() < deadline:
+        for b in captured:
+            if isinstance(b, dict) and b.get("api") == API_SKU_SELECTOR:
+                return
+        # 兜底：页面已出现标题区域且接口迟迟不来（结构可能再变）
+        try:
+            if await page.locator(S.TITLE[0]).first.is_visible():
+                if any(isinstance(b, dict) and b.get("api") for b in captured):
+                    return
+        except Exception:
+            pass
+        await _check_human(page)
+        await asyncio.sleep(0.5)
 
 
 async def _scroll_page(page) -> None:
@@ -265,7 +290,7 @@ async def scrape_product(url: str) -> tuple[ScrapedProduct, dict]:
         await page.goto(url, wait_until="domcontentloaded", timeout=60000)
         await _wait_ready(page)
         await _check_human(page)
-        await asyncio.sleep(2.5)  # 等待 SPA 数据渲染
+        await _wait_data_ready(page, captured)  # 就绪等待（替代固定 sleep）
         await _scroll_page(page)
         await _check_human(page)
         await _wait_detail_loaded(page)  # 详情懒加载渲染
@@ -274,17 +299,27 @@ async def scrape_product(url: str) -> tuple[ScrapedProduct, dict]:
         dom = await _extract_dom(page)
         globals_data = await _extract_globals(page)
         try:
+            document_title = await page.title()
+        except Exception:
+            document_title = None
+        try:
             html_content = await page.content()
         except Exception:
             html_content = ""
         raw = {"responses": captured, "globals": globals_data, "dom": dom,
-               "html": html_content}
-        product = parse_product(raw, url)
+               "html": html_content, "document_title": document_title}
+        try:
+            product = parse_product(raw, url)
+        except ScrapeError as e:
+            # 附带原始快照上抛，供失败落盘离线诊断
+            raise ScrapeError(e.code, e.message, raw=raw) from e
 
         if not product.detail_images:
-            detail_url = find_detail_url(raw)
+            # PC 页面内嵌 JSON 的 detailUrl（2026-09 采样验证可用，19 图）
+            detail_url = find_detail_url_from_html(html_content) \
+                or find_detail_url(raw)
             if not detail_url:
-                # PC 详情组件在自动化环境不渲染 → 从移动端 SSR 页面取 detailUrl
+                # 最后回退：移动端 SSR（2026-09 实测被风控拦截，保留以防恢复）
                 detail_url = await _fetch_mobile_detail_url(
                     context, product.source_product_id)
             if detail_url:

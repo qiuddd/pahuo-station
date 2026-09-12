@@ -12,6 +12,7 @@ class ScrapedSku:
     stock: Optional[int] = None                         # None=未知
     image_url: Optional[str] = None
     tier_prices: list[dict] = field(default_factory=list)
+    sale_count: Optional[int] = None                    # SKU 级销量（1688 saleCount）
 
 
 @dataclass
@@ -39,3 +40,5 @@ class ScrapedProduct:
     product_status: Optional[str] = None
     shipping_fee_cents: Optional[int] = None
     video_url: Optional[str] = None
+    sales_text: Optional[str] = None                    # 销量文案（如 "4.3万+"）
+    sales_count: Optional[int] = None                   # 解析出的销量数字
