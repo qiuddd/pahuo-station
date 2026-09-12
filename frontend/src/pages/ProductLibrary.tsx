@@ -1,11 +1,11 @@
 import { useMemo, useState } from 'react'
 import {
-  App, Button, Checkbox, Image, Input, Modal, Popconfirm, Select, Space, Table, Tag, Tooltip,
+  App, Button, Checkbox, Image, Input, Modal, Pagination, Popconfirm, Select, Space, Table, Tag, Tooltip,
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import {
-  CaretRightOutlined, DeleteOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined,
-  SlidersOutlined, ThunderboltOutlined,
+  CaretRightOutlined, DeleteOutlined, DownOutlined, DownloadOutlined, ReloadOutlined, SearchOutlined,
+  SlidersOutlined, ThunderboltOutlined, UpOutlined,
 } from '@ant-design/icons'
 import {
   useAutoPrice, useBulkUpdate, useCategories, useDeleteProduct, usePatchProduct,
@@ -26,6 +26,9 @@ interface Row {
   sku: Sku | null
   isFirst: boolean
   rowCount: number
+  /** 折叠提示行：点击展开该商品其余 SKU */
+  moreRow?: boolean
+  hiddenCount?: number
 }
 
 const SORT_OPTIONS = [
@@ -45,6 +48,9 @@ const SORT_OPTIONS = [
 
 const PAGE_SIZE = 50
 
+/** 每个商品默认显示的 SKU 行数，超出折叠为「展开其余 N 个规格」一行 */
+const SKU_PREVIEW_COUNT = 5
+
 interface Props {
   /** 库类型：domestic=国内(1688) 默认；overseas=海外(amazon 等) */
   library?: 'domestic' | 'overseas'
@@ -61,6 +67,8 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const [autoPriceOpen, setAutoPriceOpen] = useState(false)
   const [autoMargin, setAutoMargin] = useState<number | null>(null)
   const [costDetailOpen, setCostDetailOpen] = useState(false)
+  /** 已展开全部 SKU 的商品 id（规格多的商品默认折叠，防止把其他商品挤出屏幕） */
+  const [expandedProducts, setExpandedProducts] = useState<Set<number>>(new Set())
 
   const { data, isLoading, isFetching } = useProducts(filters)
   const { data: categories } = useCategories()
@@ -74,18 +82,53 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
     const out: Row[] = []
     for (const p of data?.items ?? []) {
       const skuList = p.skus.length ? p.skus : [null]
-      skuList.forEach((sku, i) => {
+      const expanded = expandedProducts.has(p.id)
+      // 规格多的商品默认只显示前 SKU_PREVIEW_COUNT 行，其余折叠为一行提示
+      const visible = expanded || skuList.length <= SKU_PREVIEW_COUNT
+        ? skuList
+        : skuList.slice(0, SKU_PREVIEW_COUNT)
+      visible.forEach((sku, i) => {
         out.push({
           key: sku ? `sku-${sku.id}` : `product-${p.id}`,
           product: p,
           sku,
           isFirst: i === 0,
-          rowCount: skuList.length,
+          rowCount: visible.length,
         })
       })
+      if (!expanded && skuList.length > SKU_PREVIEW_COUNT) {
+        out.push({
+          key: `more-${p.id}`,
+          product: p,
+          sku: null,
+          isFirst: false,
+          rowCount: 0,
+          moreRow: true,
+          hiddenCount: skuList.length - SKU_PREVIEW_COUNT,
+        })
+      } else if (expanded && skuList.length > SKU_PREVIEW_COUNT) {
+        out.push({
+          key: `more-${p.id}`,
+          product: p,
+          sku: null,
+          isFirst: false,
+          rowCount: 0,
+          moreRow: true,
+          hiddenCount: 0,
+        })
+      }
     }
     return out
-  }, [data])
+  }, [data, expandedProducts])
+
+  const toggleExpand = (productId: number) => {
+    setExpandedProducts((prev) => {
+      const next = new Set(prev)
+      if (next.has(productId)) next.delete(productId)
+      else next.add(productId)
+      return next
+    })
+  }
 
   const rowKeyMap = useMemo(() => new Map(rows.map((r) => [r.key as string, r])), [rows])
   const selectedProductIds = useMemo(
@@ -117,9 +160,9 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
     },
   }))
 
-  /** 商品级选择框切换：一个商品一个框，勾选=该商品全部 SKU 行选中 */
+  /** 商品级选择框切换：一个商品一个框，勾选=该商品全部 SKU 行选中（不含折叠提示行） */
   const toggleProductRow = (row: Row, checked: boolean) => {
-    const keys = rows.filter((r) => r.product.id === row.product.id).map((r) => r.key)
+    const keys = rows.filter((r) => r.product.id === row.product.id && !r.moreRow).map((r) => r.key)
     setSelectedRowKeys((prev) => {
       const set = new Set(prev.map(String))
       keys.forEach((k) => (checked ? set.add(k) : set.delete(k)))
@@ -133,6 +176,18 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const rowSpanCell = (row: Row) => ({
     rowSpan: row.isFirst ? row.rowCount : 0,
   })
+
+  /** 折叠提示行（从第 3 列起整行合并显示按钮；避开 fixed 列与 rowSpan 的错位问题） */
+  const withMoreRowColspan = (cols: ColumnsType<Row>): ColumnsType<Row> =>
+    cols.map((col, idx) => ({
+      ...col,
+      onCell: (row: Row) => {
+        if (row.moreRow) {
+          return idx === 2 ? { colSpan: cols.length - 2 } : { colSpan: 0 }
+        }
+        return typeof col.onCell === 'function' ? col.onCell(row) : {}
+      },
+    }))
 
   const columns: ColumnsType<Row> = [
     {
@@ -189,9 +244,31 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       dataIndex: ['product', 'product_code'],
       width: 90,
       onCell: rowSpanCell,
-      render: (v: string, row: Row) => (
-        <a onClick={() => setDrawerId(row.product.id)} style={{ fontWeight: 600 }}>{v}</a>
-      ),
+      render: (v: string, row: Row) => {
+        if (row.moreRow) {
+          // 折叠提示行：整行合并（colSpan 在 withMoreRowColspan 中处理）
+          return row.hiddenCount! > 0 ? (
+            <Button
+              size="small"
+              type="link"
+              icon={<DownOutlined />}
+              onClick={(e) => { e.stopPropagation(); toggleExpand(row.product.id) }}
+            >
+              展开其余 {row.hiddenCount} 个规格
+            </Button>
+          ) : (
+            <Button
+              size="small"
+              type="link"
+              icon={<UpOutlined />}
+              onClick={(e) => { e.stopPropagation(); toggleExpand(row.product.id) }}
+            >
+              收起
+            </Button>
+          )
+        }
+        return <a onClick={() => setDrawerId(row.product.id)} style={{ fontWeight: 600 }}>{v}</a>
+      },
     },
     {
       title: '商品标题',
@@ -277,26 +354,41 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
     {
       title: 'SKU / 规格',
       key: 'sku',
-      width: 150,
+      width: 190,
       render: (_: unknown, row: Row) => {
         if (!row.sku) return <Tag>无 SKU</Tag>
+        // 规格图（本地落盘优先，无本地用源图），点击可放大
+        const imgUrl = row.sku.local_sku_image_path
+          ? `/files/${row.sku.local_sku_image_path}`
+          : row.sku.source_sku_image_url
         // 规格逐项换行显示，最多 4 项（超出在 Tooltip 看全部）
         const specArr = (row.sku.work_spec?.length ? row.sku.work_spec : row.sku.source_spec) ?? []
         const items = specArr.slice(0, 4)
         return (
           <Tooltip title={row.sku.spec_display}>
-            <div>
-              <div style={{ fontSize: 12, color: '#888' }}>{row.sku.internal_sku_code}</div>
-              {items.length ? (
-                <div style={{ lineHeight: '18px' }}>
-                  {items.map((it, i) => (
-                    <div key={i}>{it.name}：{it.value}</div>
-                  ))}
-                  {specArr.length > 4 && (
-                    <div style={{ color: '#999' }}>+{specArr.length - 4} 项…</div>
-                  )}
-                </div>
-              ) : '-'}
+            <div style={{ display: 'flex', gap: 6, alignItems: 'flex-start' }}>
+              {imgUrl && (
+                <Image
+                  src={imgUrl}
+                  width={30}
+                  height={30}
+                  style={{ borderRadius: 4, objectFit: 'cover', flexShrink: 0 }}
+                  preview={{ src: imgUrl }}
+                />
+              )}
+              <div style={{ minWidth: 0 }}>
+                <div style={{ fontSize: 12, color: '#888' }}>{row.sku.internal_sku_code}</div>
+                {items.length ? (
+                  <div style={{ lineHeight: '18px' }}>
+                    {items.map((it, i) => (
+                      <div key={i}>{it.name}：{it.value}</div>
+                    ))}
+                    {specArr.length > 4 && (
+                      <div style={{ color: '#999' }}>+{specArr.length - 4} 项…</div>
+                    )}
+                  </div>
+                ) : '-'}
+              </div>
             </div>
           </Tooltip>
         )
@@ -701,18 +793,23 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         loading={isLoading || (isFetching && !data)}
         rowKey="key"
         dataSource={rows}
-        columns={columns}
+        columns={withMoreRowColspan(columns)}
         scroll={{ x: costDetailOpen ? 2070 + costItems.length * 72 : 2070 }}
         rowClassName={(row) => (row.isFirst ? 'product-first-row' : '')}
-        pagination={{
-          current: pageNum,
-          pageSize: PAGE_SIZE,
-          total,
-          showTotal: (t) => `共 ${t} 个商品`,
-          showSizeChanger: false,
-          onChange: (page) => setFilters((f) => ({ ...f, page })),
-        }}
+        pagination={false}
       />
+
+      {/* 商品级分页：数据已在后端按商品分页，行级交由表格内部折叠，禁止 antd 按行切片 */}
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+        <Pagination
+          current={pageNum}
+          pageSize={PAGE_SIZE}
+          total={total}
+          showTotal={(t) => `共 ${t} 个商品`}
+          showSizeChanger={false}
+          onChange={(page) => setFilters((f) => ({ ...f, page }))}
+        />
+      </div>
 
       {/* 商品详情侧栏 */}
       <ProductDetailDrawer productId={drawerId} onClose={() => setDrawerId(null)} />
