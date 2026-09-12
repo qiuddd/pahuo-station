@@ -37,11 +37,12 @@ def _get_image(db: Session, image_id: int) -> ProductImage:
 def _save_upload(content: bytes, product: Product, image_type: str,
                  seq: int, ext: str) -> tuple[str, str]:
     from app.config import PRODUCTS_DIR
-    directory = PRODUCTS_DIR / product.product_code / image_type
+    lib = "domestic" if product.source_platform == "1688" else "overseas"
+    directory = PRODUCTS_DIR / lib / product.product_code / image_type
     directory.mkdir(parents=True, exist_ok=True)
     file_name = f"{seq:03d}{ext}"
     (directory / file_name).write_bytes(content)
-    rel = f"products/{product.product_code}/{image_type}/{file_name}"
+    rel = f"products/{lib}/{product.product_code}/{image_type}/{file_name}"
     return rel.replace("\\", "/"), hashlib.sha256(content).hexdigest()
 
 
@@ -164,7 +165,7 @@ def export_images(product_id: int, db: Session = Depends(get_db)):
 @router.post("/api/products/{product_id}/video")
 async def replace_video(product_id: int, file: UploadFile,
                         db: Session = Depends(get_db)):
-    """上传本地视频替换商品视频（保存到本地 products/{code}/video/）。"""
+    """上传本地视频替换商品视频（保存到本地 products/{lib}/{code}/video/）。"""
     import hashlib
     from app.config import PRODUCTS_DIR
 
@@ -173,11 +174,12 @@ async def replace_video(product_id: int, file: UploadFile,
     if not content:
         raise HTTPException(400, "上传文件为空")
     ext = _ext_from_url(file.filename or "v.mp4") or ".mp4"
-    directory = PRODUCTS_DIR / product.product_code / "video"
+    lib = "domestic" if product.source_platform == "1688" else "overseas"
+    directory = PRODUCTS_DIR / lib / product.product_code / "video"
     directory.mkdir(parents=True, exist_ok=True)
     file_name = f"video{ext}"
     (directory / file_name).write_bytes(content)
-    rel = f"products/{product.product_code}/video/{file_name}"
+    rel = f"products/{lib}/{product.product_code}/video/{file_name}"
     product.local_video_path = rel.replace("\\", "/")
     db.commit()
     return {"local_video_path": product.local_video_path,
@@ -190,9 +192,10 @@ async def download_sku_images_api(product_id: int,
     """补下载 SKU 规格图到本地（历史数据 / 下载失败的补救）。"""
     product = _get_product(db, product_id)
     from app.images.downloader import download_sku_images
+    lib = "domestic" if product.source_platform == "1688" else "overseas"
     skus = db.execute(select(ProductSku).where(
         ProductSku.product_id == product_id)).scalars().all()
-    saved = await download_sku_images(skus, product.product_code)
+    saved = await download_sku_images(skus, product.product_code, lib=lib)
     db.commit()
     return {"downloaded": len(saved)}
 
@@ -216,6 +219,7 @@ async def download_source_images_api(product_id: int,
             ProductImage.product_id == product_id)).scalars().all():
         if i.local_path and i.image_type in counters:
             counters[i.image_type] = max(counters[i.image_type], i.sort_order)
+    lib = "domestic" if product.source_platform == "1688" else "overseas"
     saved = 0
     async with httpx.AsyncClient(timeout=30, follow_redirects=True,
                                  headers=HEADERS) as client:
@@ -228,11 +232,11 @@ async def download_source_images_api(product_id: int,
                 continue
             counters[img.image_type] = counters.get(img.image_type, 0) + 1
             seq = counters[img.image_type]
-            directory = PRODUCTS_DIR / product.product_code / img.image_type
+            directory = PRODUCTS_DIR / lib / product.product_code / img.image_type
             directory.mkdir(parents=True, exist_ok=True)
             file_name = f"{seq:03d}{_ext_from_url(url)}"
             (directory / file_name).write_bytes(resp.content)
-            img.local_path = f"products/{product.product_code}/{img.image_type}/{file_name}"
+            img.local_path = f"products/{lib}/{product.product_code}/{img.image_type}/{file_name}"
             img.file_hash = hashlib.sha256(resp.content).hexdigest()
             saved += 1
     db.commit()

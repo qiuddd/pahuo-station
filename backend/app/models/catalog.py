@@ -18,6 +18,8 @@ class Category(TimestampMixin, Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(Text, unique=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
+    # 货号字母代码（1 个字母，如 A/B/C/D；空 = 未设置，商品用默认前缀 A）
+    code_prefix: Mapped[Optional[str]] = mapped_column(Text)
 
     products: Mapped[list["Product"]] = relationship(back_populates="category")
 
@@ -44,10 +46,13 @@ class Product(TimestampMixin, Base):
     __table_args__ = (
         UniqueConstraint("source_platform", "source_product_id",
                          name="uq_product_source"),
+        # 货号同库内唯一：国内与海外各自从 A0001 起独立编号
+        UniqueConstraint("source_platform", "product_code",
+                         name="uq_product_platform_code"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    product_code: Mapped[str] = mapped_column(Text, unique=True, index=True)
+    product_code: Mapped[str] = mapped_column(Text, index=True)
     category_id: Mapped[Optional[int]] = mapped_column(
         ForeignKey("categories.id", ondelete="SET NULL"))
     supplier_id: Mapped[Optional[int]] = mapped_column(
@@ -93,12 +98,15 @@ class ProductSku(TimestampMixin, Base):
     __tablename__ = "product_skus"
     __table_args__ = (
         UniqueConstraint("product_id", "source_sku_id", name="uq_sku_source"),
+        # SKU 编码商品内唯一（货号分库后国内/海外可各有一个 A0001-001）
+        UniqueConstraint("product_id", "internal_sku_code",
+                         name="uq_sku_product_code"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     product_id: Mapped[int] = mapped_column(
         ForeignKey("products.id", ondelete="CASCADE"), index=True)
-    internal_sku_code: Mapped[str] = mapped_column(Text, unique=True)
+    internal_sku_code: Mapped[str] = mapped_column(Text, index=True)
     source_sku_id: Mapped[Optional[str]] = mapped_column(Text)
     source_specification_json: Mapped[Optional[str]] = mapped_column(Text)
     work_specification_json: Mapped[Optional[str]] = mapped_column(Text)

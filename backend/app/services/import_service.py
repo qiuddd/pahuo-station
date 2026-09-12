@@ -199,7 +199,7 @@ def save_product_from_scrape(db: Session, scraped, source_url: str) -> Product:
 
     supplier = upsert_supplier(db, scraped.shop)
     product = Product(
-        product_code=code_service.next_product_code(db),
+        product_code=code_service.next_product_code(db, platform),
         manual_sale_status="unlisted",
         source_platform=platform,
         source_product_id=scraped.source_product_id,
@@ -247,9 +247,10 @@ def save_product_from_scrape(db: Session, scraped, source_url: str) -> Product:
 
 
 def save_snapshot(db: Session, product: Product, raw: dict) -> None:
-    """首次采集快照（PRD #38）：data/raw/{code}/initial-{ts}.json。"""
+    """首次采集快照（PRD #38）：data/raw/{lib}/{code}/initial-{ts}.json。"""
     code = product.product_code
-    directory = RAW_DIR / code
+    lib = "domestic" if product.source_platform == "1688" else "overseas"
+    directory = RAW_DIR / lib / code
     directory.mkdir(parents=True, exist_ok=True)
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
     file_path = directory / f"initial-{ts}.json"
@@ -395,7 +396,9 @@ class ImportRunner:
                           for u in scraped.main_images] + \
                          [{"source_url": u, "image_type": "detail"}
                           for u in scraped.detail_images]
-                saved = await download_images(images, product.product_code)
+                saved = await download_images(
+                    images, product.product_code,
+                    lib=("domestic" if platform == "1688" else "overseas"))
                 for rec in saved:
                     db.add(ProductImage(product_id=product.id,
                                         image_type=rec["image_type"],
@@ -409,14 +412,17 @@ class ImportRunner:
                 from app.images.downloader import download_sku_images
                 fresh_skus = db.execute(select(ProductSku).where(
                     ProductSku.product_id == product.id)).scalars().all()
-                await download_sku_images(fresh_skus, product.product_code)
+                await download_sku_images(
+                    fresh_skus, product.product_code,
+                    lib=("domestic" if platform == "1688" else "overseas"))
                 db.commit()
                 # 商品视频（有则下载，无则跳过）
                 if scraped.video_url:
                     job.current_stage = "下载视频"
                     db.commit()
                     local_video = await download_video(
-                        scraped.video_url, product.product_code)
+                        scraped.video_url, product.product_code,
+                        lib=("domestic" if platform == "1688" else "overseas"))
                     if local_video:
                         product.local_video_path = local_video
                         db.commit()

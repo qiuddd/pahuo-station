@@ -137,6 +137,7 @@ export interface Category {
   id: number
   name: string
   sort_order: number
+  code_prefix: string | null
   product_count: number
 }
 

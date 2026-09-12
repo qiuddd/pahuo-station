@@ -324,7 +324,7 @@ export function useDeleteRule() {
 export function useCategoryMutations() {
   const inv = useInvalidator()
   const create = useMutation({
-    mutationFn: (data: { name: string; sort_order?: number }) =>
+    mutationFn: (data: { name: string; sort_order?: number; code_prefix?: string | null }) =>
       api.post('/api/categories', data),
     onSuccess: () => inv.invalidateCategories(),
   })

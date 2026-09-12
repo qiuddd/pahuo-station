@@ -68,8 +68,10 @@ backend/app/
 4. 亚马逊：Firecrawl 云端优先（rawHtml + 滚动触发懒加载）→ 失败回退本地 Playwright；变体逐 ASIN 抓价（间隔 10s）
 5. eBay：Firecrawl 主通道（本地无头 403）→ 本地 Playwright 回退；描述图从 itm.ebaydesc.com iframe 单独请求
 6. 落库：Product/SKU/图片记录 + 源数据快照（SourceSnapshot）；图片经 `images/downloader.py` 本地落盘到
-   `data/products/{编码}/`；采集缺项时任务条目标记 `partial`（error_code=incomplete_data），
-   **失败的原始页面也落盘** `data/raw/failed-{offerId}/`
+   `data/products/{domestic|overseas}/{货号}/`（图片按库分桶）；采集缺项时任务条目标记
+   `partial`（error_code=incomplete_data），**失败的原始页面也落盘** `data/raw/failed-{offerId}/`
+7. 落库后前端展示货号 = **分类字母 + 4 位序号**（国内/海外各自独立计数，规则见 README §5.1）；
+   商品改到设了字母的分类时 `renumber_product` 自动重编（SKU 码/图片目录/快照路径同步改名）
 
 ### 2.3 定价流程
 - 口径红线：**成本加成率 = 利润 ÷ 总成本**；建议最低价用二分搜索 + 按步长向上取整
@@ -129,6 +131,8 @@ cd backend ; python -m pytest
 | 库存/价格改了没保存 | 价格单元格失焦后才提交；详情抽屉内改动即时保存，注意看右上角提示 |
 | 数据库损坏 / 误删 | 从备份目录（设置页可查）找最近备份；删除的商品在 `data/trash/` |
 | python 命令找不到 | 用 `py -m uvicorn ...` 替代，或重装 Python 3.11 勾选 Add to PATH |
+| 货号没有按分类字母开头 | 分类字母在「设置→商品分类」点分类标签设置；改商品到该分类时自动重编（序号保留升 4 位） |
+| 改货号/分类后图片 404 | 货号重编会同步改名图片目录；若手工动过 data/products/ 目录会失配，用详情抽屉「补下载缺失图片」恢复 |
 
 ---
 

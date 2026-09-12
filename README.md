@@ -85,9 +85,10 @@ cd frontend ; npm install
 │  └─ utils/currency.tsx       # 三币种上下文（CNY/AUD/USD）
 ├─ data/                       # 运行数据（勿手动改动，不进 git）
 │  ├─ app.db                   # SQLite 主库
-│  ├─ products/{编码}/         # main/ detail/ sku/ 图片落盘
+│  ├─ products/{domestic|overseas}/{货号}/  # 图片落盘（按库分桶）
+│  ├─ raw/{domestic|overseas}/{货号}/       # 采集原始快照
 │  ├─ browser/1688/            # Playwright 持久化 profile（保留登录态）
-│  ├─ backups/ logs/ raw/ trash/
+│  ├─ backups/ logs/ trash/
 ├─ 启动爬货小站.bat            # 一键启动（检测已运行→只开页面；自动开浏览器）
 ├─ README.md                   # 使用说明
 ├─ DEVELOPMENT.md              # 开发维护手册（架构/流程/调试/排查/发布清单）
@@ -191,15 +192,27 @@ cd frontend ; npm install
 
 | 表 | 说明 |
 |---|---|
-| Product | 商品（编码 A001…、标题/工作标题、类目、状态、运费、来源平台与 URL、供应商、**销量 sales_text/sales_count**） |
-| ProductSku | SKU（内部编码、规格 JSON、货源价、库存、**list_price_cents=定价**、规格图） |
+| Product | 商品（**货号规则见下节**、标题/工作标题、类目、状态、运费、来源平台与 URL、供应商、**销量 sales_text/sales_count**） |
+| ProductSku | SKU（**编码=货号-序号，商品内唯一**、规格 JSON、货源价、库存、**list_price_cents=定价**、规格图） |
 | ProductImage | 图片记录（类型 / 本地路径 / 原始 URL） |
-| Category / Supplier | 分类 / 供应商 |
+| Category / Supplier | 分类（**可设货号字母代码 A-Z**）/ 供应商 |
 | ImportJob / ImportJobItem / SourceSnapshot | 导入任务 / 明细 / 源数据快照 |
 | PricingRuleDefinition / ProductRuleOverride | 全局成本规则 / 商品级覆盖 |
 | AppSettings | 运营参数（含 exchange_rate=AUD、**exchange_rate_usd**） |
 
 所有金额以 **CNY 分（int cents）** 存储，展示层再按币种换算。
+
+### 5.1 货号规则（2026-09-13 起）
+
+格式：**分类字母代码 + 4 位数字**，如 `A0001`、`B0001`。
+
+- **国内 / 海外独立编号**：两个库各自从 A0001 开始计数，互不连号
+- **字母对应分类**：在「设置 → 商品分类」给分类设置字母代码（1 个字母 A-Z）；
+  该分类下商品的货号以这个字母开头（如分类"宠物玩具"设 B，则新货号 B0001、B0002…）
+- 未分类或分类未设字母时用默认前缀 **A**
+- **把商品改到设置了字母的分类时自动重编货号**（序号保留升为 4 位，如 A0003 设为 B 类 → B0003；
+  改回未分类自动变回 A0003），SKU 编码、图片目录、原始数据快照同步更名
+- 新入库商品先按默认 A 前缀编号，整理时设分类后自动换前缀
 
 ## 6. API 一览（前缀 /api）
 

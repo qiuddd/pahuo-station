@@ -1,5 +1,6 @@
 """商品业务：序列化（含定价计算）、筛选/排序/分页、CRUD、批量操作、删除。"""
 import json
+import re
 import shutil
 from datetime import datetime
 from typing import Any, Optional
@@ -387,7 +388,8 @@ def create_product_manual(db: Session, data: dict) -> Product:
     if not work_title:
         raise ValueError("商品标题不能为空")
     product = Product(
-        product_code=code_service.next_product_code(db),
+        product_code=code_service.next_product_code(db, "manual",
+                                                    data.get("category_id")),
         category_id=data.get("category_id"),
         manual_sale_status=data.get("manual_sale_status") or "unlisted",
         source_platform="manual",
@@ -416,7 +418,59 @@ def create_product_manual(db: Session, data: dict) -> Product:
     return product
 
 
+def renumber_product(db: Session, product: Product, new_code: str) -> None:
+    """重编货号：同步更新 SKU 编码、图片/原始数据目录名、快照记录路径。
+
+    新货号唯一性按"同库内"校验（国内/海外可各有一个 A0001）。
+    """
+    from app.config import DATA_DIR, PRODUCTS_DIR, RAW_DIR
+
+    old_code = product.product_code
+    if old_code == new_code:
+        return
+    lib_dir = "domestic" if product.source_platform == "1688" else "overseas"
+    exists = db.execute(select(Product).where(
+        Product.product_code == new_code,
+        Product.id != product.id,
+        Product.source_platform == product.source_platform,
+    )).scalars().first()
+    if exists:
+        raise ValueError(f"货号 {new_code} 在本库已被其他商品使用")
+
+    # 1) 数据库：货号 + SKU 编码前缀
+    product.product_code = new_code
+    for sku in product.skus:
+        if sku.internal_sku_code.startswith(f"{old_code}-"):
+            sku.internal_sku_code = new_code + sku.internal_sku_code[len(old_code):]
+
+    # 2) 图片目录与原始数据目录改名（目录按库分桶：products/{lib}/{code}）
+    for base in (PRODUCTS_DIR, RAW_DIR):
+        old_dir = base / lib_dir / old_code if (base / lib_dir).exists() else base / old_code
+        new_dir = base / lib_dir / new_code
+        if old_dir.exists():
+            if new_dir.exists():
+                raise ValueError(f"目录 {new_dir} 已存在，无法重命名")
+            import shutil
+            shutil.move(str(old_dir), str(new_dir))
+
+    # 3) 快照记录路径里的旧货号（相对 data/ 的路径，含库桶）
+    from app.models import SourceSnapshot
+    for snap in db.execute(select(SourceSnapshot).where(
+            SourceSnapshot.product_id == product.id)).scalars().all():
+        if snap.file_path and old_code in snap.file_path:
+            snap.file_path = snap.file_path.replace(
+                f"/{old_code}/", f"/{lib_dir}/{new_code}/").replace(old_code, new_code)
+
+    # 4) 视频路径（local_video_path 含 products/.../{code}/...）
+    if product.local_video_path and old_code in product.local_video_path:
+        product.local_video_path = product.local_video_path.replace(old_code, new_code)
+
+    db.commit()
+    db.refresh(product)
+
+
 def update_product(db: Session, product: Product, data: dict) -> Product:
+    old_category_id = product.category_id
     allowed = {"work_title", "work_description", "notes", "category_id",
                "manual_sale_status", "product_code", "source_shipping_fee_cents"}
     for key, value in data.items():
@@ -424,14 +478,37 @@ def update_product(db: Session, product: Product, data: dict) -> Product:
             continue
         if key == "manual_sale_status" and value not in SALE_STATUSES:
             raise ValueError(f"非法商品状态：{value}")
+        if key == "category_id" and value == 0:
+            value = None  # 前端用 0 表示「未分类」（外键需要 NULL）
         if key == "product_code" and value:
             exists = db.execute(select(Product).where(
-                Product.product_code == value, Product.id != product.id)
-            ).scalars().first()
+                Product.product_code == value,
+                Product.id != product.id,
+                Product.source_platform == product.source_platform,
+            )).scalars().first()
             if exists:
-                raise ValueError(f"货号 {value} 已被其他商品使用")
+                raise ValueError(f"货号 {value} 在本库已被其他商品使用")
         setattr(product, key, value)
     db.commit()
+
+    # 分类变化且新分类设置了字母代码 → 自动按分类重编货号（前缀=分类字母，序号本库递增）
+    new_category_id = product.category_id
+    if new_category_id != old_category_id:
+        from app.services import code_service
+        prefix = code_service.category_prefix(db, new_category_id)
+        if product.product_code and not product.product_code.startswith(prefix):
+            # 优先沿用原数字（补齐 4 位）；该号已被占用则取本库该前缀下一个号
+            num_part = re.sub(r"^[A-Z]+", "", product.product_code)
+            candidate = f"{prefix}{int(num_part):04d}" if num_part.isdigit() else None
+            taken = db.execute(select(Product).where(
+                Product.product_code == candidate,
+                Product.id != product.id)).scalars().first() if candidate else True
+            if candidate and not taken:
+                renumber_product(db, product, candidate)
+            else:
+                renumber_product(db, product, code_service.next_product_code(
+                    db, product.source_platform, new_category_id))
+
     db.refresh(product)
     return product
 

@@ -131,17 +131,18 @@ def delete_sku(sku_id: int, db: Session = Depends(get_db)):
 @router.post("/{sku_id}/image")
 async def upload_sku_image(sku_id: int, file: UploadFile,
                            db: Session = Depends(get_db)):
-    """SKU 规格图片上传（PRD #23）。"""
+    """SKU 规格图片上传/替换（PRD #23）。"""
     sku = _get_sku(db, sku_id)
     from app.config import PRODUCTS_DIR
+    lib = "domestic" if sku.product.source_platform == "1688" else "overseas"
     content = await file.read()
     ext = _ext_from_url(file.filename or "x.jpg")
-    directory = PRODUCTS_DIR / sku.product.product_code / "sku"
+    directory = PRODUCTS_DIR / lib / sku.product.product_code / "sku"
     directory.mkdir(parents=True, exist_ok=True)
     file_name = f"{sku.internal_sku_code}{ext}"
     (directory / file_name).write_bytes(content)
     sku.local_sku_image_path = \
-        f"products/{sku.product.product_code}/sku/{file_name}"
+        f"products/{lib}/{sku.product.product_code}/sku/{file_name}"
     db.commit()
     return {"local_sku_image_path": sku.local_sku_image_path,
             "url": f"/files/{sku.local_sku_image_path}"}

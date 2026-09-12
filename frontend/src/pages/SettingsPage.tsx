@@ -29,6 +29,7 @@ export default function SettingsPage() {
   const [addRuleOpen, setAddRuleOpen] = useState(false)
   const [addRuleGroup, setAddRuleGroup] = useState<'discount' | 'cost'>('cost')
   const [newCatName, setNewCatName] = useState('')
+  const [newCatPrefix, setNewCatPrefix] = useState('')
 
   useEffect(() => {
     if (settings) {
@@ -282,20 +283,32 @@ export default function SettingsPage() {
           size="small"
           onClick={() => {
             setNewCatName('')
+            setNewCatPrefix('')
             modal.confirm({
               title: '新增分类',
               content: (
-                <Input
-                  placeholder="分类名称"
-                  style={{ marginTop: 12 }}
-                  value={newCatName}
-                  onChange={(e) => setNewCatName(e.target.value)}
-                />
+                <div style={{ marginTop: 12 }}>
+                  <Input
+                    placeholder="分类名称"
+                    value={newCatName}
+                    onChange={(e) => setNewCatName(e.target.value)}
+                    style={{ marginBottom: 8 }}
+                  />
+                  <Input
+                    placeholder="货号字母代码（1 个字母，如 A/B/C/D，可留空）"
+                    maxLength={1}
+                    value={newCatPrefix}
+                    onChange={(e) => setNewCatPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                  />
+                  <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
+                    设置后，该分类下新入库商品的货号以这个字母开头（如 B0001）。
+                  </div>
+                </div>
               ),
               onOk: () => {
                 const name = newCatName.trim()
                 if (!name) { message.warning('名称不能为空'); return Promise.reject(new Error('empty')) }
-                return catMut.create.mutateAsync({ name }).then(
+                return catMut.create.mutateAsync({ name, code_prefix: newCatPrefix || null }).then(
                   () => message.success('已创建'),
                   (e: any) => { message.error(e.message); throw e },
                 )
@@ -311,6 +324,32 @@ export default function SettingsPage() {
             <Tag
               key={c.id}
               closable
+              style={{ fontSize: 13, padding: '2px 8px', cursor: 'pointer' }}
+              onClick={() => {
+                setNewCatPrefix(c.code_prefix ?? '')
+                modal.confirm({
+                  title: `编辑分类「${c.name}」的货号字母`,
+                  content: (
+                    <div style={{ marginTop: 12 }}>
+                      <Input
+                        placeholder="1 个字母，如 A/B/C/D（留空 = 用默认 A）"
+                        maxLength={1}
+                        value={newCatPrefix}
+                        onChange={(e) => setNewCatPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
+                      />
+                      <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
+                        保存后，把商品改到该分类时会自动重编货号（序号保留、升为 4 位）。
+                      </div>
+                    </div>
+                  ),
+                  onOk: () => catMut.patch.mutateAsync(
+                    { id: c.id, data: { code_prefix: newCatPrefix || null } },
+                  ).then(
+                    () => message.success('已保存'),
+                    (e: any) => { message.error(e.message); throw e },
+                  ),
+                })
+              }}
               onClose={(e) => {
                 e.preventDefault()
                 modal.confirm({
@@ -322,9 +361,8 @@ export default function SettingsPage() {
                   }),
                 })
               }}
-              style={{ fontSize: 13, padding: '2px 8px' }}
             >
-              {c.name}（{c.product_count}）
+              {c.code_prefix ? `[${c.code_prefix}] ` : ''}{c.name}（{c.product_count}）
             </Tag>
           ))}
           {(!categories || categories.length === 0) && <span style={{ color: '#999' }}>暂无分类</span>}

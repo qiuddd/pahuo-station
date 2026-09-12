@@ -52,7 +52,7 @@ def test_duplicate_product_detection(db):
     save_product_from_scrape(db, _scraped("123456"), "https://detail.1688.com/offer/123456.html")
     count = db.execute(select(Product)).scalars().all()
     assert len(count) == 1
-    assert count[0].product_code == "A001"
+    assert count[0].product_code == "A0001"
     with pytest.raises(DuplicateProductError):
         save_product_from_scrape(db, _scraped("123456"),
                                  "https://detail.1688.com/offer/123456.html")
@@ -72,7 +72,7 @@ def test_source_work_separation(db):
 
 def test_sku_codes(db):
     product = save_product_from_scrape(db, _scraped(), "url")
-    assert [s.internal_sku_code for s in product.skus] == ["A001-001", "A001-002"]
+    assert [s.internal_sku_code for s in product.skus] == ["A0001-001", "A0001-002"]
 
 
 def test_global_inheritance_and_override(db):
@@ -126,7 +126,7 @@ def test_list_products_search(db):
     p = save_product_from_scrape(db, _scraped(), "url")
     result = ps.list_products(db, q="测试商品")
     assert result["total"] == 1
-    result = ps.list_products(db, q="A001")
+    result = ps.list_products(db, q="A0001")
     assert result["total"] == 1
     result = ps.list_products(db, q="不存在的关键词")
     assert result["total"] == 0
@@ -137,7 +137,7 @@ def test_manual_product_crud(db):
         "work_title": "手工商品",
         "skus": [{"spec": "颜色：红", "source_price": 3.5, "stock": 10}],
     })
-    assert product.product_code == "A001"
+    assert product.product_code == "A0001"
     assert product.skus[0].source_unit_price_cents == 350
     detail = ps.get_product_detail(db, product.id)
     assert detail["skus"][0]["pricing"]["recommended_min_list_price_cents"] is not None

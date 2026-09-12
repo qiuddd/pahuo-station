@@ -17,11 +17,32 @@ router = APIRouter(prefix="/api", tags=["categories"])
 class CategoryIn(BaseModel):
     name: str
     sort_order: int = 0
+    code_prefix: Optional[str] = None   # 货号字母代码（1 个字母，A-Z）
 
 
 class CategoryPatch(BaseModel):
     name: Optional[str] = None
     sort_order: Optional[int] = None
+    code_prefix: Optional[str] = None
+
+
+def _validate_prefix(raw: str | None) -> str | None:
+    """字母代码校验：1 个字母（存大写）；空 = 清除。"""
+    if raw is None:
+        return None
+    text = raw.strip().upper()
+    if not text:
+        return None
+    if not (len(text) == 1 and text.isalpha()):
+        raise HTTPException(400, "字母代码只能是 1 个英文字母（A-Z）")
+    return text
+
+
+def _prefix_taken(db: Session, prefix: str, exclude_id: int | None = None) -> bool:
+    stmt = select(Category).where(Category.code_prefix == prefix)
+    if exclude_id:
+        stmt = stmt.where(Category.id != exclude_id)
+    return db.execute(stmt).scalars().first() is not None
 
 
 @router.get("/categories")
@@ -32,6 +53,7 @@ def list_categories(db: Session = Depends(get_db)):
         select(Product.category_id, func.count(Product.id))
         .group_by(Product.category_id)).all())
     return [{"id": c.id, "name": c.name, "sort_order": c.sort_order,
+             "code_prefix": c.code_prefix,
              "product_count": counts.get(c.id, 0)} for c in cats]
 
 
@@ -43,7 +65,10 @@ def create_category(payload: CategoryIn, db: Session = Depends(get_db)):
     exists = db.execute(select(Category).where(Category.name == name)).scalars().first()
     if exists:
         raise HTTPException(400, f"分类“{name}”已存在")
-    cat = Category(name=name, sort_order=payload.sort_order)
+    prefix = _validate_prefix(payload.code_prefix)
+    if prefix and _prefix_taken(db, prefix):
+        raise HTTPException(400, f"字母代码 {prefix} 已被其他分类使用")
+    cat = Category(name=name, sort_order=payload.sort_order, code_prefix=prefix)
     db.add(cat)
     db.commit()
     return {"id": cat.id, "name": cat.name, "sort_order": cat.sort_order}
@@ -62,8 +87,14 @@ def patch_category(category_id: int, payload: CategoryPatch,
         cat.name = name
     if payload.sort_order is not None:
         cat.sort_order = payload.sort_order
+    if "code_prefix" in payload.model_dump(exclude_none=False):
+        prefix = _validate_prefix(payload.code_prefix)
+        if prefix and _prefix_taken(db, prefix, exclude_id=cat.id):
+            raise HTTPException(400, f"字母代码 {prefix} 已被其他分类使用")
+        cat.code_prefix = prefix
     db.commit()
-    return {"id": cat.id, "name": cat.name, "sort_order": cat.sort_order}
+    return {"id": cat.id, "name": cat.name, "sort_order": cat.sort_order,
+            "code_prefix": cat.code_prefix}
 
 
 @router.delete("/categories/{category_id}")
