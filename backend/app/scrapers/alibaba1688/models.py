@@ -1,0 +1,41 @@
+"""采集结果数据结构（与数据库解耦，PRD #46）。"""
+from dataclasses import dataclass, field
+from typing import Optional
+
+
+@dataclass
+class ScrapedSku:
+    source_sku_id: str
+    spec: list[dict] = field(default_factory=list)      # [{name, value}]
+    price_cents: Optional[int] = None                   # 一件代发价；None=待确认
+    price_certain: bool = True                          # False=无法判断 1 件价格
+    stock: Optional[int] = None                         # None=未知
+    image_url: Optional[str] = None
+    tier_prices: list[dict] = field(default_factory=list)
+
+
+@dataclass
+class ScrapedShop:
+    supplier_id: Optional[str] = None
+    company_name: Optional[str] = None
+    shop_id: Optional[str] = None
+    shop_name: Optional[str] = None
+    shop_url: Optional[str] = None
+
+
+@dataclass
+class ScrapedProduct:
+    source_product_id: str
+    url: str
+    title: str
+    description: Optional[str] = None
+    attributes: dict = field(default_factory=dict)      # {材质: ABS}
+    main_images: list[str] = field(default_factory=list)
+    detail_images: list[str] = field(default_factory=list)
+    skus: list[ScrapedSku] = field(default_factory=list)
+    shop: ScrapedShop = field(default_factory=ScrapedShop)
+    weight: Optional[str] = None
+    moq: Optional[int] = None
+    product_status: Optional[str] = None
+    shipping_fee_cents: Optional[int] = None
+    video_url: Optional[str] = None

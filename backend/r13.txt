@@ -1,0 +1,25 @@
+﻿{
+ "api": "mtop.1688.mmga.offerdetail.service",
+ "data": {
+  "traceId": "213e038217870906347615559e10fa",
+  "showCompareEntry": false,
+  "currentOffer": {
+   "saleText": "已售50+件",
+   "offerUrl": "https://detail.1688.com/offer/1053772217896.html",
+   "price": 10.0,
+   "imageUrl": "https://cbu01.alicdn.com/img/ibank/O1CN01VVzMAN2EukV4i36pS_!!2222383828805-0-cib.jpg",
+   "offerId": 1053772217896,
+   "isCurrentOffer": true,
+   "title": "猫玩具耐磨猫抓球猫咪猫爪板立式剑麻球猫抓板猫爬架一体宠物用品",
+   "priceTypeText": "新人价",
+   "priceText": "¥10"
+  },
+  "offerList": [],
+  "candidateCount": 0
+ },
+ "ret": [
+  "SUCCESS::调用成功"
+ ],
+ "traceId": "213e038217870906347615559e10fa",
+ "v": "1.0"
+}

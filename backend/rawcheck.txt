@@ -1,0 +1,7 @@
+﻿files: ['..\\data\\raw\\A004\\initial-20260819-060609.json']
+=== globals keys: []
+=== responses count: 34
+=== dom title: '南阳沐野生物科技有限公司'
+=== dom price_text: None
+=== dom main_images: 0
+=== dom attributes: []

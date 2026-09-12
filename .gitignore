@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# Node / 前端构建产物
+node_modules/
+frontend/dist/
+frontend/tsconfig.tsbuildinfo
+
+# 运行数据（SQLite、图片、浏览器登录态、日志、备份）与密钥
+data/
+
+# 日志与临时文件
+*.log
+*.tmp

@@ -1,0 +1,387 @@
+import { useEffect, useState } from 'react'
+import {
+  App, Badge, Button, Card, Form, Input, InputNumber, Modal, Popconfirm, Radio, Select, Space,
+  Switch, Table, Tag,
+} from 'antd'
+import {
+  useBackups, useCategories, useCategoryMutations, useCreateBackup, useCreateRule,
+  useDeleteRule, usePatchRule, usePricingRules, usePutSettings, useSettings,
+} from '../api/hooks'
+import type { PricingRule } from '../api/types'
+
+export default function SettingsPage() {
+  const { message, modal } = App.useApp()
+  const [form] = Form.useForm()
+  const [ruleForm] = Form.useForm()
+
+  const { data: settings } = useSettings()
+  const { data: rules } = usePricingRules()
+  const { data: backups } = useBackups()
+  const { data: categories } = useCategories()
+
+  const putSettings = usePutSettings()
+  const createRule = useCreateRule()
+  const patchRule = usePatchRule()
+  const deleteRule = useDeleteRule()
+  const createBackup = useCreateBackup()
+  const catMut = useCategoryMutations()
+
+  const [addRuleOpen, setAddRuleOpen] = useState(false)
+  const [addRuleGroup, setAddRuleGroup] = useState<'discount' | 'cost'>('cost')
+  const [newCatName, setNewCatName] = useState('')
+
+  useEffect(() => {
+    if (settings) {
+      form.setFieldsValue({
+        ...settings,
+        target_margin_pct: settings.target_margin_bps / 100,
+        return_rate_pct: settings.return_rate_bps / 100,
+        rounding_step_yuan: settings.price_rounding_step_cents / 100,
+        return_loss_yuan: settings.return_loss_per_order_cents / 100,
+      })
+    }
+  }, [settings, form])
+
+  const saveSettings = () => {
+    form.validateFields().then((v) => {
+      putSettings.mutate(
+        {
+          low_stock_threshold: v.low_stock_threshold,
+          target_margin_bps: Math.round(v.target_margin_pct * 100),
+          price_rounding_step_cents: Math.round(v.rounding_step_yuan * 100),
+          return_rate_bps: Math.round(v.return_rate_pct * 100),
+          return_loss_per_order_cents: Math.round(v.return_loss_yuan * 100),
+          exchange_rate_mode: v.exchange_rate_mode,
+          ...(v.exchange_rate_mode === 'manual' && v.exchange_rate != null ? { exchange_rate: v.exchange_rate } : {}),
+          ...(v.exchange_rate_mode === 'manual' && v.exchange_rate_usd != null ? { exchange_rate_usd: v.exchange_rate_usd } : {}),
+          backup_keep_count: v.backup_keep_count,
+        },
+        { onSuccess: () => message.success('设置已保存'), onError: (e) => message.error(e.message) },
+      )
+    })
+  }
+
+  // ---------- 规则表 ----------
+  const ruleColumns = (group: 'discount' | 'cost') => {
+    const groupLabel = group === 'discount' ? '优惠' : '成本'
+    return [
+      { title: '名称', dataIndex: 'name', width: 150 },
+      {
+        title: '类型',
+        dataIndex: 'calculation_type',
+        width: 90,
+        render: (t: string) => (t === 'fixed_amount' ? '固定金额' : t === 'percentage' ? '百分比' : <Tag color="blue">系统公式</Tag>),
+      },
+      { title: '基准', dataIndex: 'calculation_basis', width: 80, render: (b: string) => (b === 'list_price' ? '挂牌价' : b === 'sale_price' ? '到手价' : '-') },
+      {
+        title: group === 'discount' ? '优惠值' : '成本值',
+        dataIndex: 'default_value',
+        width: 120,
+        render: (v: number, r: PricingRule) => (
+          <InputNumber
+            size="small"
+            value={v}
+            disabled={!r.enabled}
+            formatter={(val) => (r.calculation_type === 'percentage' ? `${((val ?? 0) / 100).toFixed(2)}%` : `${((val ?? 0) / 100).toFixed(2)}元`)}
+            parser={(text) => {
+              const n = parseFloat((text || '0').replace(/[^\d.-]/g, ''))
+              return Number.isNaN(n) ? 0 : Math.round(n * (r.calculation_type === 'percentage' ? 10000 : 100))
+            }}
+            onBlur={(e) => {
+              const raw = parseFloat((e.target as HTMLInputElement).value.replace(/[^\d.-]/g, ''))
+              if (!Number.isNaN(raw)) {
+                const cents = Math.round(raw * (r.calculation_type === 'percentage' ? 10000 : 100))
+                if (cents !== r.default_value) {
+                  patchRule.mutate(
+                    { id: r.id, data: { default_value: cents } },
+                    { onSuccess: () => message.success('已保存'), onError: (err) => message.error(err.message) },
+                  )
+                }
+              }
+            }}
+            style={{ width: 110 }}
+          />
+        ),
+      },
+      {
+        title: '启用',
+        dataIndex: 'enabled',
+        width: 70,
+        render: (v: boolean, r: PricingRule) => (
+          <Switch
+            size="small"
+            checked={v}
+            onChange={(checked) => patchRule.mutate(
+              { id: r.id, data: { enabled: checked } },
+              { onSuccess: () => message.success(checked ? '已启用' : '已禁用'), onError: (err) => message.error(err.message) },
+            )}
+          />
+        ),
+      },
+      {
+        title: '操作',
+        width: 70,
+        render: (_: unknown, r: PricingRule) => (
+          !r.system_key && (
+            <Popconfirm
+              title={`删除${groupLabel}规则“${r.name}”？`}
+              description="相关商品覆盖值将一并删除"
+              onConfirm={() => deleteRule.mutate(r.id, {
+                onSuccess: () => message.success('已删除'),
+                onError: (err) => message.error(err.message),
+              })}
+            >
+              <Button size="small" type="link" danger>删除</Button>
+            </Popconfirm>
+          )
+        ),
+      },
+    ]
+  }
+
+  const submitRule = () => {
+    ruleForm.validateFields().then((v) => {
+      createRule.mutate(
+        {
+          name: v.name,
+          rule_group: addRuleGroup,
+          calculation_type: v.calculation_type,
+          calculation_basis: v.calculation_type === 'fixed_amount' ? 'none' : v.calculation_basis,
+          default_value: Math.round(v.value * (v.calculation_type === 'percentage' ? 10000 : 100)),
+        },
+        {
+          onSuccess: () => { message.success('规则已创建'); setAddRuleOpen(false); ruleForm.resetFields() },
+          onError: (e) => message.error(e.message),
+        },
+      )
+    })
+  }
+
+  return (
+    <div style={{ maxWidth: 980, margin: '0 auto' }}>
+      {/* 全局参数 */}
+      <Card title="全局参数" size="small" style={{ marginBottom: 12 }}>
+        <Form form={form} layout="vertical" style={{ maxWidth: 560 }} disabled={!settings}>
+          <Space wrap size="large">
+            <Form.Item label="低库存阈值（件）" name="low_stock_threshold">
+              <InputNumber min={0} style={{ width: 120 }} />
+            </Form.Item>
+            <Form.Item
+              label="目标成本加成率（%）"
+              name="target_margin_pct"
+              tooltip="加成率 = 利润 ÷ 总成本。100% 表示利润等于成本（售价约为成本的 2 倍）。用于计算建议最低价与自动定价。"
+            >
+              <InputNumber min={0} max={10000} step={1} style={{ width: 120 }} />
+            </Form.Item>
+            <Form.Item label="售价取整步长（元）" name="rounding_step_yuan">
+              <InputNumber min={0} step={0.1} style={{ width: 120 }} />
+            </Form.Item>
+            <Form.Item label="退货率（%）" name="return_rate_pct">
+              <InputNumber min={0} max={100} style={{ width: 120 }} />
+            </Form.Item>
+            <Form.Item label="单笔退货损失（元）" name="return_loss_yuan">
+              <InputNumber min={0} style={{ width: 120 }} />
+            </Form.Item>
+            <Form.Item label="备份保留数量" name="backup_keep_count">
+              <InputNumber min={1} max={100} style={{ width: 120 }} />
+            </Form.Item>
+          </Space>
+          <Form.Item label="汇率模式" name="exchange_rate_mode">
+            <Radio.Group
+              options={[
+                { value: 'auto', label: '自动获取（每日启动时刷新）' },
+                { value: 'manual', label: '手动设置' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate={(a, b) => a.exchange_rate_mode !== b.exchange_rate_mode}>
+            {({ getFieldValue }) =>
+              getFieldValue('exchange_rate_mode') === 'manual' ? (
+                <Space size="large">
+                  <Form.Item label="手动汇率（1 CNY = ? AUD）" name="exchange_rate">
+                    <InputNumber min={0.01} step={0.01} style={{ width: 160 }} />
+                  </Form.Item>
+                  <Form.Item label="手动汇率（1 CNY = ? USD）" name="exchange_rate_usd">
+                    <InputNumber min={0.01} step={0.01} style={{ width: 160 }} />
+                  </Form.Item>
+                </Space>
+              ) : (
+                <p style={{ color: '#888' }}>
+                  当前自动汇率：1 CNY = {settings?.exchange_rate ?? '-'} AUD / {settings?.exchange_rate_usd ?? '-'} USD
+                  {settings?.exchange_rate_date
+                    ? `（${new Date(settings.exchange_rate_date).toLocaleDateString()}）`
+                    : ''}
+                </p>
+              )
+            }
+          </Form.Item>
+          <Button type="primary" loading={putSettings.isPending} onClick={saveSettings}>
+            保存设置
+          </Button>
+        </Form>
+      </Card>
+
+      {/* 定价规则 */}
+      <Card
+        title="定价规则（全局默认，商品可单独覆盖）"
+        size="small"
+        style={{ marginBottom: 12 }}
+        extra={
+          <Space>
+            <Select
+              size="small"
+              style={{ width: 110 }}
+              value={addRuleGroup}
+              onChange={setAddRuleGroup}
+              options={[{ value: 'cost', label: '成本规则' }, { value: 'discount', label: '优惠规则' }]}
+            />
+            <Button size="small" type="primary" ghost onClick={() => setAddRuleOpen(true)}>
+              新增规则
+            </Button>
+          </Space>
+        }
+      >
+        <h4>成本规则</h4>
+        <Table
+          className="dense-table" size="small" rowKey="id" pagination={false}
+          dataSource={(rules ?? []).filter((r) => r.rule_group === 'cost')}
+          columns={ruleColumns('cost')}
+        />
+        <h4 style={{ marginTop: 16 }}>优惠规则</h4>
+        <Table
+          className="dense-table" size="small" rowKey="id" pagination={false}
+          dataSource={(rules ?? []).filter((r) => r.rule_group === 'discount')}
+          columns={ruleColumns('discount')}
+        />
+      </Card>
+
+      {/* 分类管理 */}
+      <Card title="商品分类" size="small" style={{ marginBottom: 12 }} extra={
+        <Button
+          size="small"
+          onClick={() => {
+            setNewCatName('')
+            modal.confirm({
+              title: '新增分类',
+              content: (
+                <Input
+                  placeholder="分类名称"
+                  style={{ marginTop: 12 }}
+                  value={newCatName}
+                  onChange={(e) => setNewCatName(e.target.value)}
+                />
+              ),
+              onOk: () => {
+                const name = newCatName.trim()
+                if (!name) { message.warning('名称不能为空'); return Promise.reject(new Error('empty')) }
+                return catMut.create.mutateAsync({ name }).then(
+                  () => message.success('已创建'),
+                  (e: any) => { message.error(e.message); throw e },
+                )
+              },
+            })
+          }}
+        >
+          新增分类
+        </Button>
+      }>
+        <Space wrap>
+          {(categories ?? []).map((c) => (
+            <Tag
+              key={c.id}
+              closable
+              onClose={(e) => {
+                e.preventDefault()
+                modal.confirm({
+                  title: `删除分类“${c.name}”？`,
+                  content: `该分类下有 ${c.product_count} 个商品，删除后这些商品将变为“未分类”。`,
+                  onOk: () => catMut.remove.mutate(c.id, {
+                    onSuccess: () => message.success('已删除'),
+                    onError: (err) => message.error(err.message),
+                  }),
+                })
+              }}
+              style={{ fontSize: 13, padding: '2px 8px' }}
+            >
+              {c.name}（{c.product_count}）
+            </Tag>
+          ))}
+          {(!categories || categories.length === 0) && <span style={{ color: '#999' }}>暂无分类</span>}
+        </Space>
+      </Card>
+
+      {/* 备份 */}
+      <Card
+        title="数据备份"
+        size="small"
+        extra={
+          <Button
+            size="small"
+            type="primary"
+            ghost
+            loading={createBackup.isPending}
+            onClick={() => createBackup.mutate(undefined, {
+              onSuccess: (r) => message.success(`已创建备份：${r.name}`),
+              onError: (e) => message.error(e.message),
+            })}
+          >
+            立即备份
+          </Button>
+        }
+      >
+        <p style={{ color: '#888' }}>
+          每天首次启动程序会自动备份；备份数据位于 data/backups 目录，仅保留最近 {settings?.backup_keep_count ?? 10} 份。
+        </p>
+        <Table
+          className="dense-table" size="small" rowKey="name" pagination={false}
+          dataSource={backups ?? []}
+          columns={[
+            { title: '备份文件', dataIndex: 'name' },
+            { title: '大小', dataIndex: 'size_bytes', width: 110, render: (v: number) => `${(v / 1024 / 1024).toFixed(2)} MB` },
+            { title: '创建时间', dataIndex: 'created_at', width: 180, render: (v: string) => new Date(v).toLocaleString() },
+          ]}
+        />
+      </Card>
+
+      {/* 新增规则弹窗 */}
+      <Modal
+        title={`新增${addRuleGroup === 'cost' ? '成本' : '优惠'}规则`}
+        open={addRuleOpen}
+        onCancel={() => setAddRuleOpen(false)}
+        onOk={submitRule}
+        okButtonProps={{ loading: createRule.isPending }}
+      >
+        <Form form={ruleForm} layout="vertical" initialValues={{ calculation_type: 'fixed_amount', value: 0, calculation_basis: 'sale_price' }}>
+          <Form.Item label="规则名称" name="name" rules={[{ required: true, message: '请输入名称' }]}>
+            <Input placeholder="如：包装材料费" />
+          </Form.Item>
+          <Form.Item label="计算类型" name="calculation_type">
+            <Select
+              options={[
+                { value: 'fixed_amount', label: '固定金额（元/单）' },
+                { value: 'percentage', label: '百分比（%）' },
+              ]}
+            />
+          </Form.Item>
+          <Form.Item noStyle shouldUpdate={(a, b) => a.calculation_type !== b.calculation_type}>
+            {({ getFieldValue }) =>
+              getFieldValue('calculation_type') === 'percentage' ? (
+                <Form.Item label="计算基准" name="calculation_basis">
+                  <Select
+                    options={[
+                      { value: 'sale_price', label: '到手价' },
+                      { value: 'list_price', label: '挂牌价' },
+                    ]}
+                  />
+                </Form.Item>
+              ) : null
+            }
+          </Form.Item>
+          <Form.Item label="默认值" name="value" rules={[{ required: true }]}>
+            <InputNumber min={0} step={0.1} style={{ width: 160 }} addonAfter={ruleForm.getFieldValue('calculation_type') === 'percentage' ? '%' : '元'} />
+          </Form.Item>
+        </Form>
+      </Modal>
+    </div>
+  )
+}

@@ -1,0 +1,13 @@
+file: ..\data\raw\A004\initial-20260820-000115.json
+len: 3128399
+aplus_feature_div: 2
+aplus-media-library: 72
+aplus seg UUID imgs: 72 distinct=28
+mp4 total: 30; distinct=25
+preview mp4: 10
+  https://m.media-amazon.com/images/S/vse-vms-closed-captions-artifact-us-east-1-prod/closedCaptions/f70636df-63de-448c-b481-6d0d340
+  https://m.media-amazon.com/images/S/al-na-9d5791cf-3faf/afbd535b-d035-4c58-ba33-33c354916d77.mp4/r/THUMBNAIL_360P_FRAME_3_CAPTURE_
+  https://m.media-amazon.com/images/S/al-na-9d5791cf-3faf/dcf1e743-868f-4609-baa0-034324384942.mp4/productVideoOptimized.mp4
+  https://m.media-amazon.com/images/S/vse-vms-closed-captions-artifact-us-east-1-prod/closedCaptions/6123896e-1b91-4db8-9c8a-8cee8f8
+  https://m.media-amazon.com/images/S/vse-vms-closed-captions-artifact-us-east-1-prod/closedCaptions/17fa8270-4844-4dd5-bd0e-b103ec1
+  https://m.media-amazon.com/images/S/vse-vms-closed-captions-artifact-us-east-1-prod/closedCaptions/d03bf881-d358-4865-b3f9-8bd003a

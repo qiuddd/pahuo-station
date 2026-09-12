@@ -1,0 +1,14 @@
+﻿title: 南阳沐野生物科技有限公司
+shop: 沐野生物科技 b2b-1606365253
+moq: 1
+attrs: {'材质': '木', '产品类别': '磨爪玩具', '附加功能': '安全性', '使用场景': '室内'}
+main_images: 5
+   https://cbu01.alicdn.com/img/ibank/O1CN01VVzMAN2EukV4i36pS_!!2222383828805-0-cib.jpg
+   https://cbu01.alicdn.com/img/ibank/O1CN01VGrd8y2EukV9WrdPq_!!2222383828805-0-cib.jpg
+   https://cbu01.alicdn.com/img/ibank/O1CN01IKQPT82EukV4i1Mls_!!2222383828805-0-cib.jpg
+   https://cbu01.alicdn.com/img/ibank/O1CN01Zk5G1d2EukV9Ks3FV_!!2222383828805-0-cib.jpg
+   https://cbu01.alicdn.com/img/ibank/O1CN010tansN2EukV9KWJxW_!!2222383828805-0-cib.jpg
+skus: 3
+   6114057004669 [{'name': '颜色', 'value': '摩天轮猫抓球【特大号】直径18'}] 1300 certain: True stock: 57765
+   6114057004671 [{'name': '颜色', 'value': '摩天轮猫抓球【中号】直径12'}] 1100 certain: True stock: 63552
+   6114057004670 [{'name': '颜色', 'value': '摩天轮猫抓球【大号】直径15'}] 1200 certain: True stock: 68572

@@ -1,0 +1,3 @@
+main=9 detail=28 video=True
+video_url: https://m.media-amazon.com/images/S/vse-vms-closed-captions-artifact-us-east-1-prod/closedCaptions/96764733-c9a6-4ea0-85
+skus=10

@@ -1,0 +1,15 @@
+﻿===== resp[24] api: mtop.1688.wosc.queryofferskuselectormodel
+  data keys: ['debugContext', 'skuSelectorBizModel']
+  zh texts: ['广东省河源市', '摩天轮猫抓球', '摩天轮猫抓球', '摩天轮猫抓球', '摩天轮猫抓球', '摩天轮猫抓球', '摩天轮猫抓球', '摩天轮猫抓球', '摩天轮猫抓球', '摩天轮猫抓球', '摩天轮猫抓球', '摩天轮猫抓球']
+===== resp[26] api: mtop.relationrecommend.wirelessrecommend.recommend
+  data keys: ['result', 'hotKeywordResultNew', 'pvid', 'fields', 'scm', 'version', '__aldTrack__', 'tpp_trace']
+  zh texts: ['猫咪自嗨玩具', '猫咪自嗨玩具', '防滑洞洞鞋男', '防滑洞洞鞋男', '智能指纹锁', '智能指纹锁', '宠物玩具爆款', '宠物玩具爆款', '猫咪自嗨玩具', '防滑洞洞鞋男', '智能指纹锁', '宠物玩具爆款']
+===== resp[32] api: mtop.relationrecommend.wirelessrecommend.recommend
+  data keys: ['result', 'hotKeywordResultNew', 'pvid', 'fields', 'scm', 'version', '__aldTrack__', 'tpp_trace']
+  zh texts: ['猫咪自嗨玩具', '猫咪自嗨玩具', '防滑洞洞鞋男', '防滑洞洞鞋男', '智能指纹锁', '智能指纹锁', '宠物玩具爆款', '宠物玩具爆款', '猫咪自嗨玩具', '防滑洞洞鞋男', '智能指纹锁', '宠物玩具爆款']
+===== resp[23] api: mtop.1688.mmga.offerdetail.service
+  data keys: ['traceId', 'data']
+  zh texts: ['支持加图加字', '徐州萌安宠物用品有限公司', '支持一件代发', '徐州骄宠宠物用品有限公司', '广西杨桃李子工艺品有限公司', '徐州骄宠宠物用品有限公司', '曹县日海木制品有限公司', '徐州暖可宠物用品有限公司', '徐州萌安宠物用品有限公司', '徐州萌安宠物用品有限公司']
+===== resp[28] api: mtop.relationrecommend.wirelessrecommend.recommend
+  data keys: ['result', 'pvid', 'scm', 'version', 'tpp_trace']
+  zh texts: ['实验桶-2143342', '实验桶-105641', '实验桶-190600', '实验桶-190600']

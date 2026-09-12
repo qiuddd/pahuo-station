@@ -1,0 +1,22 @@
+import asyncio, json, sys
+sys.path.insert(0, '.')
+from app.scrapers.amazon.scraper import _parse_static_html
+
+raw = json.load(open(r'..\data\raw\A004\initial-20260820-000115.json', encoding='utf-8'))
+html = raw['html']
+p = _parse_static_html(html, raw['url'], 'B0F3YKVY4H')
+print('title:', bool(p and p.title))
+print('main=', len(p.main_images), 'detail=', len(p.detail_images))
+bad = [u for u in p.detail_images if not re.search(r'\.(jpg|jpeg|png|webp|gif)$', u)] if (re := __import__('re')) else []
+print('detail without ext:', len(bad))
+print('video_url:', p.video_url)
+
+async def main():
+    from app.images.downloader import download_images, download_video
+    items = [{"source_url": u, "image_type": "detail"} for u in p.detail_images[:3]]
+    saved = await download_images(items, 'A004')
+    print('sample detail downloaded:', len(saved), [s['local_path'] for s in saved])
+    v = await download_video(p.video_url, 'A004')
+    print('video saved:', v)
+
+asyncio.run(main())

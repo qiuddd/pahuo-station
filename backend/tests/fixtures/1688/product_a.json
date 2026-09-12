@@ -1,0 +1,76 @@
+{
+  "responses": [],
+  "globals": {
+    "__INIT_DATA": {
+      "data": {
+        "offerInfo": {
+          "offerId": "74234567891",
+          "subject": "奶酷夜光天牙仔汽车号码牌车载可爱公仔摆件创意挪车电话牌",
+          "description": "商品描述文本",
+          "images": [
+            "https://cbu01.alicdn.com/img/ibot/2026/1.jpg",
+            "https://cbu01.alicdn.com/img/ibot/2026/2.jpg",
+            "https://cbu01.alicdn.com/img/ibot/2026/3.jpg"
+          ],
+          "tradeModel": {
+            "priceRangeList": [
+              {"beginAmount": 1, "price": "5.00"},
+              {"beginAmount": 3, "price": "4.50"},
+              {"beginAmount": 10, "price": "4.00"}
+            ]
+          },
+          "shopInfo": {
+            "shopId": "shop-123",
+            "shopName": "某某汽车用品工厂店",
+            "companyName": "义乌市某某工艺品有限公司",
+            "memberId": "b2b-1688-abc"
+          },
+          "skuMap": {
+            "0": {
+              "skuId": "4288111",
+              "specs": [{"propertyName": "颜色", "valueName": "黑色"}],
+              "price": {
+                "priceRangeList": [
+                  {"beginAmount": 1, "price": "5.00"},
+                  {"beginAmount": 10, "price": "4.20"}
+                ]
+              },
+              "canBookCount": 126,
+              "imageUrl": "https://cbu01.alicdn.com/img/ibot/2026/sku1.jpg"
+            },
+            "1": {
+              "skuId": "4288112",
+              "specs": [{"propertyName": "颜色", "valueName": "白色"}],
+              "price": {
+                "priceRangeList": [
+                  {"beginAmount": 1, "price": "5.50"},
+                  {"beginAmount": 10, "price": "4.60"}
+                ]
+              },
+              "canBookCount": 0,
+              "imageUrl": "https://cbu01.alicdn.com/img/ibot/2026/sku2.jpg"
+            },
+            "2": {
+              "skuId": "4288113",
+              "specs": [
+                {"propertyName": "颜色", "valueName": "蓝色"},
+                {"propertyName": "套餐", "valueName": "套餐一"}
+              ],
+              "canBookCount": 23
+            }
+          }
+        }
+      }
+    }
+  },
+  "dom": {
+    "title": null,
+    "main_images": [],
+    "detail_images": ["https://cbu01.alicdn.com/img/ibot/2026/d1.jpg"],
+    "attributes": [
+      {"name": "材质", "value": "ABS"},
+      {"name": "风格", "value": "卡通"},
+      {"name": "适用位置", "value": "车内"}
+    ]
+  }
+}

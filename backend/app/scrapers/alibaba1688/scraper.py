@@ -1,0 +1,317 @@
+"""1688 商品采集器（Playwright 异步，串行采集 PRD #47）。"""
+import asyncio
+import re
+from typing import Optional
+
+from app.logging_setup import init_logging
+from app.scrapers.alibaba1688 import browser, selectors as S
+from app.scrapers.alibaba1688.models import ScrapedProduct
+from app.scrapers.alibaba1688.parsers import (ScrapeError, extract_offer_id,
+                                              find_detail_url, parse_product)
+
+logger = init_logging()
+
+DETAIL_IMG_RE = re.compile(r'(?:src|data-src)=["\'](https?://[^"\']+\.(?:jpg|jpeg|png|webp)["\'])', re.I)
+# 宽松图片 URL 提取（详情内容在 JS 字符串中，引号转义，不能用引号锚定）
+LOOSE_IMG_RE = re.compile(r'(https?://cbu0\d\.alicdn\.com/[^"\\\s<>]+?\.(?:jpg|jpeg|png|webp))', re.I)
+
+# 因人机验证而保留的页面（等用户完成后由下次采集清理）
+_HUMAN_PAGES: list = []
+
+
+async def _close_stale_human_pages() -> None:
+    """关闭之前因验证保留的页面（用户已完成验证或放弃）。"""
+    while _HUMAN_PAGES:
+        p = _HUMAN_PAGES.pop()
+        try:
+            await p.close()
+        except Exception:
+            pass
+
+
+class HumanVerificationRequired(Exception):
+    """检测到验证码 / 滑块 / 登录验证，需要人工接管（PRD #43）。"""
+
+
+async def _any_selector(page, selectors: tuple[str, ...]) -> bool:
+    for sel in selectors:
+        try:
+            if await page.locator(sel).first.is_visible():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+async def _check_human(page) -> None:
+    url = page.url or ""
+    if S.LOGIN_URL_PATTERN in url or any(p in url for p in S.CAPTCHA_URL_PATTERNS):
+        raise HumanVerificationRequired("1688 需要登录或人工验证")
+    if await _any_selector(page, S.CAPTCHA_SELECTORS):
+        raise HumanVerificationRequired("检测到人机验证组件")
+    try:
+        content = await page.content()
+    except Exception:
+        content = ""
+    if any(t in content for t in S.CAPTCHA_TEXTS):
+        # 文本匹配容易误伤商品文案，要求同时存在验证类组件特征或 URL 特征
+        if "验证" in content and ("slider" in content.lower() or "captcha" in content.lower()
+                                  or "baxia" in content.lower()):
+            raise HumanVerificationRequired("检测到人机验证")
+
+
+async def _wait_ready(page, timeout_s: float = 10.0) -> None:
+    try:
+        await page.wait_for_selector(", ".join(S.READY_SELECTORS),
+                                     timeout=int(timeout_s * 1000))
+    except Exception:
+        pass  # 超时也继续尝试解析
+
+
+async def _scroll_page(page) -> None:
+    """渐进滚动到底部，触发详情描述等懒加载内容。"""
+    try:
+        prev_height = 0
+        for _ in range(30):
+            await page.mouse.wheel(0, 1500)
+            await asyncio.sleep(0.35)
+            height = await page.evaluate("document.body.scrollHeight")
+            if height == prev_height:
+                break
+            prev_height = height
+        await page.evaluate("window.scrollTo(0, 0)")
+    except Exception:
+        pass
+
+
+async def _wait_detail_loaded(page, timeout_s: float = 6.0) -> None:
+    """等待详情描述区域渲染（懒加载后）。"""
+    try:
+        await page.wait_for_selector(
+            ", ".join(S.DETAIL_CONTAINER), timeout=int(timeout_s * 1000))
+    except Exception:
+        pass
+
+
+async def _extract_dom(page) -> dict:
+    dom: dict = {}
+
+    async def first_text(selectors) -> Optional[str]:
+        for sel in selectors:
+            try:
+                loc = page.locator(sel).first
+                if await loc.count():
+                    t = await loc.inner_text(timeout=2000)
+                    if t and t.strip():
+                        return t.strip()
+            except Exception:
+                continue
+        return None
+
+    async def attr_all(selectors, attr) -> list[str]:
+        out: list[str] = []
+        for sel in selectors:
+            try:
+                locs = page.locator(sel)
+                count = await locs.count()
+                for i in range(min(count, 30)):
+                    v = await locs.nth(i).get_attribute(attr)
+                    if v:
+                        out.append(v)
+                if out:
+                    return out
+            except Exception:
+                continue
+        return out
+
+    dom["title"] = await first_text(S.TITLE)
+    dom["main_images"] = await attr_all(S.MAIN_IMAGES, "src") or \
+        await attr_all(S.MAIN_IMAGES, "data-src")
+    dom["price_text"] = await first_text(S.PRICE)
+    dom["stock_text"] = await first_text(S.STOCK)
+    dom["description"] = None
+
+    # 属性键值对
+    attrs: list[dict] = []
+    try:
+        names = page.locator(", ".join(S.ATTRS_NAME))
+        values = page.locator(", ".join(S.ATTRS_VALUE))
+        n_count, v_count = await names.count(), await values.count()
+        for i in range(min(n_count, v_count, 40)):
+            n = (await names.nth(i).inner_text(timeout=1000)).strip()
+            v = (await values.nth(i).inner_text(timeout=1000)).strip()
+            if n and v:
+                attrs.append({"name": n.rstrip("：:"), "value": v})
+    except Exception:
+        pass
+    dom["attributes"] = attrs
+
+    # 详情图（同源容器中直接可见的部分；大部分情况通过 detailUrl 二次获取）
+    detail_imgs: list[str] = []
+    try:
+        for sel in S.DETAIL_CONTAINER:
+            locs = page.locator(sel).locator("img")
+            count = await locs.count()
+            for i in range(min(count, 80)):
+                v = await locs.nth(i).get_attribute("src") or \
+                    await locs.nth(i).get_attribute("data-src")
+                if v and v.startswith("http"):
+                    detail_imgs.append(v)
+            if detail_imgs:
+                break
+    except Exception:
+        pass
+    dom["detail_images"] = detail_imgs
+    return dom
+
+
+async def _extract_globals(page) -> dict:
+    globals_result: dict = {}
+    for var in ("__INIT_DATA", "__AER_DATA__", "g_page_config",
+                "dataUnderlineData", "pageData", "__GLOBAL_DATA", "GLOBAL_DATA"):
+        try:
+            v = await page.evaluate(f"window.{var} ? JSON.parse(JSON.stringify(window.{var})) : null")
+            if v:
+                globals_result[var] = v
+        except Exception:
+            continue
+    return globals_result
+
+
+async def _fetch_detail_images(context, detail_url: str) -> list[str]:
+    """详情描述为独立资源（offer_details JS 变量 / HTML），带 Cookie 请求获取。
+
+    内容格式：var offer_details={"content":"<img src=\\"...\\"/>..."}（引号转义），
+    因此用宽泛的 URL 正则直接提取。
+    """
+    try:
+        resp = await context.request.get(detail_url, timeout=20000)
+        html = await resp.text()
+        urls = LOOSE_IMG_RE.findall(html)
+        seen: list[str] = []
+        for u in urls:
+            if u not in seen:
+                seen.append(u)
+        return seen
+    except Exception as e:
+        logger.warning("详情页获取失败：%s", e)
+        return []
+
+
+MOBILE_INIT_DATA_RE = re.compile(
+    r"window\.__INIT_DATA\s*=\s*(\{.*?\})\s*[;<]", re.S)
+
+
+async def _fetch_mobile_detail_url(context, offer_id: str) -> Optional[str]:
+    """从移动端页面（SSR）提取详情描述 detailUrl。
+
+    PC 详情组件（od-product-description Web Component）在自动化环境下不渲染，
+    移动端 __INIT_DATA 的 cmod-odw-basic-description 组件带 detailUrl。
+    """
+    try:
+        resp = await context.request.get(
+            f"https://m.1688.com/offer/{offer_id}.html", timeout=25000)
+        text = await resp.text()
+        m = MOBILE_INIT_DATA_RE.search(text)
+        if not m:
+            return None
+        import json as _json
+        data = _json.loads(m.group(1))
+        for v in (data.get("data") or {}).values():
+            if (isinstance(v, dict)
+                    and v.get("componentType") == "@ali/cmod-odw-basic-description"):
+                u = (v.get("data") or {}).get("detailUrl")
+                if isinstance(u, str) and u.startswith("http"):
+                    return u
+    except Exception as e:
+        logger.warning("移动端详情 URL 获取失败：%s", e)
+    return None
+
+
+async def scrape_product(url: str) -> tuple[ScrapedProduct, dict]:
+    """采集单个商品。返回 (结果, 原始快照 raw)。
+
+    检测到人机验证时保留页面（不关闭），供用户在浏览器中完成验证；
+    下次采集开始前再清理这些遗留页面。
+    """
+    if not url or "1688.com" not in url:
+        raise ScrapeError("invalid_url", "不是有效的 1688 链接")
+    if not extract_offer_id(url):
+        raise ScrapeError("invalid_url", "无法从链接中识别商品 ID（需要 offer/xxx.html 格式）")
+
+    await _close_stale_human_pages()
+
+    context = await browser.get_context()
+    page = await context.new_page()
+    captured: list = []
+
+    async def on_response(resp):
+        try:
+            rt = resp.request.resource_type
+            # xhr/fetch 捕获 JSON；document 捕获 URL（详情描述可能是独立 HTML）
+            if rt in ("xhr", "fetch") and "1688.com" in (resp.url or ""):
+                ct = (resp.headers or {}).get("content-type", "")
+                if "json" in ct:
+                    captured.append(await resp.json())
+            elif rt == "document":
+                captured.append({"_documentUrl": resp.url})
+        except Exception:
+            pass
+
+    page.on("response", on_response)
+    raw: dict = {}
+    human_required = False
+    try:
+        await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        await _wait_ready(page)
+        await _check_human(page)
+        await asyncio.sleep(2.5)  # 等待 SPA 数据渲染
+        await _scroll_page(page)
+        await _check_human(page)
+        await _wait_detail_loaded(page)  # 详情懒加载渲染
+        await asyncio.sleep(1.0)
+
+        dom = await _extract_dom(page)
+        globals_data = await _extract_globals(page)
+        try:
+            html_content = await page.content()
+        except Exception:
+            html_content = ""
+        raw = {"responses": captured, "globals": globals_data, "dom": dom,
+               "html": html_content}
+        product = parse_product(raw, url)
+
+        if not product.detail_images:
+            detail_url = find_detail_url(raw)
+            if not detail_url:
+                # PC 详情组件在自动化环境不渲染 → 从移动端 SSR 页面取 detailUrl
+                detail_url = await _fetch_mobile_detail_url(
+                    context, product.source_product_id)
+            if detail_url:
+                product.detail_images = await _fetch_detail_images(context, detail_url)
+        return product, raw
+    except HumanVerificationRequired:
+        # 保留页面供人工完成验证（登录 / 滑块），不要关闭
+        human_required = True
+        if browser.is_headless():
+            # 无头模式下用户看不见页面 → 切换为有头浏览器并打开验证页供接管
+            try:
+                await page.close()
+            except Exception:
+                pass
+            try:
+                headed = await browser.switch_to_headed()
+                vp = await headed.new_page()
+                await vp.goto(url, wait_until="domcontentloaded", timeout=60000)
+                _HUMAN_PAGES.append(vp)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("弹出有头浏览器失败：%s", e)
+        else:
+            _HUMAN_PAGES.append(page)
+        raise
+    finally:
+        if not human_required:
+            try:
+                await page.close()
+            except Exception:
+                pass

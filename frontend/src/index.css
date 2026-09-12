@@ -1,0 +1,116 @@
+html, body, #root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  font-size: 13px;
+}
+
+/* 高密度表格 */
+.dense-table .ant-table-cell {
+  padding: 4px 8px !important;
+}
+
+.dense-table .ant-table-thead > tr > th {
+  padding: 6px 8px !important;
+  white-space: nowrap;
+}
+
+/* SKU 行背景微弱区分商品分组 */
+.product-first-row td {
+  border-top: 2px solid #e8e8e8 !important;
+}
+
+/* 数字列右对齐 */
+.num-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.editable-cell {
+  cursor: pointer;
+  padding: 2px 4px;
+  border-radius: 4px;
+  min-height: 22px;
+  display: inline-block;
+  min-width: 40px;
+  border-bottom: 1px dashed #c1c1c1; /* 常显可编辑状态 */
+}
+
+.editable-cell:hover {
+  background: rgba(0, 0, 0, 0.06);
+}
+
+/* 图片卡片 */
+.img-card {
+  position: relative;
+  width: 108px;
+  border: 1px solid #eee;
+  border-radius: 6px;
+  overflow: hidden;
+  background: #fafafa;
+}
+
+/* 图片卡片删除按钮：hover 浮现 */
+.img-card-del {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  opacity: 0;
+  transition: opacity 0.15s;
+  background: rgba(255, 255, 255, 0.9) !important;
+}
+
+.img-card:hover .img-card-del {
+  opacity: 1;
+}
+
+/* 总成本展开触发：点击展开成本明细 */
+.cost-expand {
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 4px;
+  border-radius: 4px;
+  transition: background 0.15s;
+}
+
+.cost-expand:hover {
+  background: rgba(212, 104, 8, 0.08);
+}
+
+.img-card.drag-over {
+  border-color: #1677ff;
+  box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.15);
+}
+
+.img-card .img-idx {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  background: rgba(0, 0, 0, 0.55);
+  color: #fff;
+  font-size: 11px;
+  padding: 0 4px;
+  border-radius: 3px;
+  z-index: 2;
+}
+
+.img-card .img-actions {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  justify-content: space-around;
+  background: rgba(0, 0, 0, 0.55);
+  opacity: 0;
+  transition: opacity 0.2s;
+  z-index: 2;
+}
+
+.img-card:hover .img-actions {
+  opacity: 1;
+}

@@ -1,0 +1,131 @@
+# 爬货小站 — 开发与维护手册（DEVELOPMENT.md）
+
+> 本文件是开发与维护问题的**唯一权威**；使用说明见 [README.md](README.md)，需求唯一标准见根目录 PRD 文档。
+> 文档版本：2026-09-12
+
+---
+
+## 1. 架构与模块职责
+
+单机 C/S 架构：FastAPI 后端（127.0.0.1:8000）同时提供 API、本地图片服务与前端静态托管；React 前端构建产物由后端托管，实现单 URL 访问。所有数据落在项目根 `data/`（SQLite + 图片文件）。
+
+```
+frontend/ (React 18 + TS + antd 5 + Vite)
+  src/api/          client.ts(axios 封装) hooks.ts(TanStack Query) types.ts
+  src/pages/        ProductLibrary(商品库/海外商品库共用,路由需带key)
+                    ImportPage(导入任务) SettingsPage(设置)
+                    ProductDetailDrawer(详情抽屉=查看+整理一体) ImageManager
+  src/components/   EditablePrice(币种换算编辑) EditableText RuleOverrides StatusTag
+  src/utils/        currency.tsx(三币种上下文) format.ts
+  dist/             构建产物，由后端托管（git 忽略，克隆后需先构建）
+
+backend/app/
+  main.py           FastAPI 入口：lifespan 初始化、CORS、/files 静态托管、SPA fallback
+                    （SPA catch-all 必须最后注册，且拦截 api/files/assets/docs 前缀）
+  config.py         全部路径常量（PROJECT_ROOT/data/...）、端口 8000、默认运营参数
+  db.py             SQLAlchemy 引擎与 SessionLocal（SQLite，CNY 分存储）
+  models/           catalog.py(Product/ProductSku/ProductImage/Category/Supplier)
+                    imports.py(ImportJob/ImportJobItem/SourceSnapshot)
+                    pricing.py(规则定义/商品级覆盖)  base.py
+  api/              路由层：products skus images categories import_jobs settings_api
+  services/         业务层：import_service(任务编排/限速) product_service
+                    pricing_service pricing 无关的 settings_service
+                    exchange_rate_service(每日抓汇率) backup_service(每日备份)
+                    code_service(商品编码 A001…)
+  pricing/engine.py 定价引擎（核心口径见 README §4.4，改动必须跑 pytest）
+  scrapers/
+    alibaba1688/    browser.py(Playwright 持久化 profile+有头接管) scraper.py
+                    parsers.py(解析) selectors.py models.py
+    amazon/         browser.py scraper.py（本地 Playwright 回退通道）
+    firecrawl_client.py  Firecrawl 云端采集客户端（海外优先通道+配额查询）
+  images/downloader.py   图片本地落盘（规格图防盗链必须本地化）
+  logging_setup.py  日志到 data/logs/app.log
+```
+
+**分层原则**：API 层只做参数校验与调用 service；解析逻辑只在 `scrapers/*/parsers.py`；金额一律 CNY 分（int cents），展示层再换算币种。
+
+---
+
+## 2. 关键流程生命周期
+
+### 2.1 启动流程（`main.py` lifespan）
+1. `ensure_dirs()` 建齐 data 子目录
+2. `Base.metadata.create_all` 建表（幂等，新表自动创建；**改已有表结构需手写迁移**，参考 `backend/_migrate.py` 的临时做法）
+3. `ensure_defaults` 写入默认设置 → `auto_backup_on_startup` 每天首次启动备份 SQLite（保留 N 份）
+4. 异步抓取当日汇率（open.er-api.com；失败沿用旧值并 warning）
+5. 退出时关闭 1688 / 亚马逊 Playwright 浏览器
+
+### 2.2 导入任务流程
+1. 前端粘贴 URL 列表 → `POST /api/import-jobs`（自动识别平台：1688 / 亚马逊）
+2. `import_service` 逐条执行，**条间隔 10 秒限速**（防风控 / 省 Firecrawl 配额）；支持暂停 / 继续 / 取消
+3. 1688：本地 Playwright 无头采集 → 人机验证/登录墙时切有头弹出、任务暂停等人工接管，点「继续」恢复
+4. 亚马逊：Firecrawl 云端优先（rawHtml + 滚动触发懒加载）→ 失败回退本地 Playwright；变体逐 ASIN 抓价（间隔 10s）
+5. 落库：Product/SKU/图片记录 + 源数据快照（SourceSnapshot）；图片经 `images/downloader.py` 本地落盘到 `data/products/{编码}/`
+
+### 2.3 定价流程
+- 口径红线：**成本加成率 = 利润 ÷ 总成本**；建议最低价用二分搜索 + 按步长向上取整
+- 全局规则（设置页）+ 商品级覆盖（RuleOverrides）；改 `pricing/engine.py` 必须跑 `python -m pytest`
+
+### 2.4 日常启停
+- 启动：双击桌面「爬货小站」快捷方式（或项目根 `启动爬货小站.bat`）→ 服务窗口保持开启，浏览器自动打开 http://127.0.0.1:8000
+- 停止：关闭服务黑窗口即可；重复双击脚本不会起第二个实例（健康检测后只开页面）
+
+---
+
+## 3. 调试方式
+
+```powershell
+# 后端开发启动（带日志输出）
+cd backend ; python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+
+# 前端热更新模式（另开终端；API/图片自动代理到 8000）
+cd frontend ; npm run dev        # http://localhost:5173
+
+# 后端单元测试（engine / parsers / services，38 例）
+cd backend ; python -m pytest
+
+# API 自文档
+# 浏览器打开 http://127.0.0.1:8000/docs（FastAPI Swagger）
+```
+
+- **日志**：`data/logs/app.log`（未处理异常、汇率失败、备份失败都会留痕）
+- **采集诊断脚本**：backend 根下 `probe_detail.py`、`analyze_detail.py`、`repro_parse.py`、`diag_j12.py`、`_diag.py` 等为历次排查 1688/亚马逊页面结构的采样脚本，排查解析问题可参考/复用；对应的样本输出见同名 `*.txt` 与 `m_page.html`
+- **数据库检查**：直接用 SQLite 工具打开 `data/app.db`（WAL 模式，有 -wal/-shm 副文件属正常）
+- **环境变量**：本工具暂无专属调试开关；未来新增统一用 `PAHUO_XXX=1` 命名并登记到本节
+
+---
+
+## 4. 常见问题排查
+
+| 现象 | 排查与处理 |
+|---|---|
+| 双击启动后浏览器打不开 / 页面打不开 | 看 8000 端口是否被占用：`netstat -ano | findstr :8000`；换进程 PID 用任务管理器结束，或重启电脑后再试 |
+| 1688 导入弹浏览器窗口等人操作 | 正常流程（触发了人机验证/登录墙）：在弹出的有头窗口完成验证/登录，回到导入页点「继续」；**不要关那个弹窗** |
+| 亚马逊导入很慢 | 正常：优先 Firecrawl 云端 + 逐条限速 10 秒；变体多时更久。可点导入页 Firecrawl 配额查看剩余次数 |
+| Firecrawl 剩余次数变橙 | 免费档 1000 次/月已接近用完；等下月刷新或在 firecrawl.dev 升级；未配置 key 时检查 `data/firecrawl_key.txt`（一行纯 key） |
+| 图片破图 | 1688 规格图有防盗链，必须走本地落盘 `/files/`；详情抽屉里点「补下载缺失图片」 |
+| 价格显示异常 / 换算不对 | 确认汇率方向：外币 = CNY × rate（乘法）；设置页切手动汇率后分别填 AUD/USD |
+| 库存/价格改了没保存 | 价格单元格失焦后才提交；详情抽屉内改动即时保存，注意看右上角提示 |
+| 数据库损坏 / 误删 | 从 `data/backups/` 找最近备份；删除的商品在 `data/trash/` |
+| python 命令找不到 | 用 `py -m uvicorn ...` 替代，或重装 Python 3.11 勾选 Add to PATH |
+
+---
+
+## 5. 发布检查清单
+
+改动代码后按顺序执行，**全绿才算完成**：
+
+1. `cd backend && python -m pytest` —— 单元测试全部通过
+2. 前端有改动时：`cd frontend && npm run build` —— 构建成功（顺带做 TS 类型检查）
+3. 触及主流程/界面：按 README §8 手工回归要点过一遍（建议价试算、三币种编辑、成本明细展开、SKU 增删改、图片导出）
+4. 触及采集：触发一次真实导入回归（注意配额）
+5. `git add -A && git commit`（中文一句话）；可用版本打 tag
+6. 涉及架构/流程/使用方式变化：同步更新 README.md / DEVELOPMENT.md / AGENTS.md
+
+---
+
+## 6. 版本管理与备份约定
+
+- `data/` 整体不进 git（运行数据 + `firecrawl_key.txt` 密钥）；`frontend/dist/`、`node_modules/`、`__pycache__/` 不进 git
+- 远端建议私有仓库（GitHub 账号 qiuddd，走本机代理 7897）
+- 每日自动备份仅覆盖 SQLite 主库；图片目录 `data/products/` 不在备份范围，整盘备份时需一并保留

@@ -1,0 +1,36 @@
+# 爬货小站 — 项目协作约定（AGENTS.md）
+
+选品工具：1688 / 亚马逊商品采集、成本预估与定价，为小红书铺货做数据准备。单机运行，后端 FastAPI 托管前端（http://127.0.0.1:8000）。
+
+## 常用命令
+
+```powershell
+cd backend  ; python -m pytest          # 单元测试（改代码必跑）
+cd backend  ; python -m uvicorn app.main:app --host 127.0.0.1 --port 8000   # 后端
+cd frontend ; npm run build             # 前端构建（含 tsc 类型检查）
+cd frontend ; npm run dev               # 前端热更新调试（5173，代理到 8000）
+```
+
+日常启动走根目录 `启动爬货小站.bat`（桌面有同名快捷方式）；调试细节、排查表见 [DEVELOPMENT.md](DEVELOPMENT.md)。
+
+## 文档权威
+
+- 使用说明：README.md；开发维护唯一权威：DEVELOPMENT.md；需求唯一标准：根目录 PRD 文档
+- 改动涉及架构 / 流程 / 使用方式时，必须同步更新对应文档
+
+## 开发红线（历史教训，动代码前先看）
+
+1. 定价口径：**加成率 = 利润 ÷ 总成本**（不是 ÷ 到手价）；改 `pricing/engine.py` 必跑 pytest
+2. 汇率方向：CNY→外币是**乘法**；金额一律 CNY 分（int cents）存储
+3. 商品库 / 海外商品库共用 `ProductLibrary`，Route 必须加 key 防串库
+4. 详情抽屉与商品库表格**列序必须一致**；SKU 规格逐字段分行编辑，禁止拼接一行文本
+5. 1688 规格图防盗链必须本地落盘走 `/files/`；PC 详情组件取不到，走移动端 SSR detailUrl
+6. 采集一律限速（条间隔 10s），Firecrawl 配额 1000 次/月要珍惜；人机验证保留弹窗等人工接管，不自动关闭
+7. 改已有数据库表结构需写迁移（勿只靠 create_all）
+
+## 环境与版本管理
+
+- Python 3.11 + FastAPI + SQLAlchemy(SQLite) + Playwright；React 18 + antd 5 + Vite
+- `data/` 整体不进 git（含 `firecrawl_key.txt` 密钥）；`frontend/dist/`、`node_modules/`、`__pycache__/` 不进 git
+- 提交信息用中文一句话；远端为私有仓库（qiuddd），git 推拉走本机代理 `http://127.0.0.1:7897`
+- 对接 1688 / 亚马逊页面结构的改动，先采样核对真实结构（参考 backend 下 diag_/probe_ 脚本），结构不确定先停，不猜参数
