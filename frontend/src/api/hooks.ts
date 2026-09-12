@@ -163,6 +163,15 @@ export function usePatchSku() {
   })
 }
 
+export function useBulkStock() {
+  const inv = useInvalidator()
+  return useMutation({
+    mutationFn: ({ productId, source_stock }: { productId: number; source_stock: number | null }) =>
+      api.post<Product>(`/api/skus/by-product/${productId}/bulk-stock`, { source_stock }),
+    onSuccess: (p) => inv.invalidateProduct(p.id),
+  })
+}
+
 export function useCreateSku() {
   const inv = useInvalidator()
   return useMutation({

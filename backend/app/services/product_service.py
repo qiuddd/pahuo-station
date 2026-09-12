@@ -50,6 +50,16 @@ def stock_status(stock: Optional[int], threshold: int) -> str:
     return "in_stock"
 
 
+def _low_stock_threshold(db: Session) -> int:
+    """低库存阈值（设置行缺失时回退默认 50，保证库存编辑不会 500）。"""
+    try:
+        from app.services.pricing_service import get_settings_row
+        row = get_settings_row(db)
+        return row.low_stock_threshold if row else 50
+    except Exception:  # noqa: BLE001
+        return 50
+
+
 def effective_status(product: Product, threshold: int) -> str:
     """全部有效 SKU 库存为 0 → 缺货（PRD #32）；库存未知不算缺货。"""
     if product.skus and all(
@@ -441,9 +451,22 @@ def update_sku(db: Session, sku: ProductSku, data: dict) -> ProductSku:
         sku.list_price_cents = v if v is None else int(v)
     if "local_sku_image_path" in data:
         sku.local_sku_image_path = data["local_sku_image_path"]
+    if "source_stock" in data:
+        v = data["source_stock"]
+        sku.source_stock = v if v is None else int(v)
+        sku.stock_status = stock_status(sku.source_stock, _low_stock_threshold(db))
     db.commit()
     db.refresh(sku)
     return sku
+
+
+def bulk_update_stock(db: Session, product: Product, value: Optional[int]) -> None:
+    """一键把商品全部 SKU 的库存同步为指定值（None=未知），一个事务提交。"""
+    threshold = _low_stock_threshold(db)
+    for sku in product.skus:
+        sku.source_stock = value
+        sku.stock_status = stock_status(value, threshold)
+    db.commit()
 
 
 def delete_product(db: Session, product: Product) -> None:

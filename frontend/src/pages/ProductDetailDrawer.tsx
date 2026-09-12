@@ -1,18 +1,20 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   App, Button, Drawer, Descriptions, Empty, Image, Input, InputNumber, Modal,
-  Popconfirm, Slider, Space, Table, Tabs, Tag, Tooltip, Upload,
+  Popconfirm, Select, Slider, Space, Table, Tabs, Tag, Tooltip, Upload,
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import {
   CaretRightOutlined, CloudDownloadOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined,
+  ThunderboltOutlined,
 } from '@ant-design/icons'
 import {
-  useCreateSku, useDeleteSku, useDownloadSkuImages, useDownloadSourceImages,
-  useImageMutations, usePatchProduct, usePatchSku, useProduct, useSettings,
-  useSuggestPrices,
+  useBulkStock, useCategories, useCreateSku, useDeleteSku, useDownloadSkuImages,
+  useDownloadSourceImages, useImageMutations, usePatchProduct, usePatchSku,
+  useProduct, useSettings, useSuggestPrices,
 } from '../api/hooks'
 import type { Sku } from '../api/types'
+import { SALE_STATUS_LABELS } from '../api/types'
 import EditablePrice from '../components/EditablePrice'
 import EditableText from '../components/EditableText'
 import RuleOverrides from '../components/RuleOverrides'
@@ -37,12 +39,16 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const downloadSkuImages = useDownloadSkuImages()
   const downloadSourceImages = useDownloadSourceImages()
   const { data: settings } = useSettings()
+  const { data: categories } = useCategories()
   const suggestPrices = useSuggestPrices()
 
   const [addSkuOpen, setAddSkuOpen] = useState(false)
   const [newSpec, setNewSpec] = useState('')
   const [newPrice, setNewPrice] = useState<number | null>(null)
   const [costDetailOpen, setCostDetailOpen] = useState(false)
+  const [bulkStockOpen, setBulkStockOpen] = useState(false)
+  const [bulkStockValue, setBulkStockValue] = useState<number | null>(null)
+  const bulkStock = useBulkStock()
 
   // 成本明细列（列级展开）：取首个 SKU 的成本项顺序
   const costItems = useMemo(() => (
@@ -173,7 +179,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     {
       title: 'SKU',
       key: 'code',
-      width: 120,
+      width: 96,
       render: (_: unknown, s: Sku) => (
         <div style={{ fontWeight: 600 }}>{s.internal_sku_code}</div>
       ),
@@ -203,7 +209,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     {
       title: '规格（可编辑）',
       key: 'spec',
-      width: 170,
+      width: 150,
       render: (_: unknown, s: Sku) => {
         // 每个规格参数独立一行（颜色/尺码…），名称与值分别可编辑，互不影响
         const specArr = s.work_spec?.length ? s.work_spec : (s.source_spec ?? [])
@@ -240,10 +246,31 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       },
     },
     {
-      title: '库存',
+      title: '库存（可编辑）',
       key: 'stock',
-      width: 80,
-      render: (_: unknown, s: Sku) => <StockTag status={s.stock_status} stock={s.source_stock} />,
+      width: 120,
+      render: (_: unknown, s: Sku) => (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+          <InputNumber
+            size="small"
+            min={0}
+            precision={0}
+            value={s.source_stock ?? undefined}
+            placeholder="未知"
+            style={{ width: 72 }}
+            onBlur={(e) => {
+              const raw = (e.target as HTMLInputElement).value.trim()
+              const n = raw === '' ? null : parseInt(raw, 10)
+              if (Number.isNaN(n as number) || n === s.source_stock) return
+              patchSku.mutate(
+                { id: s.id, productId: productId!, data: { source_stock: n } },
+                { onSuccess: () => message.success('库存已更新'), onError: (e) => message.error(e.message) },
+              )
+            }}
+          />
+          <StockTag status={s.stock_status} stock={s.source_stock} />
+        </div>
+      ),
     },
     {
       title: '货源价',
@@ -255,7 +282,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     {
       title: '运费',
       key: 'shipping',
-      width: 110,
+      width: 95,
       align: 'right',
       render: () => {
         const src = p?.source_shipping_fee_cents
@@ -332,7 +359,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
         </Space>
       ),
       key: 'suggested',
-      width: 105,
+      width: 118,
       align: 'right',
       render: (_: unknown, s: Sku) => {
         const v = rowSuggest(s)
@@ -397,7 +424,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   return (
     <Drawer
       title={p ? `${p.product_code} · ${p.work_title || p.source_title || ''}` : '商品详情'}
-      width={1100}
+      width="94%"
       open={productId !== null}
       onClose={onClose}
       loading={isLoading}
@@ -434,11 +461,36 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                       )}
                     />
                   </Descriptions.Item>
-                  <Descriptions.Item label="分类">{p.category?.name || '-'}</Descriptions.Item>
+                  <Descriptions.Item label="分类">
+                    <Select
+                      size="small"
+                      allowClear
+                      placeholder="未分类"
+                      style={{ width: '100%' }}
+                      value={p.category?.id}
+                      options={(categories ?? []).map((c) => ({ value: c.id, label: c.name }))}
+                      onChange={(v) => patchProduct.mutate(
+                        { id: p.id, data: { category_id: v ?? 0 } },
+                        { onSuccess: () => message.success('分类已更新'), onError: (e) => message.error(e.message) },
+                      )}
+                    />
+                  </Descriptions.Item>
                   <Descriptions.Item label="供应商">{p.supplier?.shop_name || p.supplier?.company_name || '-'}</Descriptions.Item>
                   <Descriptions.Item label="状态">
-                    <Tag>{p.effective_status}</Tag>
+                    <Select
+                      size="small"
+                      style={{ width: '100%' }}
+                      value={p.manual_sale_status}
+                      options={Object.entries(SALE_STATUS_LABELS)
+                        .filter(([k]) => k !== 'out_of_stock')
+                        .map(([value, label]) => ({ value, label }))}
+                      onChange={(v) => patchProduct.mutate(
+                        { id: p.id, data: { manual_sale_status: v } },
+                        { onSuccess: () => message.success('状态已更新'), onError: (e) => message.error(e.message) },
+                      )}
+                    />
                   </Descriptions.Item>
+                  <Descriptions.Item label="销量">{p.sales_text || '无'}</Descriptions.Item>
                   <Descriptions.Item label="SKU 数">{p.skus.length}</Descriptions.Item>
                   <Descriptions.Item label="货源价区间">{p.price_range.source.min != null ? `${fmt(p.price_range.source.min)} ~ ${fmt(p.price_range.source.max)}` : '-'}</Descriptions.Item>
                   <Descriptions.Item label="运费">
@@ -492,6 +544,13 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                       onClick={() => setAddSkuOpen(true)}
                     >
                       新增 SKU
+                    </Button>
+                    <Button
+                      size="small"
+                      icon={<ThunderboltOutlined />}
+                      onClick={() => { setBulkStockValue(p.skus[0]?.source_stock ?? null); setBulkStockOpen(true) }}
+                    >
+                      同步库存到所有规格
                     </Button>
                     <Button
                       size="small"
@@ -549,7 +608,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                     dataSource={p.skus}
                     columns={skuColumns}
                     pagination={false}
-                    scroll={{ x: costDetailOpen ? 1270 + costItems.length * 72 : 1270 }}
+                    scroll={{ x: costDetailOpen ? 1470 + costItems.length * 72 : 1470 }}
                   />
                 </>
               ),
@@ -707,6 +766,37 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
             />
           </div>
         </Space>
+      </Modal>
+
+      {/* 一键同步库存到所有规格 */}
+      <Modal
+        title="同步库存到所有规格"
+        open={bulkStockOpen}
+        onCancel={() => setBulkStockOpen(false)}
+        onOk={() => {
+          bulkStock.mutate(
+            { productId: productId!, source_stock: bulkStockValue },
+            {
+              onSuccess: () => { message.success('已同步到全部规格'); setBulkStockOpen(false) },
+              onError: (e) => message.error(e.message),
+            },
+          )
+        }}
+        okText="确认同步"
+        cancelText="取消"
+        confirmLoading={bulkStock.isPending}
+      >
+        <p style={{ color: '#888', marginTop: 8 }}>
+          将把本商品全部 {p?.skus.length ?? 0} 个规格的库存统一设为下面的数量（留空 = 全部置为未知）。
+        </p>
+        <InputNumber
+          style={{ width: '100%' }}
+          min={0}
+          precision={0}
+          value={bulkStockValue ?? undefined}
+          onChange={(v) => setBulkStockValue(v ?? null)}
+          placeholder="留空 = 未知"
+        />
       </Modal>
     </Drawer>
   )

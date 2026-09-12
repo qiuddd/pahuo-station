@@ -17,6 +17,7 @@ router = APIRouter(prefix="/api/skus", tags=["skus"])
 class SkuPatch(BaseModel):
     work_specification: Optional[list[dict] | str] = None
     list_price_cents: Optional[int] = None
+    source_stock: Optional[int] = None
 
 
 class SkuCreate(BaseModel):
@@ -71,8 +72,25 @@ def patch_sku(sku_id: int, payload: SkuPatch, db: Session = Depends(get_db)):
     data = payload.model_dump(exclude_none=True)
     if "list_price_cents" in data and payload.list_price_cents is None:
         data["list_price_cents"] = None
+    if "source_stock" in data and payload.source_stock is None:
+        data["source_stock"] = None
     ps.update_sku(db, sku, data)
     return ps.get_product_detail(db, sku.product_id)
+
+
+class BulkStockIn(BaseModel):
+    source_stock: Optional[int] = None   # None=全部置为未知
+
+
+@router.post("/by-product/{product_id}/bulk-stock")
+def bulk_stock(product_id: int, payload: BulkStockIn,
+               db: Session = Depends(get_db)):
+    """一键把商品全部 SKU 的库存同步为指定值。"""
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(404, "商品不存在")
+    ps.bulk_update_stock(db, product, payload.source_stock)
+    return ps.get_product_detail(db, product_id)
 
 
 @router.delete("/{sku_id}")

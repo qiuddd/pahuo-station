@@ -9,12 +9,10 @@ import {
 } from '@ant-design/icons'
 import {
   useAutoPrice, useBulkUpdate, useCategories, useDeleteProduct, usePatchProduct,
-  usePatchSku, useProducts, type ProductFilters,
+  useProducts, type ProductFilters,
 } from '../api/hooks'
 import type { Product, Sku } from '../api/types'
 import { SALE_STATUS_LABELS } from '../api/types'
-import EditableText from '../components/EditableText'
-import EditablePrice from '../components/EditablePrice'
 import StatusTag, { StockTag } from '../components/StatusTag'
 import { fmtMargin, marginColor } from '../utils/format'
 import { useCurrency } from '../utils/currency'
@@ -46,7 +44,7 @@ const SORT_OPTIONS = [
   { value: 'stock_asc', label: '库存 ↑' },
 ]
 
-const PAGE_SIZE = 50
+const PAGE_SIZE = 13
 
 /** 每个商品默认显示的 SKU 行数，超出折叠为「展开其余 N 个规格」一行 */
 const SKU_PREVIEW_COUNT = 5
@@ -73,7 +71,6 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const { data, isLoading, isFetching } = useProducts(filters)
   const { data: categories } = useCategories()
   const patchProduct = usePatchProduct()
-  const patchSku = usePatchSku()
   const deleteProduct = useDeleteProduct()
   const bulkUpdate = useBulkUpdate()
   const autoPrice = useAutoPrice()
@@ -276,12 +273,10 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       width: 240,
       onCell: rowSpanCell,
       render: (_: unknown, row: Row) => (
-        <EditableText
-          value={row.product.work_title}
-          placeholder="点击输入标题"
-          ellipsis
-          onSave={(v) => patchProduct.mutate({ id: row.product.id, data: { work_title: v } })}
-        />
+        // 外围表格只读；标题文案在详情抽屉编辑
+        <span style={{ color: row.product.work_title ? undefined : '#bbb' }}>
+          {row.product.work_title || <i>未填写</i>}
+        </span>
       ),
     },
     {
@@ -289,19 +284,11 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'category',
       width: 110,
       onCell: rowSpanCell,
+      // 外围表格只读展示，编辑入口在详情抽屉
       render: (_: unknown, row: Row) => (
-        <Select
-          size="small"
-          allowClear
-          placeholder="分类"
-          style={{ width: '100%' }}
-          value={row.product.category?.id}
-          options={(categories ?? []).map((c) => ({ value: c.id, label: `${c.name}(${c.product_count})` }))}
-          onChange={(v) => patchProduct.mutate(
-            { id: row.product.id, data: { category_id: v ?? 0 } },
-            { onError: (e) => message.error(e.message) },
-          )}
-        />
+        <span style={{ color: row.product.category ? undefined : '#bbb' }}>
+          {row.product.category?.name || '未分类'}
+        </span>
       ),
     },
     {
@@ -309,20 +296,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'status',
       width: 100,
       onCell: rowSpanCell,
-      render: (_: unknown, row: Row) => (
-        <Select
-          size="small"
-          style={{ width: '100%' }}
-          value={row.product.manual_sale_status}
-          options={Object.entries(SALE_STATUS_LABELS)
-            .filter(([k]) => k !== 'out_of_stock')
-            .map(([value, label]) => ({ value, label }))}
-          onChange={(v) => patchProduct.mutate(
-            { id: row.product.id, data: { manual_sale_status: v } },
-            { onError: (e) => message.error(e.message) },
-          )}
-        />
-      ),
+      render: (_: unknown, row: Row) => <StatusTag status={row.product.effective_status} />,
     },
     {
       title: '供应商',
@@ -437,19 +411,11 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         const p = row.product
         const src = p.source_shipping_fee_cents
         const addon = p.shipping_addon_cents ?? 0
-        // 源运费+运费叠加（公共参数 shipping 规则），任一有值即显示
-        const srcStr = src != null ? (src / 100).toFixed(2) : '?'
+        // 只读展示：源运费+运费叠加（源运费在详情抽屉编辑）
         return (
-          <Tooltip title={`源运费 ${srcStr} + 运费叠加 ${(addon / 100).toFixed(2)}（点源运费可编辑，叠加在设置-定价规则改）`}>
+          <Tooltip title={`源运费 ${src != null ? (src / 100).toFixed(2) : '?'} + 运费叠加 ${(addon / 100).toFixed(2)}；点「详情」可编辑源运费`}>
             <span className="num-cell" style={{ color: '#d46808' }}>
-              <EditablePrice
-                cents={src}
-                placeholder="0.00"
-                onSave={(cents) => patchProduct.mutate(
-                  { id: p.id, data: { source_shipping_fee_cents: cents ?? 0 } },
-                  { onError: (e) => message.error(e.message) },
-                )}
-              />
+              {src != null ? fmt(src) : '?'}
               <span style={{ color: '#999' }}>+{(addon / 100).toFixed(2)}</span>
             </span>
           </Tooltip>
@@ -462,14 +428,10 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       width: 100,
       align: 'right',
       render: (_: unknown, row: Row) => (row.sku ? (
-        <span style={{ color: '#1677ff' }}>
-          <EditablePrice
-            cents={row.sku.list_price_cents}
-            onSave={(cents) => patchSku.mutate(
-              { id: row.sku!.id, productId: row.product.id, data: { list_price_cents: cents } },
-              { onError: (e) => message.error(e.message) },
-            )}
-          />
+        <span className="num-cell" style={{ color: '#1677ff' }}>
+          {row.sku.list_price_cents != null ? fmt(row.sku.list_price_cents) : (
+            <span style={{ color: '#bbb' }}>未定价</span>
+          )}
         </span>
       ) : '-'),
     },
@@ -744,6 +706,22 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           onClick={() => window.open(`/api/products/export?library=${library}`, '_blank')}
         >
           导出表格
+        </Button>
+        <Button
+          onClick={() => {
+            const firstRows = rows.filter((r) => r.isFirst)
+            const allSelected = firstRows.length > 0 && firstRows.every((r) => selectedRowKeys.includes(r.key))
+            if (allSelected) {
+              setSelectedRowKeys([])
+            } else {
+              setSelectedRowKeys(firstRows.map((r) => r.key))
+            }
+          }}
+        >
+          {rows.filter((r) => r.isFirst).length > 0 &&
+            rows.filter((r) => r.isFirst).every((r) => selectedRowKeys.includes(r.key))
+            ? '取消全选'
+            : '全选本页'}
         </Button>
         <Button
           size="small"
