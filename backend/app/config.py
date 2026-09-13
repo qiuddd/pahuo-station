@@ -18,6 +18,9 @@ HOST = "127.0.0.1"
 PORT = 8000
 
 # 首次初始化的默认运营参数（PRD #107）
+# 备份最多保留条数（设置页可调但不超过此上限，2026-09 用户约定）
+MAX_BACKUP_KEEP = 7
+
 DEFAULTS = {
     "low_stock_threshold": 50,
     "target_margin_bps": 3000,          # 30%

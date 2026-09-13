@@ -379,6 +379,22 @@ export function useCreateBackup() {
   })
 }
 
+/** 弹出系统原生「浏览文件夹」窗口选备份目录（后端与浏览器同机） */
+export function usePickFolder() {
+  return useMutation({
+    mutationFn: () => api.post<{ path: string | null }>('/api/system/pick-folder'),
+  })
+}
+
+/** 还原指定备份（后端会先自动做一次安全备份） */
+export function useRestoreBackup() {
+  return useMutation({
+    mutationFn: (name: string) =>
+      api.post<{ restored: string; safety_backup: string }>(
+        `/api/backups/${encodeURIComponent(name)}/restore`),
+  })
+}
+
 // ---------- 图片 ----------
 
 export function useImageMutations() {

@@ -255,3 +255,28 @@ def create_backup(db: Session = Depends(get_db)):
 @router.get("/backups")
 def list_backups(db: Session = Depends(get_db)):
     return backup_service.list_backups(db)
+
+
+@router.post("/backups/{name}/restore")
+def restore_backup(name: str, db: Session = Depends(get_db)):
+    try:
+        return backup_service.restore_backup(db, name)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except OSError as e:
+        # Windows 下数据库/图片文件被占用（正在采集等）时替换失败，已自动回滚
+        raise HTTPException(409, f"还原失败，数据未变动（可能有任务正在占用文件，请稍后再试）：{e}")
+
+
+# ---------- 系统原生对话框 ----------
+
+@router.post("/system/pick-folder")
+def pick_folder():
+    """弹出系统原生「浏览文件夹」窗口（后端与浏览器同机），返回所选路径。"""
+    from app.services import system_dialogs
+    try:
+        return {"path": system_dialogs.pick_folder(title="选择备份保存目录")}
+    except system_dialogs.DialogBusyError as e:
+        raise HTTPException(409, str(e))
+    except Exception as e:  # noqa: BLE001 — tkinter 缺失等环境问题
+        raise HTTPException(500, f"无法打开系统选择窗口：{e}")

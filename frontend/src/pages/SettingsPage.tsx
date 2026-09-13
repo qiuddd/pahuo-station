@@ -5,9 +5,10 @@ import {
 } from 'antd'
 import {
   useBackups, useCategories, useCategoryMutations, useCreateBackup, useCreateRule,
-  useDeleteRule, usePatchRule, usePricingRules, usePutSettings, useSettings,
+  useDeleteRule, usePatchRule, usePickFolder, usePricingRules, usePutSettings,
+  useRestoreBackup, useSettings,
 } from '../api/hooks'
-import type { PricingRule } from '../api/types'
+import type { BackupInfo, PricingRule } from '../api/types'
 
 export default function SettingsPage() {
   const { message, modal } = App.useApp()
@@ -24,7 +25,49 @@ export default function SettingsPage() {
   const patchRule = usePatchRule()
   const deleteRule = useDeleteRule()
   const createBackup = useCreateBackup()
+  const pickFolder = usePickFolder()
+  const restoreBackup = useRestoreBackup()
   const catMut = useCategoryMutations()
+
+  /** 弹系统原生文件夹窗口选备份目录，选完立即保存（无需再点「保存设置」） */
+  const onPickFolder = () => {
+    pickFolder.mutate(undefined, {
+      onSuccess: (r) => {
+        if (!r.path) return // 用户取消
+        form.setFieldValue('backup_dir', r.path)
+        putSettings.mutate(
+          { backup_dir: r.path },
+          {
+            onSuccess: () => message.success(`备份目录已设为 ${r.path}`),
+            onError: (e) => message.error(e.message),
+          },
+        )
+      },
+      onError: (e) => message.error(e.message),
+    })
+  }
+
+  /** 还原备份：还原前后端会自动做一次安全备份，完成后整页刷新 */
+  const confirmRestore = (b: BackupInfo) => {
+    modal.confirm({
+      title: `还原备份「${b.name}」？`,
+      content: (
+        <div style={{ color: '#666' }}>
+          当前数据库与图片目录会先自动做一次安全备份（pre-restore-*.zip），然后用该备份覆盖。
+          还原完成后页面自动刷新；正在采集时请等采集完成再还原。
+        </div>
+      ),
+      okText: '确认还原',
+      okButtonProps: { danger: true },
+      onOk: () => restoreBackup.mutateAsync(b.name).then(
+        (r) => {
+          message.success(`已还原「${r.restored}」（还原前已自动备份 ${r.safety_backup}），页面即将刷新…`)
+          setTimeout(() => window.location.reload(), 1500)
+        },
+        (e) => { message.error(e.message); throw e },
+      ),
+    })
+  }
 
   const [addRuleOpen, setAddRuleOpen] = useState(false)
   const [addRuleGroup, setAddRuleGroup] = useState<'discount' | 'cost'>('cost')
@@ -186,18 +229,33 @@ export default function SettingsPage() {
             <Form.Item label="单笔退货损失（元）" name="return_loss_yuan">
               <InputNumber min={0} style={{ width: 120 }} />
             </Form.Item>
-            <Form.Item label="备份保留数量" name="backup_keep_count">
-              <InputNumber min={1} max={100} style={{ width: 120 }} />
+            <Form.Item
+              label="备份保留数量"
+              name="backup_keep_count"
+              tooltip="最多保留 7 份，超出自动删除最旧的。每天首次启动会自动备份一次。"
+            >
+              <InputNumber min={1} max={7} style={{ width: 120 }} />
             </Form.Item>
             <Form.Item
               label="备份目录（可选）"
               name="backup_dir"
-              tooltip="备份文件保存位置；留空使用程序默认的 data/backups 目录。填写本机任意文件夹的完整路径，如 D:\\爬货小站备份。"
+              tooltip="备份文件保存位置；留空使用程序默认的 data/backups 目录。点「选择…」弹出系统文件夹窗口挑选，选完自动保存。"
             >
               <Input
                 placeholder="默认 data/backups"
-                style={{ width: 300 }}
+                style={{ width: 380 }}
                 allowClear
+                addonAfter={
+                  <Button
+                    size="small"
+                    type="text"
+                    style={{ margin: '-7px -7px', height: 22 }}
+                    loading={pickFolder.isPending}
+                    onClick={onPickFolder}
+                  >
+                    选择…
+                  </Button>
+                }
               />
             </Form.Item>
           </Space>
@@ -404,7 +462,8 @@ export default function SettingsPage() {
           ) : (
             <b> data/backups</b>
           )}
-          （可在上方“备份目录”修改），仅保留最近 {settings?.backup_keep_count ?? 10} 份。
+          （可在上方点「选择…」修改），最多保留 7 份，超出自动删除最旧的。
+          点某条备份的「还原」可把数据恢复到该时点（还原前会自动再备份一次当前数据）。
         </p>
         <Table
           className="dense-table" size="small" rowKey="name" pagination={false}
@@ -413,6 +472,20 @@ export default function SettingsPage() {
             { title: '备份文件', dataIndex: 'name' },
             { title: '大小', dataIndex: 'size_bytes', width: 110, render: (v: number) => `${(v / 1024 / 1024).toFixed(2)} MB` },
             { title: '创建时间', dataIndex: 'created_at', width: 180, render: (v: string) => new Date(v).toLocaleString() },
+            {
+              title: '操作',
+              width: 90,
+              render: (_: unknown, b: BackupInfo) => (
+                <Button
+                  size="small"
+                  type="link"
+                  loading={restoreBackup.isPending && restoreBackup.variables === b.name}
+                  onClick={() => confirmRestore(b)}
+                >
+                  还原
+                </Button>
+              ),
+            },
           ]}
         />
       </Card>

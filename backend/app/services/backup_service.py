@@ -1,7 +1,11 @@
-"""本地备份：SQLite + 图片 → 备份目录 *.zip（PRD #129/#130）。
+"""本地备份与还原：SQLite + 图片 → 备份目录 *.zip（PRD #129/#130）。
 
-备份目录可在设置页自定义（AppSettings.backup_dir），留空用默认 data/backups。
+备份目录可在设置页自定义（AppSettings.backup_dir），留空用默认 data/backups；
+最多保留 7 份（用户 2026-09 约定），还原时先自动做一次 pre-restore 安全备份。
 """
+import os
+import re
+import shutil
 import sqlite3
 import zipfile
 from datetime import datetime
@@ -9,11 +13,16 @@ from pathlib import Path
 
 from sqlalchemy.orm import Session
 
-from app.config import BACKUPS_DIR, DATA_DIR, DB_PATH, PRODUCTS_DIR, ensure_dirs
+from app.config import (BACKUPS_DIR, DATA_DIR, DB_PATH, MAX_BACKUP_KEEP,
+                        PRODUCTS_DIR, ensure_dirs)
 from app.logging_setup import init_logging
 from app.models import AppSettings
 
 logger = init_logging()
+
+SAFETY_KEEP = 3              # 还原前安全备份最多保留条数
+
+_BACKUP_NAME_RE = re.compile(r"backup-[\w.-]+?\.zip")
 
 
 def get_backup_dir(db: Session) -> Path:
@@ -35,11 +44,11 @@ def get_backup_dir(db: Session) -> Path:
     return BACKUPS_DIR
 
 
-def create_backup(db: Session) -> str:
+def create_backup(db: Session, prefix: str = "backup") -> str:
     ensure_dirs()
     backup_dir = get_backup_dir(db)
     ts = datetime.now().strftime("%Y%m%d-%H%M%S")
-    backup_path = backup_dir / f"backup-{ts}.zip"
+    backup_path = backup_dir / f"{prefix}-{ts}.zip"
     tmp_db = DATA_DIR / f".backup-{ts}.db"
 
     # 用 SQLite backup API 生成一致性快照（避免 WAL 不一致）
@@ -60,18 +69,85 @@ def create_backup(db: Session) -> str:
     finally:
         tmp_db.unlink(missing_ok=True)
 
-    prune_backups(db)
+    if prefix == "backup":
+        prune_backups(db)
+    else:
+        _prune_by_prefix(backup_dir, f"{prefix}-*.zip", SAFETY_KEEP)
     logger.info("已创建备份：%s", backup_path.name)
     return backup_path.name
 
 
 def prune_backups(db: Session) -> None:
     settings = db.get(AppSettings, 1)
-    keep = settings.backup_keep_count if settings else 10
-    backups = sorted(get_backup_dir(db).glob("backup-*.zip"))
+    keep = min(settings.backup_keep_count if settings else MAX_BACKUP_KEEP,
+               MAX_BACKUP_KEEP)
+    _prune_by_prefix(get_backup_dir(db), "backup-*.zip", keep)
+
+
+def _prune_by_prefix(backup_dir: Path, pattern: str, keep: int) -> None:
+    backups = sorted(backup_dir.glob(pattern))
     for old in backups[:-keep] if len(backups) > keep else []:
         old.unlink(missing_ok=True)
         logger.info("已清理旧备份：%s", old.name)
+
+
+def restore_backup(db: Session, name: str) -> dict:
+    """还原指定备份：先自动做安全备份，再覆盖数据库与图片目录。
+
+    返回 {"restored": 备份名, "safety_backup": 还原前的安全备份名}。
+    数据库文件被占用（正在采集等）时抛 OSError，由接口层转成可读错误。
+    """
+    if not _BACKUP_NAME_RE.fullmatch(name):
+        raise ValueError("备份文件名不合法")
+    path = get_backup_dir(db) / name
+    if not path.is_file():
+        raise ValueError(f"备份不存在：{name}")
+
+    # 1) 还原前的安全备份（独立命名，不占用 backup-* 展示名额）
+    safety_name = create_backup(db, prefix="pre-restore")
+
+    # 2) 解压到临时目录
+    tmp = DATA_DIR / f".restore-{datetime.now():%Y%m%d%H%M%S%f}"
+    tmp.mkdir(parents=True, exist_ok=True)
+    try:
+        with zipfile.ZipFile(path) as zf:
+            if "app.db" not in zf.namelist():
+                raise ValueError("备份包损坏：缺少数据库文件 app.db")
+            zf.extractall(tmp)
+
+        # 3) 换数据库：释放连接池与当前会话连接后原子替换，失败回滚
+        _dispose_engine()
+        db.close()
+        db_path = Path(DB_PATH)
+        for suffix in ("-wal", "-shm"):
+            Path(str(db_path) + suffix).unlink(missing_ok=True)
+        old_db = DATA_DIR / ".restore-old.db"
+        old_db.unlink(missing_ok=True)
+        os.replace(db_path, old_db)
+        try:
+            os.replace(tmp / "app.db", db_path)
+        except Exception:
+            os.replace(old_db, db_path)  # 换库失败，放回原库
+            raise
+        old_db.unlink(missing_ok=True)
+
+        # 4) 换图片目录（备份包里带 products/ 才覆盖，老备份可能只有库）
+        new_products = tmp / "products"
+        if new_products.exists():
+            if PRODUCTS_DIR.exists():
+                shutil.rmtree(PRODUCTS_DIR)
+            shutil.move(str(new_products), str(PRODUCTS_DIR))
+
+        logger.info("已从 %s 还原数据（还原前安全备份：%s）", name, safety_name)
+        return {"restored": name, "safety_backup": safety_name}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _dispose_engine() -> None:
+    """关闭 SQLAlchemy 连接池，让数据库文件句柄全部释放、可被替换。"""
+    from app import db as db_module
+    db_module.engine.dispose()
 
 
 def auto_backup_on_startup(db: Session) -> None:
