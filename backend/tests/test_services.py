@@ -260,3 +260,43 @@ def test_bulk_update_status(db):
     assert ps.bulk_update_status(db, product, "unlisted", [s1.id, 99999]) == 1
     with pytest.raises(ValueError):
         ps.bulk_update_status(db, product, "bogus")
+
+
+def test_renumber_renames_sku_image_files_and_paths(db, tmp_path, monkeypatch):
+    """改货号：规格图文件名与主图/规格图路径同步更新（海外图 404 的根因回归）。"""
+    import os
+    from app.models import ProductImage, ProductSku
+    products_dir = tmp_path / "products"
+    monkeypatch.setattr(ps, "PRODUCTS_DIR", products_dir)
+    monkeypatch.setattr(ps, "RAW_DIR", tmp_path / "raw")
+
+    product = Product(product_code="Z0009", source_platform="1688",
+                      source_product_id="z1", source_title="t")
+    db.add(product)
+    db.flush()
+    db.add_all([
+        ProductSku(product_id=product.id, internal_sku_code="Z0009-001",
+                   source_sku_id="s1",
+                   local_sku_image_path="products/domestic/Z0009/sku/Z0009-001.jpg"),
+        ProductImage(product_id=product.id, image_type="main",
+                     local_path="products/domestic/Z0009/main/001.jpg"),
+    ])
+    db.commit()
+    sku_dir = products_dir / "domestic" / "Z0009" / "sku"
+    sku_dir.mkdir(parents=True)
+    (sku_dir / "Z0009-001.jpg").write_bytes(b"x")
+    main_dir = products_dir / "domestic" / "Z0009" / "main"
+    main_dir.mkdir(parents=True)
+    (main_dir / "001.jpg").write_bytes(b"y")
+
+    ps.renumber_product(db, product, "Z0010")
+
+    db.expire_all()
+    sku = db.query(ProductSku).first()
+    img = db.query(ProductImage).first()
+    assert sku.internal_sku_code == "Z0010-001"
+    assert sku.local_sku_image_path == "products/domestic/Z0010/sku/Z0010-001.jpg"
+    assert img.local_path == "products/domestic/Z0010/main/001.jpg"
+    assert (products_dir / "domestic" / "Z0010" / "sku" / "Z0010-001.jpg").is_file()
+    assert not (sku_dir / "Z0009-001.jpg").exists()
+    assert os.path.exists(str(products_dir / "domestic" / "Z0010" / "main" / "001.jpg"))

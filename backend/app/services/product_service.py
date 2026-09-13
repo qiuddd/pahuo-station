@@ -537,8 +537,6 @@ def renumber_product(db: Session, product: Product, new_code: str) -> None:
 
     新货号唯一性按"同库内"校验（国内/海外可各有一个 A0001）。
     """
-    from app.config import DATA_DIR, PRODUCTS_DIR, RAW_DIR
-
     old_code = product.product_code
     if old_code == new_code:
         return
@@ -551,11 +549,19 @@ def renumber_product(db: Session, product: Product, new_code: str) -> None:
     if exists:
         raise ValueError(f"货号 {new_code} 在本库已被其他商品使用")
 
-    # 1) 数据库：货号 + SKU 编码前缀
+    # 1) 数据库：货号 + SKU 编码前缀 + 规格图路径（路径里含货号目录与文件名）
     product.product_code = new_code
     for sku in product.skus:
         if sku.internal_sku_code.startswith(f"{old_code}-"):
             sku.internal_sku_code = new_code + sku.internal_sku_code[len(old_code):]
+        if sku.local_sku_image_path and old_code in sku.local_sku_image_path:
+            sku.local_sku_image_path = sku.local_sku_image_path.replace(old_code, new_code)
+    # 商品主图/详情图的本地路径里也含货号目录
+    from app.models import ProductImage
+    for img in db.execute(select(ProductImage).where(
+            ProductImage.product_id == product.id)).scalars().all():
+        if img.local_path and old_code in img.local_path:
+            img.local_path = img.local_path.replace(old_code, new_code)
 
     # 2) 图片目录与原始数据目录改名（目录按库分桶：products/{lib}/{code}）
     for base in (PRODUCTS_DIR, RAW_DIR):
@@ -566,6 +572,13 @@ def renumber_product(db: Session, product: Product, new_code: str) -> None:
                 raise ValueError(f"目录 {new_dir} 已存在，无法重命名")
             import shutil
             shutil.move(str(old_dir), str(new_dir))
+
+    # 2b) 规格图文件名里含货号（{code}-{序号}.jpg），目录改名后同步重命名文件
+    sku_dir = PRODUCTS_DIR / lib_dir / new_code / "sku"
+    if sku_dir.is_dir():
+        for f in sku_dir.iterdir():
+            if f.is_file() and old_code in f.name:
+                f.rename(f.with_name(f.name.replace(old_code, new_code)))
 
     # 3) 快照记录路径里的旧货号（相对 data/ 的路径，含库桶）
     from app.models import SourceSnapshot
