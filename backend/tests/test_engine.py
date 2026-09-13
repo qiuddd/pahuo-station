@@ -144,3 +144,39 @@ def test_shipping_override(default_rules, settings):
     shipping = [i for i in r.cost_items if i.system_key == "shipping"]
     assert shipping[0].amount_cents == 800
     assert shipping[0].overridden is True
+
+
+# ---------- 源运费计入总成本（2026-09-13 口径修正） ----------
+
+def test_source_shipping_in_total_cost(default_rules, settings):
+    """真实运费 = 源运费 + 运费叠加：两者都要进总成本。"""
+    shipping = yuan_to_cents(4.50)  # 采集到的源运费 ¥4.50
+    r = compute_pricing(yuan_to_cents(44.30), yuan_to_cents(21.00),
+                        default_rules, settings, shipping)
+    # 成本明细里出现「源运费」条目，排最前
+    assert r.cost_items[0].name == "源运费"
+    assert r.cost_items[0].amount_cents == 450
+    # 总成本 = 货源价 21 + 源运费 4.50 + 运费叠加 5.00 + 运费宝 0.50
+    #          + 退货损失 0.40 + 佣金(35.30×0.6%≈0.21) = 31.61（未计源运费时为 27.11）
+    assert r.total_cost_cents == 3161
+    # 利润 = 到手价 35.30 - 总成本 31.61 = 3.69
+    assert r.profit_cents == 369
+
+
+def test_source_shipping_raises_suggested_price(default_rules, settings):
+    """建议价必须覆盖源运费：含运费的建议价 ≥ 不含运费的建议价。"""
+    base = suggest_min_list_price(yuan_to_cents(21.00), default_rules, settings)
+    with_shipping = suggest_min_list_price(
+        yuan_to_cents(21.00), default_rules, settings, yuan_to_cents(4.50))
+    assert base is not None and with_shipping is not None
+    assert with_shipping > base
+
+
+def test_no_source_shipping_unchanged(default_rules, settings):
+    """未设置源运费（None）时行为与旧口径完全一致（不出现源运费条目）。"""
+    r = compute_pricing(yuan_to_cents(44.30), yuan_to_cents(21.00),
+                        default_rules, settings, None)
+    assert all(item.name != "源运费" for item in r.cost_items)
+    r2 = compute_pricing(yuan_to_cents(44.30), yuan_to_cents(21.00),
+                         default_rules, settings)
+    assert r.total_cost_cents == r2.total_cost_cents

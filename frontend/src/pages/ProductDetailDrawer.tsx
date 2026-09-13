@@ -207,7 +207,8 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       .filter((x): x is number => x != null))]
     if (!prices.length) return
     suggestPrices.mutate(
-      { source_price_cents: prices, margin_bps: Math.round(marginPct * 100) },
+      { source_price_cents: prices, margin_bps: Math.round(marginPct * 100),
+        source_shipping_fee_cents: p?.source_shipping_fee_cents ?? null },
       {
         onSuccess: (res) => setSuggestCache((c) => ({ ...c, ...res.prices })),
         onError: (e) => message.error(e.message),

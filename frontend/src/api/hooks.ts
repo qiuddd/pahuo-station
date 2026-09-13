@@ -247,7 +247,7 @@ export interface AutoPriceResult {
 
 export function useSuggestPrices() {
   return useMutation({
-    mutationFn: (payload: { source_price_cents: number[]; margin_bps: number }) =>
+    mutationFn: (payload: { source_price_cents: number[]; margin_bps: number; source_shipping_fee_cents?: number | null }) =>
       api.post<{ prices: Record<string, number | null> }>('/api/pricing/suggest', payload),
   })
 }

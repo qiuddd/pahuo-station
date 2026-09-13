@@ -179,13 +179,15 @@ def sort_skus_by_page_order(db: Session, product: Product, skus: list) -> list:
 # ---------- 序列化 ----------
 
 def serialize_sku(sku: ProductSku, rules, esettings, threshold: int,
-                  suggest_cache: dict) -> dict:
+                  suggest_cache: dict,
+                  source_shipping_fee_cents: Optional[int] = None) -> dict:
     source_price = sku.source_unit_price_cents
     if source_price not in suggest_cache:
         from app.pricing.engine import suggest_min_list_price
         suggest_cache[source_price] = suggest_min_list_price(
-            source_price, rules, esettings)
-    pricing = compute_pricing(sku.list_price_cents, source_price, rules, esettings)
+            source_price, rules, esettings, source_shipping_fee_cents)
+    pricing = compute_pricing(sku.list_price_cents, source_price, rules, esettings,
+                              source_shipping_fee_cents)
     suggested = suggest_cache[source_price]
     pricing_dict = {
         "list_price_cents": pricing.list_price_cents,
@@ -233,7 +235,8 @@ def serialize_product(db: Session, product: Product, rules, esettings,
                       ) -> dict:
     suggest_cache: dict = {}
     ordered_skus = sort_skus_by_page_order(db, product, list(product.skus))
-    skus = [serialize_sku(s, rules, esettings, threshold, suggest_cache)
+    skus = [serialize_sku(s, rules, esettings, threshold, suggest_cache,
+                          product.source_shipping_fee_cents)
             for s in ordered_skus]
 
     main_images = [i for i in product.images if i.image_type == "main"]

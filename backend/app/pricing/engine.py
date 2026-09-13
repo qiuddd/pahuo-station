@@ -119,8 +119,13 @@ def _cost_amount(rule: ResolvedRule, list_price: Optional[Decimal],
 def _compute_core(list_price_cents: Optional[int],
                   source_price_cents: Optional[int],
                   rules: list[ResolvedRule],
-                  settings: EngineSettings) -> PricingResult:
-    """核心计算（不含建议价，供二分搜索复用避免递归）。"""
+                  settings: EngineSettings,
+                  source_shipping_fee_cents: Optional[int] = None) -> PricingResult:
+    """核心计算（不含建议价，供二分搜索复用避免递归）。
+
+    source_shipping_fee_cents：商品级源运费（采集到的真实运费）；
+    真实运费成本 = 源运费 + 运费叠加等规则，未设置（None）时不计。
+    """
     result = PricingResult()
     result.list_price_cents = list_price_cents
     result.source_price_cents = source_price_cents
@@ -156,6 +161,14 @@ def _compute_core(list_price_cents: Optional[int],
         cost_parts.append(None)
         result.errors.append("货源价待确认")
 
+    # 源运费（商品级，采集到的真实运费）：真实运费成本 = 源运费 + 运费叠加等规则
+    if source_shipping_fee_cents is not None:
+        shipping = Decimal(source_shipping_fee_cents) / 100
+        result.cost_items.append(PricingItem(
+            rule_id=0, name="源运费", system_key="source_shipping",
+            amount_cents=to_cents(shipping), overridden=False))
+        cost_parts.append(shipping)
+
     for r in rules:
         if r.rule_group != "cost" or not r.enabled:
             continue
@@ -185,19 +198,23 @@ def _compute_core(list_price_cents: Optional[int],
 def compute_pricing(list_price_cents: Optional[int],
                     source_price_cents: Optional[int],
                     rules: list[ResolvedRule],
-                    settings: EngineSettings) -> PricingResult:
+                    settings: EngineSettings,
+                    source_shipping_fee_cents: Optional[int] = None) -> PricingResult:
     """对单个 SKU 计算完整定价结果（含最低建议售价）。"""
-    result = _compute_core(list_price_cents, source_price_cents, rules, settings)
+    result = _compute_core(list_price_cents, source_price_cents, rules, settings,
+                           source_shipping_fee_cents)
     result.recommended_min_list_price_cents = suggest_min_list_price(
-        source_price_cents, rules, settings)
+        source_price_cents, rules, settings, source_shipping_fee_cents)
     return result
 
 
 def _markup_ok(price_cents: int, source_price_cents: int,
                rules: list[ResolvedRule], settings: EngineSettings,
-               target: Decimal) -> bool:
+               target: Decimal,
+               source_shipping_fee_cents: Optional[int] = None) -> bool:
     """加成率口径：利润 ÷ 总成本 ≥ 目标（成本加成定价）。"""
-    r = _compute_core(price_cents, source_price_cents, rules, settings)
+    r = _compute_core(price_cents, source_price_cents, rules, settings,
+                      source_shipping_fee_cents)
     if (r.total_cost_cents is None or r.total_cost_cents <= 0
             or r.profit_cents is None):
         return False
@@ -206,10 +223,12 @@ def _markup_ok(price_cents: int, source_price_cents: int,
 
 def suggest_min_list_price(source_price_cents: Optional[int],
                            rules: list[ResolvedRule],
-                           settings: EngineSettings) -> Optional[int]:
+                           settings: EngineSettings,
+                           source_shipping_fee_cents: Optional[int] = None) -> Optional[int]:
     """二分搜索满足目标成本加成率的最低定价，再向上取整到价格步长。
 
     加成率 = 利润 ÷ 总成本。例：100% 加成 → 定价使利润等于总成本（售价≈2倍成本）。
+    总成本含源运费（传入时），建议价会覆盖真实运费。
     """
     if source_price_cents is None:
         return None
@@ -217,7 +236,8 @@ def suggest_min_list_price(source_price_cents: Optional[int],
     target = Decimal(settings.target_margin_bps) / 10000
 
     def ok(price_cents: int) -> bool:
-        return _markup_ok(price_cents, source_price_cents, rules, settings, target)
+        return _markup_ok(price_cents, source_price_cents, rules, settings, target,
+                          source_shipping_fee_cents)
 
     if not ok(MAX_PRICE_CENTS):
         return None  # 即使最高价也无法达到目标加成率

@@ -169,6 +169,7 @@ def delete_rule(rule_id: int, db: Session = Depends(get_db)):
 class SuggestIn(BaseModel):
     source_price_cents: list[int]        # 去重后的货源价集合
     margin_bps: int                      # 目标成本加成率（bps）
+    source_shipping_fee_cents: Optional[int] = None  # 商品级源运费（计入真实运费成本）
 
 
 @router.post("/pricing/suggest")
@@ -181,7 +182,8 @@ def suggest_prices(payload: SuggestIn, db: Session = Depends(get_db)):
     esettings.target_margin_bps = payload.margin_bps
     prices: dict[str, int | None] = {}
     for sp in set(payload.source_price_cents):
-        prices[str(sp)] = suggest_min_list_price(sp, rules, esettings)
+        prices[str(sp)] = suggest_min_list_price(
+            sp, rules, esettings, payload.source_shipping_fee_cents)
     return {"prices": prices}
 
 
@@ -212,7 +214,8 @@ def auto_price(payload: AutoPriceIn, db: Session = Depends(get_db)):
         ).scalars().all()
         for sku in skus:
             suggested = suggest_min_list_price(
-                sku.source_unit_price_cents, rules, esettings)
+                sku.source_unit_price_cents, rules, esettings,
+                product.source_shipping_fee_cents)
             old = sku.list_price_cents
             if suggested is None:
                 rows.append({"product_id": product.id,

@@ -70,12 +70,15 @@ def build_workbook(db: Session, library: str | None) -> tuple[BytesIO, str]:
         sales = product.sales_text or "无"
         first_row = True
         for sku in product.skus:
-            if sku.source_unit_price_cents not in suggest_cache:
-                suggest_cache[sku.source_unit_price_cents] = suggest_min_list_price(
-                    sku.source_unit_price_cents, rules, esettings)
-            suggested = suggest_cache[sku.source_unit_price_cents]
+            # 缓存键带源运费：不同商品同货源价但运费不同时建议价不同
+            ship = product.source_shipping_fee_cents
+            cache_key = (sku.source_unit_price_cents, ship)
+            if cache_key not in suggest_cache:
+                suggest_cache[cache_key] = suggest_min_list_price(
+                    sku.source_unit_price_cents, rules, esettings, ship)
+            suggested = suggest_cache[cache_key]
             pricing = compute_pricing(
-                sku.list_price_cents, sku.source_unit_price_cents, rules, esettings)
+                sku.list_price_cents, sku.source_unit_price_cents, rules, esettings, ship)
             spec = spec_display(parse_spec(sku.work_specification_json)
                                 or parse_spec(sku.source_specification_json))
             ws.append([
