@@ -395,6 +395,19 @@ export function useRestoreBackup() {
   })
 }
 
+/** 一键上架/下架：全部款式或勾选的款式（一次事务） */
+export function useBulkSkuStatus() {
+  const inv = useInvalidator()
+  return useMutation({
+    mutationFn: ({ productId, status, skuIds }: { productId: number; status: string; skuIds?: number[] }) =>
+      api.post<{ updated: number }>(`/api/skus/by-product/${productId}/bulk-status`, {
+        manual_sale_status: status,
+        ...(skuIds && skuIds.length ? { sku_ids: skuIds } : {}),
+      }),
+    onSuccess: (_r, v) => inv.invalidateProduct(v.productId),
+  })
+}
+
 // ---------- 图片 ----------
 
 export function useImageMutations() {

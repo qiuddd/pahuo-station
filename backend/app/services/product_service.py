@@ -665,6 +665,22 @@ def bulk_update_stock(db: Session, product: Product, value: Optional[int]) -> No
     db.commit()
 
 
+def bulk_update_status(db: Session, product: Product, status: str,
+                       sku_ids: Optional[list[int]] = None) -> int:
+    """批量设置 SKU 上架状态（sku_ids 为空 = 全部款式），一个事务提交，返回更新数。
+
+    只会在本商品的 SKU 里生效（先按 product.skus 过滤，外部 id 自动忽略）。
+    """
+    if status not in SALE_STATUSES:
+        raise ValueError(f"非法 SKU 上架状态：{status}")
+    id_set = set(sku_ids) if sku_ids else None
+    skus = [s for s in product.skus if id_set is None or s.id in id_set]
+    for sku in skus:
+        sku.manual_sale_status = status
+    db.commit()
+    return len(skus)
+
+
 def delete_product(db: Session, product: Product) -> None:
     """数据库删除 + 图片目录移动到 trash（PRD #131）。"""
     product_dir = PRODUCTS_DIR / product.product_code

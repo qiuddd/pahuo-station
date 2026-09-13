@@ -120,6 +120,26 @@ def bulk_stock(product_id: int, payload: BulkStockIn,
     return ps.get_product_detail(db, product_id)
 
 
+class BulkStatusIn(BaseModel):
+    manual_sale_status: str                      # listed | unlisted
+    sku_ids: Optional[list[int]] = None          # 不传 = 全部款式
+
+
+@router.post("/by-product/{product_id}/bulk-status")
+def bulk_status(product_id: int, payload: BulkStatusIn,
+                db: Session = Depends(get_db)):
+    """一键上架/下架：全部款式或勾选的款式，一个事务提交。"""
+    product = db.get(Product, product_id)
+    if not product:
+        raise HTTPException(404, "商品不存在")
+    try:
+        updated = ps.bulk_update_status(
+            db, product, payload.manual_sale_status, payload.sku_ids)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"updated": updated}
+
+
 @router.delete("/{sku_id}")
 def delete_sku(sku_id: int, db: Session = Depends(get_db)):
     sku = _get_sku(db, sku_id)

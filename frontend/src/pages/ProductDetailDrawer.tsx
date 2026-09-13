@@ -5,12 +5,12 @@ import {
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import {
-  CaretRightOutlined, CloudDownloadOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined,
-  SyncOutlined, ThunderboltOutlined,
+  CaretRightOutlined, CheckCircleOutlined, CloudDownloadOutlined, DeleteOutlined,
+  DownloadOutlined, PlusOutlined, StopOutlined, SyncOutlined, ThunderboltOutlined,
 } from '@ant-design/icons'
 import {
-  useBulkDeleteSkus, useBulkStock, useCategories, useCreateSku, useDeleteSku,
-  useDownloadSkuImages, useDownloadSourceImages, useImageMutations,
+  useBulkDeleteSkus, useBulkSkuStatus, useBulkStock, useCategories, useCreateSku,
+  useDeleteSku, useDownloadSkuImages, useDownloadSourceImages, useImageMutations,
   usePatchProduct, usePatchSku, useProduct, useReplaceVideo, useSettings,
   useSuggestPrices,
 } from '../api/hooks'
@@ -74,7 +74,22 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const [bulkStockValue, setBulkStockValue] = useState<number | null>(null)
   const bulkStock = useBulkStock()
   const bulkDeleteSkus = useBulkDeleteSkus()
+  const bulkStatus = useBulkSkuStatus()
   const replaceVideo = useReplaceVideo()
+
+  /** 一键上架/下架：scope 传 ids=勾选的款式，不传=全部 */
+  const bulkSetStatus = (status: 'listed' | 'unlisted', skuIds?: number[]) => {
+    bulkStatus.mutate(
+      { productId: productId!, status, skuIds },
+      {
+        onSuccess: (r) => {
+          message.success(status === 'listed' ? `已上架 ${r.updated} 个款式` : `已下架 ${r.updated} 个款式`)
+          if (skuIds) setSelectedSkuIds([])
+        },
+        onError: (e) => message.error(e.message),
+      },
+    )
+  }
 
   // ===== 矩阵型 SKU（颜色×尺寸 这类组合规格）的分组显示 =====
   const [matrixFilter, setMatrixFilter] = useState<string | null>(null) // null=全部颜色
@@ -843,6 +858,45 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                     >
                       同步库存到所有规格
                     </Button>
+                    {/* 一键上架/下架：全部走确认框，勾选的部分直接执行 */}
+                    <Popconfirm
+                      title={`把全部 ${p.skus.length} 个款式设为已上架？`}
+                      onConfirm={() => bulkSetStatus('listed')}
+                      disabled={!p.skus.length}
+                    >
+                      <Button size="small" type="primary" ghost icon={<CheckCircleOutlined />} disabled={!p.skus.length}>
+                        全部上架
+                      </Button>
+                    </Popconfirm>
+                    <Popconfirm
+                      title={`把全部 ${p.skus.length} 个款式下架？`}
+                      onConfirm={() => bulkSetStatus('unlisted')}
+                      disabled={!p.skus.length}
+                    >
+                      <Button size="small" icon={<StopOutlined />} disabled={!p.skus.length}>
+                        全部下架
+                      </Button>
+                    </Popconfirm>
+                    {selectedSkuIds.length > 0 && (
+                      <>
+                        <Button
+                          size="small"
+                          type="primary"
+                          ghost
+                          icon={<CheckCircleOutlined />}
+                          onClick={() => bulkSetStatus('listed', selectedSkuIds)}
+                        >
+                          上架选中（{selectedSkuIds.length}）
+                        </Button>
+                        <Button
+                          size="small"
+                          icon={<StopOutlined />}
+                          onClick={() => bulkSetStatus('unlisted', selectedSkuIds)}
+                        >
+                          下架选中（{selectedSkuIds.length}）
+                        </Button>
+                      </>
+                    )}
                     {selectedSkuIds.length > 0 && (
                       <Popconfirm
                         title={`删除选中的 ${selectedSkuIds.length} 个 SKU？`}

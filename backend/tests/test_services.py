@@ -245,3 +245,18 @@ def test_sku_listing_status(db):
     assert [s["manual_sale_status"] for s in detail["skus"]] == ["listed", "unlisted"]
     with pytest.raises(ValueError):
         ps.update_sku(db, s1, {"manual_sale_status": "bogus"})
+
+
+def test_bulk_update_status(db):
+    """批量上架：全部 / 指定 ids / 非法状态拒绝。"""
+    product = save_product_from_scrape(db, _scraped(), "url")
+    s1, s2 = product.skus
+    assert ps.bulk_update_status(db, product, "listed") == 2
+    assert s1.manual_sale_status == "listed" and s2.manual_sale_status == "listed"
+    # 只下架其中一款
+    assert ps.bulk_update_status(db, product, "unlisted", [s1.id]) == 1
+    assert s1.manual_sale_status == "unlisted" and s2.manual_sale_status == "listed"
+    # 别的商品的 SKU id 传进来也不会误伤（先按本商品过滤）
+    assert ps.bulk_update_status(db, product, "unlisted", [s1.id, 99999]) == 1
+    with pytest.raises(ValueError):
+        ps.bulk_update_status(db, product, "bogus")
