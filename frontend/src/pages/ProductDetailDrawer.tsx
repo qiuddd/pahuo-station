@@ -77,13 +77,14 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const bulkStatus = useBulkSkuStatus()
   const replaceVideo = useReplaceVideo()
 
-  /** 一键上架/下架：scope 传 ids=勾选的款式，不传=全部 */
-  const bulkSetStatus = (status: 'listed' | 'unlisted', skuIds?: number[]) => {
+  /** 一键上架/下架：scope 传 ids=勾选或整组的款式，不传=全部；label 用于成功提示 */
+  const bulkSetStatus = (status: 'listed' | 'unlisted', skuIds?: number[], label?: string) => {
     bulkStatus.mutate(
       { productId: productId!, status, skuIds },
       {
         onSuccess: (r) => {
-          message.success(status === 'listed' ? `已上架 ${r.updated} 个款式` : `已下架 ${r.updated} 个款式`)
+          const action = status === 'listed' ? '已上架' : '已下架'
+          message.success(label ? `${action}「${label}」整组 ${r.updated} 款` : `${action} ${r.updated} 个款式`)
           if (skuIds) setSelectedSkuIds([])
         },
         onError: (e) => message.error(e.message),
@@ -717,6 +718,11 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     )
   }
 
+  // 当前筛选的颜色组（矩阵模式点选芯片后非空），用于「整组上架/下架」
+  const selectedGroup = matrixMode && matrixFilter && skuGroups
+    ? (skuGroups.find((g) => g.key === matrixFilter) ?? null)
+    : null
+
   const mainImages = (p?.images ?? []).filter((i) => i.image_type === 'main' && i.url)
   const detailImages = (p?.images ?? []).filter((i) => i.image_type === 'detail' && i.url)
 
@@ -985,6 +991,41 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                       <Tooltip title="开启：按颜色分组显示（表格中颜色整组合并，推荐）；关闭：恢复一单一行的平铺表格">
                         <span style={{ fontSize: 12, color: '#888', whiteSpace: 'nowrap', cursor: 'default' }}>分组显示</span>
                       </Tooltip>
+                    </div>
+                  )}
+                  {/* 选中颜色后的整组批量操作条：一下完成该颜色全部尺寸的上架/下架 */}
+                  {selectedGroup && (
+                    <div
+                      style={{
+                        display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
+                        padding: '6px 10px', marginBottom: 8,
+                        background: '#f6ffed', border: '1px solid #b7eb8f', borderRadius: 6,
+                      }}
+                    >
+                      <span style={{ fontSize: 12, color: '#333' }}>
+                        已选颜色「<b>{selectedGroup.name}</b>」
+                        （{selectedGroup.skus.length} 款，已上架{' '}
+                        {selectedGroup.skus.filter((s) => s.manual_sale_status === 'listed').length}）
+                      </span>
+                      <Button
+                        size="small"
+                        type="primary"
+                        ghost
+                        icon={<CheckCircleOutlined />}
+                        onClick={() => bulkSetStatus('listed', selectedGroup.skus.map((s) => s.id), selectedGroup.name)}
+                      >
+                        整组上架
+                      </Button>
+                      <Button
+                        size="small"
+                        icon={<StopOutlined />}
+                        onClick={() => bulkSetStatus('unlisted', selectedGroup.skus.map((s) => s.id), selectedGroup.name)}
+                      >
+                        整组下架
+                      </Button>
+                      <Button size="small" type="text" style={{ color: '#888' }} onClick={() => setMatrixFilter(null)}>
+                        取消筛选
+                      </Button>
                     </div>
                   )}
                   <Table
