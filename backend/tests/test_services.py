@@ -232,3 +232,16 @@ def test_sku_order_without_snapshot_unchanged(db, tmp_path, monkeypatch):
     out = ps.serialize_product(db, product, rules, esettings, 50)
     assert [s["internal_sku_code"] for s in out["skus"]] == \
         ["C0003-001", "C0003-002", "C0003-003"]
+
+
+def test_sku_listing_status(db):
+    """SKU 级上架状态：默认未上架；可改；商品序列化带已上架汇总。"""
+    product = save_product_from_scrape(db, _scraped(), "url")
+    s1, s2 = product.skus
+    assert s1.manual_sale_status == "unlisted"
+    ps.update_sku(db, s1, {"manual_sale_status": "listed"})
+    detail = ps.get_product_detail(db, product.id)
+    assert detail["sku_status_summary"] == {"listed": 1, "total": 2}
+    assert [s["manual_sale_status"] for s in detail["skus"]] == ["listed", "unlisted"]
+    with pytest.raises(ValueError):
+        ps.update_sku(db, s1, {"manual_sale_status": "bogus"})

@@ -302,6 +302,26 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       ),
     },
     {
+      title: '上架',
+      key: 'sku_status',
+      width: 60,
+      render: (_: unknown, s: Sku) => (
+        <Tooltip title={s.manual_sale_status === 'listed' ? '已上架：点击下架该款式' : '未上架：点击上架该款式'}>
+          <Switch
+            size="small"
+            checked={s.manual_sale_status === 'listed'}
+            onChange={(checked) => patchSku.mutate(
+              { id: s.id, productId: productId!, data: { manual_sale_status: checked ? 'listed' : 'unlisted' } },
+              {
+                onSuccess: () => message.success(checked ? `已上架 ${s.internal_sku_code}` : `已下架 ${s.internal_sku_code}`),
+                onError: (e) => message.error(e.message),
+              },
+            )}
+          />
+        </Tooltip>
+      ),
+    },
+    {
       title: '规格图',
       key: 'sku_img',
       width: 64,
@@ -598,7 +618,14 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                 style={{ fontWeight: 600 }}
                 ellipsis
               />
-              <div style={{ fontSize: 11, color: '#bbb', marginTop: 2 }}>{g.skus.length} 个{d2Name}</div>
+              <div style={{ fontSize: 11, color: '#bbb', marginTop: 2 }}>
+                {g.skus.length} 个{d2Name}
+                {g.skus.some((s) => s.manual_sale_status === 'listed') && (
+                  <span style={{ color: '#389e0d', marginLeft: 4 }}>
+                    已上架 {g.skus.filter((s) => s.manual_sale_status === 'listed').length}
+                  </span>
+                )}
+              </div>
             </div>
           </div>
         )
@@ -619,16 +646,21 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     const cols = skuColumns.filter(
       (c) => (c as { key?: string }).key !== 'sku_img' && (c as { key?: string }).key !== 'spec',
     )
+    // 颜色/尺寸两列插在「上架」开关之后，保持 编码→开关→维度 的阅读顺序
     const codeIdx = cols.findIndex((c) => (c as { key?: string }).key === 'code')
-    cols.splice(codeIdx + 1, 0, colorCol, dim2Col)
+    const statusIdx = cols.findIndex((c) => (c as { key?: string }).key === 'sku_status')
+    cols.splice((statusIdx >= 0 ? statusIdx : codeIdx) + 1, 0, colorCol, dim2Col)
     tableColumns = cols
   }
 
-  /** 矩阵分组芯片条上的单个芯片（1688 式：规格图 + 名称 + 数量） */
+  /** 矩阵分组芯片条上的单个芯片（1688 式：规格图 + 名称 + 已上架/总数） */
   const groupChip = (g: SkuGroup | null) => {
     const selected = g ? matrixFilter === g.key : matrixFilter == null
     const label = g ? g.name : '全部'
     const count = g ? g.skus.length : (skuGroups?.reduce((n, x) => n + x.skus.length, 0) ?? 0)
+    const listed = g
+      ? g.skus.filter((s) => s.manual_sale_status === 'listed').length
+      : (skuGroups?.reduce((n, x) => n + x.skus.filter((s) => s.manual_sale_status === 'listed').length, 0) ?? 0)
     return (
       <div
         key={g?.key ?? '__all'}
@@ -640,11 +672,11 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
           display: 'flex', alignItems: 'center', gap: 6,
           padding: '3px 8px 3px 3px', borderRadius: 4, maxWidth: 160,
           cursor: groupedView ? 'pointer' : 'default',
-          border: `1px solid ${selected ? '#1677ff' : '#e0e0e0'}`,
+          border: `1px solid ${selected ? '#1677ff' : listed > 0 && g ? '#b7eb8f' : '#e0e0e0'}`,
           background: selected ? '#f0f7ff' : '#fff',
           opacity: groupedView ? 1 : 0.55,
         }}
-        title={`${label}（${count} 个规格）`}
+        title={`${label}（${count} 个规格，已上架 ${listed}）`}
       >
         {g?.image ? (
           <img
@@ -658,7 +690,14 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
           <div style={{ width: 26, height: 26, background: '#f5f5f5', borderRadius: 3, flex: '0 0 auto' }} />
         )}
         <span style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
-        <span style={{ fontSize: 11, color: '#bbb', flex: '0 0 auto' }}>{count}</span>
+        <span
+          style={{
+            fontSize: 11, flex: '0 0 auto',
+            color: listed > 0 ? '#389e0d' : '#bbb', fontWeight: listed > 0 ? 600 : 400,
+          }}
+        >
+          {listed > 0 ? `${listed}/${count}` : count}
+        </span>
       </div>
     )
   }
@@ -736,7 +775,14 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                     />
                   </Descriptions.Item>
                   <Descriptions.Item label="销量">{p.sales_text || '无'}</Descriptions.Item>
-                  <Descriptions.Item label="SKU 数">{p.skus.length}</Descriptions.Item>
+                  <Descriptions.Item label="SKU 数">
+                    {p.skus.length}
+                    {p.sku_status_summary && (
+                      <span style={{ color: p.sku_status_summary.listed > 0 ? '#389e0d' : '#bbb' }}>
+                        （已上架 {p.sku_status_summary.listed}）
+                      </span>
+                    )}
+                  </Descriptions.Item>
                   <Descriptions.Item label="货源价区间">{p.price_range.source.min != null ? `${fmt(p.price_range.source.min)} ~ ${fmt(p.price_range.source.max)}` : '-'}</Descriptions.Item>
                   <Descriptions.Item label="运费">
                     <EditablePrice
@@ -893,7 +939,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                     dataSource={displaySkus}
                     columns={tableColumns}
                     pagination={false}
-                    scroll={{ x: 1470 + (costDetailOpen ? costItems.length * 72 : 0) + (matrixMode ? 106 : 0) }}
+                    scroll={{ x: 1470 + 60 + (costDetailOpen ? costItems.length * 72 : 0) + (matrixMode ? 106 : 0) }}
                     rowSelection={{
                       selectedRowKeys: selectedSkuIds,
                       onChange: (keys) => setSelectedSkuIds(keys as number[]),

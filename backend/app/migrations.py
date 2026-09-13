@@ -18,6 +18,7 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("app_settings", "firecrawl_fallback_1688", "BOOLEAN DEFAULT 1"),
     ("app_settings", "skip_1688_human_verification", "BOOLEAN DEFAULT 0"),
     ("categories", "code_prefix", "TEXT"),
+    ("product_skus", "manual_sale_status", "TEXT DEFAULT 'unlisted'"),
 ]
 
 

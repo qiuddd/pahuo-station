@@ -39,6 +39,7 @@ export interface Sku {
   source_spec: SpecItem[]
   work_spec: SpecItem[]
   spec_display: string
+  manual_sale_status: 'unlisted' | 'listed' | 'delisted' | 'paused'
   source_sku_image_url: string | null
   local_sku_image_path: string | null
   source_unit_price_cents: number | null
@@ -114,6 +115,10 @@ export interface Product {
     min_stock: number | null
     unknown_count: number
     out_count: number
+  }
+  sku_status_summary: {
+    listed: number
+    total: number
   }
   price_range: {
     source: PriceRange

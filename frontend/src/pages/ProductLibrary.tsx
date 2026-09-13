@@ -303,23 +303,42 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
     {
       title: '状态',
       key: 'status',
-      width: 100,
+      width: 116,
       onCell: rowSpanCell,
-      render: (_: unknown, row: Row) => (
-        <Select
-          size="small"
-          style={{ width: '100%' }}
-          value={row.product.manual_sale_status}
-          onClick={(e) => e.stopPropagation()}
-          options={Object.entries(SALE_STATUS_LABELS)
-            .filter(([k]) => k !== 'out_of_stock')
-            .map(([value, label]) => ({ value, label }))}
-          onChange={(v) => patchProduct.mutate(
-            { id: row.product.id, data: { manual_sale_status: v } },
-            { onError: (e) => message.error(e.message) },
-          )}
-        />
-      ),
+      render: (_: unknown, row: Row) => {
+        // 款式上架汇总（SKU 级状态在详情抽屉里逐款设置）
+        const summary = row.product.sku_status_summary
+        return (
+          <div>
+            <Select
+              size="small"
+              style={{ width: '100%' }}
+              value={row.product.manual_sale_status}
+              onClick={(e) => e.stopPropagation()}
+              options={Object.entries(SALE_STATUS_LABELS)
+                .filter(([k]) => k !== 'out_of_stock')
+                .map(([value, label]) => ({ value, label }))}
+              onChange={(v) => patchProduct.mutate(
+                { id: row.product.id, data: { manual_sale_status: v } },
+                { onError: (e) => message.error(e.message) },
+              )}
+            />
+            {summary && summary.total > 0 && (
+              <Tooltip title="已上架款式/总款式（在详情抽屉「上架」列逐款设置）">
+                <div
+                  style={{
+                    fontSize: 11, lineHeight: '16px', marginTop: 1,
+                    color: summary.listed > 0 ? '#389e0d' : '#bbb',
+                    fontWeight: summary.listed > 0 ? 600 : 400,
+                  }}
+                >
+                  已上架 {summary.listed}/{summary.total} 款
+                </div>
+              </Tooltip>
+            )}
+          </div>
+        )
+      },
     },
     {
       title: '供应商',

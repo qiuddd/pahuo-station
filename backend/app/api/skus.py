@@ -18,6 +18,7 @@ class SkuPatch(BaseModel):
     work_specification: Optional[list[dict] | str] = None
     list_price_cents: Optional[int] = None
     source_stock: Optional[int] = None
+    manual_sale_status: Optional[str] = None      # unlisted | listed
 
 
 class SkuCreate(BaseModel):

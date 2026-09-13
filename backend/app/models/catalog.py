@@ -114,6 +114,7 @@ class ProductSku(TimestampMixin, Base):
     local_sku_image_path: Mapped[Optional[str]] = mapped_column(Text)
     source_unit_price_cents: Mapped[Optional[int]] = mapped_column(Integer)
     source_stock: Mapped[Optional[int]] = mapped_column(Integer)
+    manual_sale_status: Mapped[str] = mapped_column(Text, default="unlisted")
     stock_status: Mapped[Optional[str]] = mapped_column(Text)
     tier_prices_json: Mapped[Optional[str]] = mapped_column(Text)
     source_weight: Mapped[Optional[str]] = mapped_column(Text)

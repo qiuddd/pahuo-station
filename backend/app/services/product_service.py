@@ -210,6 +210,7 @@ def serialize_sku(sku: ProductSku, rules, esettings, threshold: int,
         "source_spec": source_spec,
         "work_spec": work_spec,
         "spec_display": spec_display(work_spec or source_spec),
+        "manual_sale_status": sku.manual_sale_status or "unlisted",
         "source_sku_image_url": sku.source_sku_image_url,
         "local_sku_image_path": sku.local_sku_image_path,
         "source_unit_price_cents": source_price,
@@ -312,6 +313,11 @@ def serialize_product(db: Session, product: Product, rules, esettings,
             "min_stock": min([s for s in stocks if s is not None], default=None),
             "unknown_count": sum(1 for s in stocks if s is None),
             "out_count": sum(1 for s in stocks if s == 0),
+        },
+        # 款式上架汇总（上架=SKU 级 manual_sale_status 为 listed）
+        "sku_status_summary": {
+            "listed": sum(1 for s in skus if s["manual_sale_status"] == "listed"),
+            "total": len(skus),
         },
         "price_range": {
             "source": _minmax(source_prices),
@@ -640,6 +646,11 @@ def update_sku(db: Session, sku: ProductSku, data: dict) -> ProductSku:
         v = data["source_stock"]
         sku.source_stock = v if v is None else int(v)
         sku.stock_status = stock_status(sku.source_stock, _low_stock_threshold(db))
+    if "manual_sale_status" in data:
+        v = data["manual_sale_status"]
+        if v not in SALE_STATUSES:
+            raise ValueError(f"非法 SKU 上架状态：{v}")
+        sku.manual_sale_status = v
     db.commit()
     db.refresh(sku)
     return sku
