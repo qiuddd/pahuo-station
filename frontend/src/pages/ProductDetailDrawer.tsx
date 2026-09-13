@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   App, Button, Drawer, Descriptions, Empty, Image, Input, InputNumber, Modal,
-  Popconfirm, Select, Slider, Space, Table, Tabs, Tag, Tooltip, Upload,
+  Popconfirm, Select, Slider, Space, Switch, Table, Tabs, Tag, Tooltip, Upload,
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import {
@@ -14,7 +14,7 @@ import {
   usePatchProduct, usePatchSku, useProduct, useReplaceVideo, useSettings,
   useSuggestPrices,
 } from '../api/hooks'
-import type { Sku } from '../api/types'
+import type { Sku, SpecItem } from '../api/types'
 import { SALE_STATUS_LABELS } from '../api/types'
 import EditablePrice from '../components/EditablePrice'
 import EditableText from '../components/EditableText'
@@ -26,6 +26,24 @@ import { useCurrency } from '../utils/currency'
 interface Props {
   productId: number | null
   onClose: () => void
+}
+
+/** SKU 实际生效的规格字段（优先编辑稿，缺省用采集稿） */
+const specOf = (s: Sku): SpecItem[] => (s.work_spec?.length ? s.work_spec : (s.source_spec ?? []))
+
+/** 规格图地址：本地落盘优先（1688 图有防盗链），远程补协议 */
+const skuImgUrl = (s: Sku): string | null => {
+  const raw = s.source_sku_image_url
+  const remote = raw ? (raw.startsWith('//') ? `https:${raw}` : raw) : null
+  return s.local_sku_image_path ? `/files/${s.local_sku_image_path}` : remote
+}
+
+/** 矩阵型 SKU 的第一维度分组（如 颜色×尺寸 中的一组颜色） */
+interface SkuGroup {
+  key: string
+  name: string
+  image: string | null
+  skus: Sku[]
 }
 
 export default function ProductDetailDrawer({ productId, onClose }: Props) {
@@ -58,6 +76,76 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const bulkDeleteSkus = useBulkDeleteSkus()
   const replaceVideo = useReplaceVideo()
 
+  // ===== 矩阵型 SKU（颜色×尺寸 这类组合规格）的分组显示 =====
+  const [matrixFilter, setMatrixFilter] = useState<string | null>(null) // null=全部颜色
+  const [groupedView, setGroupedView] = useState(true)
+
+  const skuGroups = useMemo<SkuGroup[] | null>(() => {
+    const skus = p?.skus ?? []
+    // 仅当全部 SKU 恰好两个规格字段、第一维度有多个取值且存在多行组时才按矩阵分组；
+    // 单维度商品（每个规格独立，如 34 个花色各一行）自动走原平铺表格
+    if (skus.length < 3 || !skus.every((s) => specOf(s).length === 2)) return null
+    const groups: SkuGroup[] = []
+    const byKey = new Map<string, SkuGroup>()
+    for (const s of skus) {
+      const d1 = specOf(s)[0]
+      let g = byKey.get(d1.value)
+      if (!g) {
+        g = { key: d1.value, name: d1.value, image: null, skus: [] }
+        byKey.set(d1.value, g)
+        groups.push(g)
+      }
+      g.image = g.image ?? skuImgUrl(s)
+      g.skus.push(s)
+    }
+    if (groups.length < 2 || !groups.some((g) => g.skus.length >= 2)) return null
+    return groups
+  }, [p])
+
+  const matrixMode = !!(skuGroups && groupedView)
+
+  // 组首行 rowSpan=组大小、其余行 0，用于合并颜色单元格
+  const rowSpanMap = useMemo(() => {
+    const m = new Map<number, number>()
+    skuGroups?.forEach((g) => g.skus.forEach((s, i) => m.set(s.id, i === 0 ? g.skus.length : 0)))
+    return m
+  }, [skuGroups])
+
+  const skuGroupOf = useMemo(() => {
+    const m = new Map<number, SkuGroup>()
+    skuGroups?.forEach((g) => g.skus.forEach((s) => m.set(s.id, g)))
+    return m
+  }, [skuGroups])
+
+  // 矩阵模式按「组连续」排列行；选中颜色时只显示该组
+  const displaySkus = useMemo(() => {
+    const skus = p?.skus ?? []
+    if (!matrixMode || !skuGroups) return skus
+    if (matrixFilter == null) return skuGroups.flatMap((g) => g.skus)
+    return skuGroups.find((g) => g.key === matrixFilter)?.skus ?? skus
+  }, [p, matrixMode, skuGroups, matrixFilter])
+
+  /** 矩阵模式下整组编辑第一维度（颜色），应用到组内全部 SKU */
+  const saveGroupSpec = (g: SkuGroup, patch: { name?: string; value?: string }) => {
+    g.skus.forEach((s) => {
+      const next = specOf(s).map((it, i) => (i === 0 ? { ...it, ...patch } : { ...it }))
+      patchSku.mutate(
+        { id: s.id, productId: productId!, data: { work_specification: next } },
+        { onError: (e) => message.error(e.message) },
+      )
+    })
+    message.success(`已更新「${g.name}」整组规格`)
+  }
+
+  /** 矩阵模式下编辑第二维度（尺寸/规格值），仅影响当前行 */
+  const saveDim2Spec = (s: Sku, patch: { name?: string; value?: string }) => {
+    const next = specOf(s).map((it, i) => (i === 1 ? { ...it, ...patch } : { ...it }))
+    patchSku.mutate(
+      { id: s.id, productId: productId!, data: { work_specification: next } },
+      { onSuccess: () => message.success('规格已更新'), onError: (e) => message.error(e.message) },
+    )
+  }
+
   // 成本明细列（列级展开）：取首个 SKU 的成本项顺序
   const costItems = useMemo(() => (
     (p?.skus ?? []).find((s) => s.pricing.cost_items?.length)?.pricing.cost_items ?? []
@@ -87,11 +175,13 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
 
   useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current) }, [])
 
-  // 抽屉关闭时重置滑块
+  // 抽屉关闭时重置滑块与矩阵筛选
   useEffect(() => {
     if (productId === null) {
       setSuggestMargin(null)
       setSuggestCache({})
+      setMatrixFilter(null)
+      setGroupedView(true)
     }
   }, [productId])
 
@@ -216,9 +306,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       key: 'sku_img',
       width: 64,
       render: (_: unknown, s: Sku) => {
-        const raw = s.source_sku_image_url
-        const remote = raw ? (raw.startsWith('//') ? `https:${raw}` : raw) : null
-        const url = s.local_sku_image_path ? `/files/${s.local_sku_image_path}` : remote
+        const url = skuImgUrl(s)
         return (
           <div className="img-card" style={{ width: 44, position: 'relative' }}>
             {url ? (
@@ -255,7 +343,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       width: 150,
       render: (_: unknown, s: Sku) => {
         // 每个规格参数独立一行（颜色/尺码…），名称与值分别可编辑，互不影响
-        const specArr = s.work_spec?.length ? s.work_spec : (s.source_spec ?? [])
+        const specArr = specOf(s)
         if (!specArr.length) {
           return <span style={{ color: '#bbb' }}>-</span>
         }
@@ -461,6 +549,120 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     },
   ]
 
+  // 矩阵模式列：把「规格图 / 规格」两列替换为「颜色（整组合并）+ 第二维度」两列，其余列复用
+  let tableColumns: ColumnsType<Sku> = skuColumns
+  if (matrixMode && p && p.skus.length) {
+    const d1Name = specOf(p.skus[0])[0]?.name || '颜色'
+    const d2Name = specOf(p.skus[0])[1]?.name || '规格'
+    const colorCol: ColumnsType<Sku>[number] = {
+      title: d1Name,
+      key: 'matrix_dim1',
+      width: 170,
+      onCell: (s) => ({ rowSpan: rowSpanMap.get(s.id) ?? 1 }),
+      render: (_: unknown, s: Sku) => {
+        if ((rowSpanMap.get(s.id) ?? 1) === 0) return null
+        const g = skuGroupOf.get(s.id)
+        if (!g) return null
+        return (
+          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
+            {/* 组规格图整组共用；替换上传应用到组内首个 SKU */}
+            <div className="img-card" style={{ width: 44, flex: '0 0 auto', position: 'relative' }}>
+              {g.image ? (
+                <Image
+                  src={g.image}
+                  width={44}
+                  height={44}
+                  style={{ objectFit: 'cover', borderRadius: 4 }}
+                  fallback="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
+                />
+              ) : (
+                <div style={{ width: 44, height: 44, background: '#f5f5f5', borderRadius: 4, lineHeight: '44px', textAlign: 'center', fontSize: 11, color: '#bbb' }}>无</div>
+              )}
+              <Upload
+                showUploadList={false}
+                accept="image/*"
+                customRequest={({ file }) => uploadSkuImg.mutate(
+                  { skuId: g.skus[0].id, file: file as File },
+                  { onSuccess: () => message.success('规格图已替换（整组共用同一图）'), onError: (e) => message.error(e.message) },
+                )}
+              >
+                <Button className="img-card-del" size="small" type="text" title="上传本地图片替换该组规格图">
+                  <SyncOutlined style={{ fontSize: 12 }} />
+                </Button>
+              </Upload>
+            </div>
+            <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+              <EditableText
+                value={g.name}
+                onSave={(v) => saveGroupSpec(g, { value: v })}
+                style={{ fontWeight: 600 }}
+                ellipsis
+              />
+              <div style={{ fontSize: 11, color: '#bbb', marginTop: 2 }}>{g.skus.length} 个{d2Name}</div>
+            </div>
+          </div>
+        )
+      },
+    }
+    const dim2Col: ColumnsType<Sku>[number] = {
+      title: d2Name,
+      key: 'matrix_dim2',
+      width: 150,
+      render: (_: unknown, s: Sku) => {
+        const it = specOf(s)[1]
+        if (!it) return <span style={{ color: '#bbb' }}>-</span>
+        return (
+          <EditableText value={it.value} onSave={(v) => saveDim2Spec(s, { value: v })} ellipsis />
+        )
+      },
+    }
+    const cols = skuColumns.filter(
+      (c) => (c as { key?: string }).key !== 'sku_img' && (c as { key?: string }).key !== 'spec',
+    )
+    const codeIdx = cols.findIndex((c) => (c as { key?: string }).key === 'code')
+    cols.splice(codeIdx + 1, 0, colorCol, dim2Col)
+    tableColumns = cols
+  }
+
+  /** 矩阵分组芯片条上的单个芯片（1688 式：规格图 + 名称 + 数量） */
+  const groupChip = (g: SkuGroup | null) => {
+    const selected = g ? matrixFilter === g.key : matrixFilter == null
+    const label = g ? g.name : '全部'
+    const count = g ? g.skus.length : (skuGroups?.reduce((n, x) => n + x.skus.length, 0) ?? 0)
+    return (
+      <div
+        key={g?.key ?? '__all'}
+        onClick={() => {
+          if (!groupedView) return
+          setMatrixFilter(g ? (matrixFilter === g.key ? null : g.key) : null)
+        }}
+        style={{
+          display: 'flex', alignItems: 'center', gap: 6,
+          padding: '3px 8px 3px 3px', borderRadius: 4, maxWidth: 160,
+          cursor: groupedView ? 'pointer' : 'default',
+          border: `1px solid ${selected ? '#1677ff' : '#e0e0e0'}`,
+          background: selected ? '#f0f7ff' : '#fff',
+          opacity: groupedView ? 1 : 0.55,
+        }}
+        title={`${label}（${count} 个规格）`}
+      >
+        {g?.image ? (
+          <img
+            src={g.image}
+            width={26}
+            height={26}
+            style={{ objectFit: 'cover', borderRadius: 3, flex: '0 0 auto' }}
+            onError={(e) => { (e.target as HTMLImageElement).style.visibility = 'hidden' }}
+          />
+        ) : (
+          <div style={{ width: 26, height: 26, background: '#f5f5f5', borderRadius: 3, flex: '0 0 auto' }} />
+        )}
+        <span style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
+        <span style={{ fontSize: 11, color: '#bbb', flex: '0 0 auto' }}>{count}</span>
+      </div>
+    )
+  }
+
   const mainImages = (p?.images ?? []).filter((i) => i.image_type === 'main' && i.url)
   const detailImages = (p?.images ?? []).filter((i) => i.image_type === 'detail' && i.url)
 
@@ -665,13 +867,33 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                       恢复默认{defaultMarginPct}%
                     </Button>
                   </div>
+                  {/* 矩阵型规格（颜色×尺寸）分组条：1688 式颜色芯片，点击只看该颜色的规格行 */}
+                  {skuGroups && p && p.skus.length > 0 && (
+                    <div
+                      style={{
+                        display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center',
+                        padding: '8px 10px', marginBottom: 8, background: '#fafafa', borderRadius: 6,
+                      }}
+                    >
+                      <span style={{ fontSize: 12, color: '#666', whiteSpace: 'nowrap' }}>
+                        {specOf(p.skus[0])[0]?.name || '颜色'}
+                      </span>
+                      {groupChip(null)}
+                      {skuGroups.map((g) => groupChip(g))}
+                      <span style={{ flex: 1 }} />
+                      <Switch size="small" checked={groupedView} onChange={setGroupedView} />
+                      <Tooltip title="开启：按颜色分组显示（表格中颜色整组合并，推荐）；关闭：恢复一单一行的平铺表格">
+                        <span style={{ fontSize: 12, color: '#888', whiteSpace: 'nowrap', cursor: 'default' }}>分组显示</span>
+                      </Tooltip>
+                    </div>
+                  )}
                   <Table
                     size="small"
                     rowKey="id"
-                    dataSource={p.skus}
-                    columns={skuColumns}
+                    dataSource={displaySkus}
+                    columns={tableColumns}
                     pagination={false}
-                    scroll={{ x: costDetailOpen ? 1470 + costItems.length * 72 : 1470 }}
+                    scroll={{ x: 1470 + (costDetailOpen ? costItems.length * 72 : 0) + (matrixMode ? 106 : 0) }}
                     rowSelection={{
                       selectedRowKeys: selectedSkuIds,
                       onChange: (keys) => setSelectedSkuIds(keys as number[]),
