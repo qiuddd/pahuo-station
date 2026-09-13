@@ -8,11 +8,13 @@ from typing import Any, Optional
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.config import PRODUCTS_DIR, TRASH_DIR
+from app.config import DATA_DIR, PRODUCTS_DIR, RAW_DIR, TRASH_DIR
 from app.models import (EFFECTIVE_STATUSES, SALE_STATUSES, Category, Product,
                         ProductImage, ProductRuleOverride, ProductSku, Supplier)
 from app.pricing.engine import (compute_pricing, cents_to_yuan,
                                 yuan_to_cents)
+from app.scrapers.alibaba1688.parsers import (clean_text, unescape_text,
+                                              extract_sku_container_from_html)
 from app.services import code_service
 from app.services.pricing_service import resolve_rules
 
@@ -67,6 +69,111 @@ def effective_status(product: Product, threshold: int) -> str:
             s.source_stock == 0 for s in product.skus):
         return "out_of_stock"
     return product.manual_sale_status
+
+
+# ---------- SKU 页面顺序（读采集快照 skuProps，让规格顺序与源网页一致） ----------
+
+_sku_order_cache: dict[str, list] = {}
+
+
+def _load_snapshot_file(db: Session, product: Product):
+    from app.models import SourceSnapshot
+    row = db.execute(
+        select(SourceSnapshot)
+        .where(SourceSnapshot.product_id == product.id)
+        .order_by(SourceSnapshot.id.desc())
+    ).scalars().first()
+    candidates = []
+    if row and row.file_path:
+        candidates.append(DATA_DIR / row.file_path)
+    lib = "domestic" if product.source_platform == "1688" else "overseas"
+    code_dir = RAW_DIR / lib / product.product_code
+    if row and row.file_path:
+        candidates.append(code_dir / row.file_path.replace("\\", "/").split("/")[-1])
+    if code_dir.exists():
+        initial = sorted(code_dir.glob("initial-*.json"))
+        if initial:
+            candidates.append(initial[-1])
+    for path in candidates:
+        try:
+            if path.is_file():
+                return path
+        except OSError:  # noqa: PERF203
+            continue
+    return None
+
+
+def page_prop_order(db: Session, product: Product) -> list | None:
+    """解析采集快照里页面原始的规格取值顺序（1688 skuProps，与网页展示一致）。
+
+    返回 [(维度名, [值, ...]), ...]；无快照 / 解析失败返回 None（调用方保持原顺序）。
+    按文件路径+mtime 缓存，列表页批量序列化不重复解析。
+    """
+    path = _load_snapshot_file(db, product)
+    if not path:
+        return None
+    try:
+        st = path.stat()
+        cache_key = f"{path}|{st.st_mtime_ns}|{st.st_size}"
+    except OSError:
+        return None
+    if cache_key in _sku_order_cache:
+        return _sku_order_cache[cache_key]
+    props: list | None = None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        html = data.get("html") if isinstance(data, dict) else None
+        biz = extract_sku_container_from_html(html) if html else None
+        parsed = []
+        for prop in (biz or {}).get("skuProps") or []:
+            if not isinstance(prop, dict):
+                continue
+            values = []
+            for v in prop.get("value") or []:
+                if isinstance(v, dict):
+                    name = clean_text(unescape_text(v.get("name")))
+                    if name:
+                        values.append(name)
+            if values:
+                parsed.append((clean_text(unescape_text(prop.get("prop"))) or "",
+                               values))
+        props = parsed or None
+    except Exception:  # noqa: BLE001 — 快照缺失/损坏时保持数据库原顺序
+        props = None
+    if props:
+        if len(_sku_order_cache) > 64:
+            _sku_order_cache.clear()
+        _sku_order_cache[cache_key] = props
+    return props
+
+
+def sort_skus_by_page_order(db: Session, product: Product, skus: list) -> list:
+    """按源页面规格顺序稳定排序 SKU：逐维度取值先后对齐网页，未知取值排后面。
+
+    以 SKU id 收尾保证同取值时顺序稳定；无快照或页面结构变化时原样返回。
+    """
+    prop_order_maps = []
+    for _name, values in (page_prop_order(db, product) or []):
+        order: dict[str, int] = {}
+        for i, v in enumerate(values):
+            order.setdefault(v, i)
+        prop_order_maps.append(order)
+    if not prop_order_maps:
+        return skus
+    unknown = 10 ** 6
+
+    def key(s):
+        spec = parse_spec(s.work_specification_json) \
+            or parse_spec(s.source_specification_json)
+        parts = []
+        for i, item in enumerate(spec):
+            order = prop_order_maps[i] if i < len(prop_order_maps) else {}
+            parts.append(order.get((item.get("value") or "").strip(), unknown))
+        parts.extend([unknown] * (len(prop_order_maps) - len(parts)))
+        parts.append(s.id)
+        return tuple(parts)
+
+    return sorted(skus, key=key)
 
 
 # ---------- 序列化 ----------
@@ -124,8 +231,9 @@ def serialize_product(db: Session, product: Product, rules, esettings,
                       threshold: int, override_map: dict[int, dict] | None = None
                       ) -> dict:
     suggest_cache: dict = {}
+    ordered_skus = sort_skus_by_page_order(db, product, list(product.skus))
     skus = [serialize_sku(s, rules, esettings, threshold, suggest_cache)
-            for s in product.skus]
+            for s in ordered_skus]
 
     main_images = [i for i in product.images if i.image_type == "main"]
     detail_images = [i for i in product.images if i.image_type == "detail"]

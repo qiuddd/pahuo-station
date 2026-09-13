@@ -1,4 +1,5 @@
 """服务层测试：重复商品 / 参数继承覆盖 / 库存状态 / 有效状态（PRD #137）。"""
+import json
 import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import sessionmaker
@@ -141,3 +142,93 @@ def test_manual_product_crud(db):
     assert product.skus[0].source_unit_price_cents == 350
     detail = ps.get_product_detail(db, product.id)
     assert detail["skus"][0]["pricing"]["recommended_min_list_price_cents"] is not None
+
+
+# ---------- SKU 页面顺序（快照 skuProps 排序） ----------
+
+def _mk_matrix_product(db, code, spec_rows):
+    """按给定（颜色, 尺寸）列表建商品+SKU，入库顺序即列表顺序。"""
+    from app.models import Product, ProductSku
+    product = Product(product_code=code, source_platform="1688",
+                      source_product_id=f"offer-{code}", source_title="t")
+    db.add(product)
+    db.flush()
+    for i, (color, size) in enumerate(spec_rows, start=1):
+        spec = [{"name": "颜色", "value": color}, {"name": "尺寸", "value": size}]
+        db.add(ProductSku(
+            product_id=product.id, internal_sku_code=f"{code}-{i:03d}",
+            source_sku_id=f"s-{code}-{i}",
+            source_specification_json=json.dumps(spec, ensure_ascii=False),
+            work_specification_json=json.dumps(spec, ensure_ascii=False)))
+    db.commit()
+    db.refresh(product)
+    return product
+
+
+_SNAP_HTML = (
+    '<script>window.x={"skuModel":{"skuProps":['
+    '{"fid":1,"prop":"颜色","value":[{"name":"红"},{"name":"蓝"},{"name":"绿"}]},'
+    '{"fid":2,"prop":"尺寸","value":[{"name":"S"},{"name":"M"}]}],'
+    '"skuInfoMap":{"蓝>M":{"skuId":2},"红>M":{"skuId":3},"红>S":{"skuId":1},'
+    '"绿>S":{"skuId":4}}}};</script>'
+)
+
+
+def _write_snapshot(tmp_path, rel_path, html):
+    import json as _json
+    f = tmp_path / rel_path
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(_json.dumps({"html": html}, ensure_ascii=False), encoding="utf-8")
+    return rel_path
+
+
+def test_sku_page_order_follows_snapshot(db, tmp_path, monkeypatch):
+    """SKU 排序对齐采集快照里的页面规格顺序（颜色→尺寸，与网页一致）。"""
+    from app.models import SourceSnapshot
+    rel = _write_snapshot(tmp_path, "raw/domestic/C0001/initial-1.json", _SNAP_HTML)
+    monkeypatch.setattr(ps, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(ps, "RAW_DIR", tmp_path / "raw")
+    # 入库顺序故意打乱（蓝M, 红M, 红S, 绿S）
+    product = _mk_matrix_product(
+        db, "C0001", [("蓝", "M"), ("红", "M"), ("红", "S"), ("绿", "S")])
+    db.add(SourceSnapshot(product_id=product.id, snapshot_type="initial_import",
+                          file_path=rel))
+    db.commit()
+    db.refresh(product)
+    rules, esettings = resolve_rules(db)
+    out = ps.serialize_product(db, product, rules, esettings, 50)
+    # 页面顺序：红S, 红M, 蓝M；页面上没有的「绿」排最后（保持组内稳定）
+    codes = [s["internal_sku_code"] for s in out["skus"]]
+    assert codes == ["C0001-003", "C0001-002", "C0001-001", "C0001-004"]
+
+
+def test_sku_page_order_bad_snapshot_path_fallback(db, tmp_path, monkeypatch):
+    """数据库快照路径坏了（历史多写层级）时，按 raw/<库>/<货号>/ 同目录兜底。"""
+    from app.models import SourceSnapshot
+    _write_snapshot(tmp_path, "raw/domestic/C0002/initial-2.json", _SNAP_HTML)
+    monkeypatch.setattr(ps, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(ps, "RAW_DIR", tmp_path / "raw")
+    product = _mk_matrix_product(
+        db, "C0002", [("蓝", "M"), ("红", "M"), ("红", "S")])
+    db.add(SourceSnapshot(
+        product_id=product.id, snapshot_type="initial_import",
+        file_path="raw/domestic/domestic/domestic/C0002/initial-2.json"))
+    db.commit()
+    db.refresh(product)
+    assert ps.page_prop_order(db, product) is not None
+    rules, esettings = resolve_rules(db)
+    out = ps.serialize_product(db, product, rules, esettings, 50)
+    assert [s["internal_sku_code"] for s in out["skus"]] == \
+        ["C0002-003", "C0002-002", "C0002-001"]
+
+
+def test_sku_order_without_snapshot_unchanged(db, tmp_path, monkeypatch):
+    """无快照/非 1688 结构时保持数据库原顺序，不猜排序。"""
+    monkeypatch.setattr(ps, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(ps, "RAW_DIR", tmp_path / "raw")
+    product = _mk_matrix_product(
+        db, "C0003", [("蓝", "M"), ("红", "M"), ("红", "S")])
+    rules, esettings = resolve_rules(db)
+    out = ps.serialize_product(db, product, rules, esettings, 50)
+    assert [s["internal_sku_code"] for s in out["skus"]] == \
+        ["C0003-001", "C0003-002", "C0003-003"]
