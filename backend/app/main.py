@@ -97,5 +97,10 @@ if (FRONTEND_DIST / "index.html").exists():
         candidate = (FRONTEND_DIST / full_path).resolve()
         if (full_path and candidate.is_file()
                 and str(candidate).startswith(str(FRONTEND_DIST.resolve()))):
-            return FileResponse(candidate)
-        return FileResponse(FRONTEND_DIST / "index.html")
+            # index.html 必须每次校验新鲜度：它不带内容哈希，被缓存住会导致
+            # 重新构建后页面仍引用旧 assets（"样式改了但界面没变"的常见原因）
+            headers = ({"Cache-Control": "no-cache"} if candidate.name == "index.html"
+                       else None)
+            return FileResponse(candidate, headers=headers)
+        return FileResponse(FRONTEND_DIST / "index.html",
+                            headers={"Cache-Control": "no-cache"})

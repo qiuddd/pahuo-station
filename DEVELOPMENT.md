@@ -1,7 +1,7 @@
 # 爬货小站 — 开发与维护手册（DEVELOPMENT.md）
 
 > 本文件是开发与维护问题的**唯一权威**；使用说明见 [README.md](README.md)，需求唯一标准见根目录 PRD 文档。
-> 文档版本：2026-09-14（1688 风控英文页拦截 + 表格统一样式 + starlette 版本上限）
+> 文档版本：2026-09-14（1688 风控英文页拦截 + 表格冻结/分区配色 + starlette 版本上限）
 
 ---
 
@@ -50,13 +50,32 @@ backend/app/
 
 **分层原则**：API 层只做参数校验与调用 service；解析逻辑只在 `scrapers/*/parsers.py`；金额一律 CNY 分（int cents），展示层再换算币种。
 
-**界面样式约定（2026-09-14）**：所有表格统一加 `className="dense-table"`，样式集中在 `src/index.css`——
-表头浅灰底（#f2f3f5）+ 加粗居中、数据格细网格线（1px #eef0f3）、行高紧凑、商品分组首行加分隔线、
-悬停整行高亮，观感对齐导出的 Excel/WPS 表格。新增表格务必复用该 class，不要再写行内 padding。
-数字列沿用 `.num-cell`（右对齐 + 等宽数字）；固定列（`fixed: 'left'/'right'`）务必保留不透明底色，
-否则横向滚动会透出下层内容（index.css 已按分组行/折叠行/悬停态分别处理）。
-注意：商品库表格的横向滚动容器（`.ant-table-content`）`overflow-y: hidden`，**表头无法做 sticky**，
-如需冻结表头要先改回用 antd `scroll={{y}}` + `sticky` 的方案。
+**界面样式约定（2026-09-14，对齐飞书/Excel 观感）**：所有表格统一加 `className="dense-table"`，
+样式集中在 `src/index.css`。四件事：
+
+1. **冻结**：商品库表格用 antd `scroll={{x, y:'calc(100vh - 268px)'}}` —— 设了 `y` 后 antd 把表头
+   拆成独立表头表、表体自己滚动，表头因此常驻；工具栏（`.lib-toolbar`，sticky）在外层天然不动。
+   **不要试图用 CSS 给表头加 `position: sticky`**：`.ant-table-content` 的 `overflow-y` 是 hidden，
+   表头 sticky 会被困在这个不滚动的容器里而完全失效（已实测）。
+   横向固定列：左「选择/图片/货号」+ 右「操作」，保证横向滚到成本列时仍认得出是哪一行。
+   固定列必须自带不透明底色（index.css 已按分组色/分组行/折叠行/悬停态分别处理），否则会透底。
+   抽屉里的 SKU 表同样给了 `y`，改抽屉布局时留意这个高度预算（当前 `calc(100vh - 330px)`）。
+2. **列分区着色**：按含义分四区，列上挂 `col-price`（价格，浅蓝）/ `col-cost`（成本费用与成本明细，浅橙）/
+   `col-profit`（利润，浅绿）/ `col-hint`（优惠、建议价，浅灰），每区首列再加 `group-start`（左侧分隔竖线）。
+   新增列要归到合适的区；新增的成本明细列已在 `costDetailColumns` 里统一挂 `col-cost`。
+3. **数字配色**：用语义 class 而不是行内样式 —— `.price-source`（货源价）/`.price-ship`（运费）/
+   `.price-list`（定价）/`.price-final`（到手价）/`.price-cost`（总成本）/`.price-hint`（优惠、建议价）/
+   `.price-none`（未定价），利润与利润率仍按 `marginColor` 随加成率红绿。
+4. **折叠提示行**：「展开其余 N 个规格」按钮渲染在**第 4 列（商品标题）**，`withMoreRowColspan`
+   的 colSpan 锚点也在 index 3 —— 因为左侧 3 列（选择/图片/货号）是固定列，
+   按钮若继续留在货号列，合并跨列会与固定定位冲突（表现为整行空白）。改列序时这两处必须同步。
+
+分类/状态两类下拉用 `.cat-tint-N`（分类按 id 取色）与 `.st-<状态>`（上架绿 / 未上架灰 / 下架红 / 暂停橙）
+做彩色芯片，分类为空时不加 tint（避免空值也染色）。
+
+**静态资源缓存**：`main.py` 的 SPA fallback 对 `index.html` 输出 `Cache-Control: no-cache`。
+`index.html` 不带内容哈希，被浏览器缓存住会导致重新构建后页面仍引用旧 assets ——
+表现为「改了样式但界面没变」（2026-09-14 实际踩过）。改 `main.py` 后需**重启后端**才生效。
 
 ---
 

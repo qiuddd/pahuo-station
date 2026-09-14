@@ -7,9 +7,13 @@ body {
   font-size: 13px;
 }
 
-/* ==================== 表格样式（Excel 风细网格，2026-09-14 改版） ====================
-   设计口径：表头浅灰底+加粗+居中，数据格细网格线，行高紧凑，分组首行加分隔线，
-   悬停整行高亮。目标是与导出表格（WPS/Excel）观感一致，便于对照核对。 */
+/* ==================== 表格样式（飞书/Excel 风，2026-09-14 改版） ====================
+   设计口径：
+   1) 表头与工具栏冻结（表格 body 内部滚动，见 ProductLibrary 的 scroll.y）
+   2) 列按含义分区着色：价格（蓝）/ 成本费用（橙）/ 利润（绿）/ 提示（灰），
+      每区首列加分隔竖线，区域一眼可见
+   3) 数字类各自配色，扫一眼就能分辨是哪种价格
+   ================================================================== */
 
 .dense-table .ant-table {
   border: 1px solid #d9d9d9;
@@ -17,28 +21,26 @@ body {
   overflow: hidden;
 }
 
-/* 表头：浅灰底、加粗居中、四周网格线 */
+/* 表头：灰底、加粗、居中、四边网格线；随 body 内部滚动而常驻 */
 .dense-table .ant-table-thead > tr > th {
-  padding: 6px 8px !important;
+  padding: 7px 8px !important;
   white-space: nowrap;
-  background: #f2f3f5 !important;
+  background: #eceef1 !important;
   color: #1f2329;
-  font-weight: 600;
+  font-weight: 700;
   text-align: center !important;
-  border-bottom: 1px solid #d9d9d9 !important;
-  border-right: 1px solid #dfe2e8 !important;
+  border-bottom: 2px solid #d0d5dd !important;
+  border-right: 1px solid #dfe3e8 !important;
 }
 
-/* antd 自带表头竖线：与上面的网格线重叠会出现双线，隐藏 */
 .dense-table .ant-table-thead > tr > th::before {
-  display: none !important;
+  display: none !important;   /* 去掉 antd 自带表头竖线，避免与网格线重叠成双线 */
 }
 
 .dense-table .ant-table-thead > tr > th:last-child {
   border-right: none !important;
 }
 
-/* 排序 / 筛选表头内的内容同样居中 */
 .dense-table .ant-table-thead .ant-table-column-sorters {
   justify-content: center;
 }
@@ -47,6 +49,7 @@ body {
 .dense-table .ant-table-tbody > tr > td {
   padding: 4px 8px !important;
   vertical-align: middle;
+  background: #fff;
   border-bottom: 1px solid #eef0f3 !important;
   border-right: 1px solid #eef0f3 !important;
 }
@@ -55,14 +58,9 @@ body {
   border-right: none !important;
 }
 
-.dense-table .ant-table-tbody > tr:last-child > td {
-  border-bottom: none !important;
-}
-
-/* 同一商品的第一行：加分隔线 + 极淡底色，一眼看清商品分组 */
+/* 同一商品的第一行：加分隔线，一眼看清商品分组 */
 .dense-table .ant-table-tbody > tr.product-first-row > td {
-  border-top: 1px solid #d9d9d9 !important;
-  background: #fcfcfd;
+  border-top: 2px solid #d9d9d9 !important;
 }
 
 .dense-table .ant-table-tbody > tr:first-child > td {
@@ -71,12 +69,12 @@ body {
 
 /* 悬停整行高亮 */
 .dense-table .ant-table-tbody > tr:hover > td {
-  background: #f0f7ff !important;
+  background: #eef6ff !important;
 }
 
-/* 折叠提示行（展开其余 N 个规格）：浅底色，当分隔条用 */
+/* 折叠提示行（展开其余 N 个规格）：当分隔条用 */
 .dense-table .ant-table-tbody > tr.more-row > td {
-  background: #fafbfc !important;
+  background: #f7f8fa !important;
 }
 
 /* 固定列必须自带不透明底色，否则横向滚动时下层内容会透出来 */
@@ -85,27 +83,106 @@ body {
   background: #fff;
 }
 
-.dense-table .ant-table-tbody > tr.product-first-row > td.ant-table-cell-fix-left,
-.dense-table .ant-table-tbody > tr.product-first-row > td.ant-table-cell-fix-right {
-  background: #fcfcfd;
-}
-
-.dense-table .ant-table-tbody > tr.more-row > td.ant-table-cell-fix-left,
-.dense-table .ant-table-tbody > tr.more-row > td.ant-table-cell-fix-right {
-  background: #fafbfc;
-}
-
 .dense-table .ant-table-tbody > tr:hover > td.ant-table-cell-fix-left,
 .dense-table .ant-table-tbody > tr:hover > td.ant-table-cell-fix-right {
-  background: #f0f7ff;
+  background: #eef6ff;
 }
 
-/* 空数据 / 加载态的留白别太挤 */
-.dense-table .ant-table-placeholder .ant-table-cell {
-  border-right: none !important;
+/* ---------- 列分区着色（区域划分） ---------- */
+/* 价格区：货源价 / 定价 / 到手价 */
+.dense-table .col-price > td,
+.dense-table .col-price.ant-table-cell {
+  background: #f5faff;
 }
 
-/* 表格内的小标签（分类/库存/偏低）收紧一档，避免撑高行 */
+.dense-table thead th.col-price {
+  background: #e4f1ff !important;
+}
+
+/* 成本费用区：运费 / 总成本 / 成本明细展开列 */
+.dense-table .col-cost > td,
+.dense-table .col-cost.ant-table-cell {
+  background: #fff9f2;
+}
+
+.dense-table thead th.col-cost {
+  background: #fdeedb !important;
+}
+
+/* 利润区：利润 / 利润率 */
+.dense-table .col-profit > td,
+.dense-table .col-profit.ant-table-cell {
+  background: #f5fdf7;
+}
+
+.dense-table thead th.col-profit {
+  background: #e3f7ea !important;
+}
+
+/* 提示区：优惠 / 建议最低价 / 低于建议 */
+.dense-table .col-hint > td,
+.dense-table .col-hint.ant-table-cell {
+  background: #fafafa;
+}
+
+.dense-table thead th.col-hint {
+  background: #f0f0f0 !important;
+}
+
+/* 分区左侧分隔竖线（首列加粗一档，区域边界更清楚） */
+.dense-table .group-start > td,
+.dense-table .group-start.ant-table-cell,
+.dense-table .group-start > th {
+  border-left: 2px solid #d0d5dd !important;
+}
+
+/* 悬停时保留分区底色（否则 table 会盖掉分组色） */
+.dense-table .ant-table-tbody > tr:hover > td.col-price { background: #e7f3ff !important; }
+.dense-table .ant-table-tbody > tr:hover > td.col-cost { background: #fdf1e0 !important; }
+.dense-table .ant-table-tbody > tr:hover > td.col-profit { background: #e6f9ec !important; }
+.dense-table .ant-table-tbody > tr:hover > td.col-hint { background: #f2f2f2 !important; }
+
+/* ---------- 数字配色：不同来源的价格用不同颜色，扫一眼可分辨 ---------- */
+.price-source { color: #434343; font-weight: 600; }   /* 货源价：进货成本，中性深灰 */
+.price-ship   { color: #d46808; font-weight: 600; }   /* 运费：橙 */
+.price-list   { color: #1677ff; font-weight: 700; }   /* 定价：蓝（自己标的价） */
+.price-final  { color: #cf1322; font-weight: 700; }   /* 到手价：红（买家实付，飞书同款） */
+.price-cost   { color: #ad4e00; font-weight: 700; }   /* 总成本：棕橙 */
+.price-hint   { color: #8c8c8c; }                     /* 优惠 / 建议价：灰，辅助信息 */
+.price-none   { color: #bfbfbf; }                     /* 未定价等空值 */
+
+/* 数字列右对齐（等宽数字，方便竖着比大小） */
+.num-cell {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* ---------- 分类 / 状态：彩色芯片（对齐飞书表格的分类底色） ---------- */
+.dense-table .cat-select .ant-select-selector,
+.dense-table .status-select .ant-select-selector {
+  border-radius: 4px !important;
+}
+
+.cat-tint-0 .ant-select-selector { background: #fff1f0 !important; border-color: #ffccc7 !important; }
+.cat-tint-1 .ant-select-selector { background: #f6ffed !important; border-color: #b7eb8f !important; }
+.cat-tint-2 .ant-select-selector { background: #f0f5ff !important; border-color: #adc6ff !important; }
+.cat-tint-3 .ant-select-selector { background: #fffbe6 !important; border-color: #ffe58f !important; }
+.cat-tint-4 .ant-select-selector { background: #f9f0ff !important; border-color: #d3adf7 !important; }
+.cat-tint-5 .ant-select-selector { background: #e6fffb !important; border-color: #87e8de !important; }
+.cat-tint-6 .ant-select-selector { background: #fff7e6 !important; border-color: #ffd591 !important; }
+.cat-tint-7 .ant-select-selector { background: #fafafa !important; border-color: #d9d9d9 !important; }
+
+.st-listed .ant-select-selector { background: #f6ffed !important; border-color: #b7eb8f !important; }
+.st-listed .ant-select-selection-item { color: #237804; font-weight: 700; }
+.st-unlisted .ant-select-selector { background: #fafafa !important; border-color: #e0e0e0 !important; }
+.st-unlisted .ant-select-selection-item { color: #595959; }
+.st-delisted .ant-select-selector { background: #fff1f0 !important; border-color: #ffa39e !important; }
+.st-delisted .ant-select-selection-item { color: #a8071a; font-weight: 700; }
+.st-paused .ant-select-selector { background: #fff7e6 !important; border-color: #ffd591 !important; }
+.st-paused .ant-select-selection-item { color: #ad4e00; font-weight: 700; }
+
+/* 表格内的小标签收紧一档，避免撑高行 */
 .dense-table .ant-tag {
   margin-inline-end: 0;
   font-size: 12px;
@@ -113,11 +190,18 @@ body {
   padding-inline: 5px;
 }
 
-/* 数字列右对齐（千分位对齐，方便竖着比大小） */
-.num-cell {
-  text-align: right;
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
+.dense-table .ant-table-placeholder .ant-table-cell {
+  border-right: none !important;
+}
+
+/* ---------- 商品库工具栏：跟随表格冻结在顶部 ---------- */
+.lib-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 30;
+  background: #f5f5f5;
+  padding: 8px 0 6px;
+  margin-bottom: 0;
 }
 
 .editable-cell {

@@ -172,10 +172,11 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     key: `cost_${i}`,
     width: 72,
     align: 'right',
+    className: 'col-cost',
     render: (_: unknown, s: Sku) => {
       const item = s.pricing.cost_items?.[i]
       return (
-        <span className="num-cell" style={{ color: '#888' }}>
+        <span className="num-cell price-hint">
           {item?.amount_cents != null ? fmt(item.amount_cents) : '-'}
           {item?.overridden ? <Tag style={{ marginLeft: 2, fontSize: 10, lineHeight: '16px', padding: '0 3px' }}>覆</Tag> : null}
         </span>
@@ -445,6 +446,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       dataIndex: 'source_unit_price_cents',
       width: 80,
       align: 'right',
+      className: 'col-price group-start',
       render: (v: number | null) => (v != null ? fmt(v) : '-'),
     },
     {
@@ -452,6 +454,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       key: 'shipping',
       width: 95,
       align: 'right',
+      className: 'col-cost group-start',
       render: () => {
         const src = p?.source_shipping_fee_cents
         const addon = p?.shipping_addon_cents ?? 0
@@ -478,6 +481,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       key: 'list',
       width: 95,
       align: 'right',
+      className: 'col-price',
       render: (_: unknown, s: Sku) => (
         <span style={{ color: '#1677ff' }}>
           <EditablePrice
@@ -490,8 +494,8 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
         </span>
       ),
     },
-    { title: '到手价', dataIndex: ['pricing', 'sale_price_cents'], width: 80, align: 'right', render: (v: number | null) => (v != null ? <span style={{ color: '#389e0d' }}>{fmt(v)}</span> : '-') },
-    { title: '优惠', dataIndex: ['pricing', 'discount_total_cents'], width: 80, align: 'right', render: (v: number) => (v ? `-${fmt(v)}` : '-') },
+    { title: '到手价', dataIndex: ['pricing', 'sale_price_cents'], width: 80, align: 'right', className: 'col-price', render: (v: number | null) => (v != null ? <span className='price-final'>{fmt(v)}</span> : '-') },
+    { title: '优惠', dataIndex: ['pricing', 'discount_total_cents'], width: 80, align: 'right', className: 'col-hint group-start', render: (v: number) => (v ? <span className='price-hint'>{`-${fmt(v)}`}</span> : '-') },
     {
       title: (
         <span
@@ -509,14 +513,15 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       key: 'total_cost',
       width: 90,
       align: 'right',
+      className: 'col-cost',
       render: (_: unknown, s: Sku) => {
         const v = s.pricing.total_cost_cents
-        return <span className="num-cell" style={{ color: '#d46808' }}>{v != null ? fmt(v) : '-'}</span>
+        return <span className="num-cell price-cost">{v != null ? fmt(v) : '-'}</span>
       },
     },
     ...(costDetailOpen ? costDetailColumns : []),
-    { title: '利润', dataIndex: ['pricing', 'profit_cents'], width: 80, align: 'right', render: (v: number | null, s: Sku) => (v != null ? <span style={{ color: marginColor(s.pricing.margin) }}>{fmt(v)}</span> : '-') },
-    { title: '利润率', dataIndex: ['pricing', 'margin'], width: 70, align: 'right', render: (v: number | null) => <span style={{ color: marginColor(v) }}>{fmtMargin(v)}</span> },
+    { title: '利润', dataIndex: ['pricing', 'profit_cents'], width: 80, align: 'right', className: 'col-profit group-start', render: (v: number | null, s: Sku) => (v != null ? <span style={{ color: marginColor(s.pricing.margin), fontWeight: 700 }}>{fmt(v)}</span> : '-') },
+    { title: '利润率', dataIndex: ['pricing', 'margin'], width: 70, align: 'right', className: 'col-profit', render: (v: number | null) => <span style={{ color: marginColor(v), fontWeight: 700 }}>{fmtMargin(v)}</span> },
     {
       title: () => (
         <Space size={2}>
@@ -1036,7 +1041,11 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                     dataSource={displaySkus}
                     columns={tableColumns}
                     pagination={false}
-                    scroll={{ x: 1470 + 60 + (costDetailOpen ? costItems.length * 72 : 0) + (matrixMode ? 106 : 0) }}
+                    scroll={{
+                      x: 1470 + 60 + (costDetailOpen ? costItems.length * 72 : 0) + (matrixMode ? 106 : 0),
+                      // 表体自己滚动 → 抽屉里的 SKU 表头也常驻
+                      y: 'calc(100vh - 330px)',
+                    }}
                     rowSelection={{
                       selectedRowKeys: selectedSkuIds,
                       onChange: (keys) => setSelectedSkuIds(keys as number[]),
