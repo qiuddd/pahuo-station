@@ -158,6 +158,7 @@ export default function ImportPage() {
             />
           )}
           <Table<ImportJobItem>
+            className="dense-table"
             size="small"
             rowKey="id"
             dataSource={job.items}
@@ -222,6 +223,7 @@ export default function ImportPage() {
 
       <Card title="最近导入任务" size="small">
         <Table
+          className="dense-table"
           size="small"
           rowKey="id"
           dataSource={jobHistory ?? []}

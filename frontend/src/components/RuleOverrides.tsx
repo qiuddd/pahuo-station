@@ -32,6 +32,7 @@ export default function RuleOverrides({ productId, rules }: { productId: number;
           <div key={g.key} style={{ marginBottom: 16 }}>
             <h4>{g.label}</h4>
             <Table
+              className="dense-table"
               size="small"
               rowKey="id"
               pagination={false}

@@ -1030,6 +1030,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                     </div>
                   )}
                   <Table
+                    className="dense-table"
                     size="small"
                     rowKey="id"
                     dataSource={displaySkus}

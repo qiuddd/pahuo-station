@@ -815,7 +815,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         dataSource={rows}
         columns={withMoreRowColspan(columns)}
         scroll={{ x: costDetailOpen ? 2070 + costItems.length * 72 : 2070 }}
-        rowClassName={(row) => (row.isFirst ? 'product-first-row' : '')}
+        rowClassName={(row) => (row.moreRow ? 'more-row' : row.isFirst ? 'product-first-row' : '')}
         pagination={false}
       />
 
@@ -863,6 +863,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           {autoPrice.data && <span>预计更新 {autoPrice.data.updated_count} 个 SKU</span>}
         </Space>
         <Table
+          className="dense-table"
           size="small"
           rowKey={(r) => `${r.sku_id}`}
           dataSource={autoPrice.data?.rows ?? []}

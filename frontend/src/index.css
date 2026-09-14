@@ -7,22 +7,113 @@ body {
   font-size: 13px;
 }
 
-/* 高密度表格 */
-.dense-table .ant-table-cell {
-  padding: 4px 8px !important;
+/* ==================== 表格样式（Excel 风细网格，2026-09-14 改版） ====================
+   设计口径：表头浅灰底+加粗+居中，数据格细网格线，行高紧凑，分组首行加分隔线，
+   悬停整行高亮。目标是与导出表格（WPS/Excel）观感一致，便于对照核对。 */
+
+.dense-table .ant-table {
+  border: 1px solid #d9d9d9;
+  border-radius: 6px;
+  overflow: hidden;
 }
 
+/* 表头：浅灰底、加粗居中、四周网格线 */
 .dense-table .ant-table-thead > tr > th {
   padding: 6px 8px !important;
   white-space: nowrap;
+  background: #f2f3f5 !important;
+  color: #1f2329;
+  font-weight: 600;
+  text-align: center !important;
+  border-bottom: 1px solid #d9d9d9 !important;
+  border-right: 1px solid #dfe2e8 !important;
 }
 
-/* SKU 行背景微弱区分商品分组 */
-.product-first-row td {
-  border-top: 2px solid #e8e8e8 !important;
+/* antd 自带表头竖线：与上面的网格线重叠会出现双线，隐藏 */
+.dense-table .ant-table-thead > tr > th::before {
+  display: none !important;
 }
 
-/* 数字列右对齐 */
+.dense-table .ant-table-thead > tr > th:last-child {
+  border-right: none !important;
+}
+
+/* 排序 / 筛选表头内的内容同样居中 */
+.dense-table .ant-table-thead .ant-table-column-sorters {
+  justify-content: center;
+}
+
+/* 数据格：细网格线 + 紧凑内边距 */
+.dense-table .ant-table-tbody > tr > td {
+  padding: 4px 8px !important;
+  vertical-align: middle;
+  border-bottom: 1px solid #eef0f3 !important;
+  border-right: 1px solid #eef0f3 !important;
+}
+
+.dense-table .ant-table-tbody > tr > td:last-child {
+  border-right: none !important;
+}
+
+.dense-table .ant-table-tbody > tr:last-child > td {
+  border-bottom: none !important;
+}
+
+/* 同一商品的第一行：加分隔线 + 极淡底色，一眼看清商品分组 */
+.dense-table .ant-table-tbody > tr.product-first-row > td {
+  border-top: 1px solid #d9d9d9 !important;
+  background: #fcfcfd;
+}
+
+.dense-table .ant-table-tbody > tr:first-child > td {
+  border-top: none !important;
+}
+
+/* 悬停整行高亮 */
+.dense-table .ant-table-tbody > tr:hover > td {
+  background: #f0f7ff !important;
+}
+
+/* 折叠提示行（展开其余 N 个规格）：浅底色，当分隔条用 */
+.dense-table .ant-table-tbody > tr.more-row > td {
+  background: #fafbfc !important;
+}
+
+/* 固定列必须自带不透明底色，否则横向滚动时下层内容会透出来 */
+.dense-table .ant-table-tbody > tr > td.ant-table-cell-fix-left,
+.dense-table .ant-table-tbody > tr > td.ant-table-cell-fix-right {
+  background: #fff;
+}
+
+.dense-table .ant-table-tbody > tr.product-first-row > td.ant-table-cell-fix-left,
+.dense-table .ant-table-tbody > tr.product-first-row > td.ant-table-cell-fix-right {
+  background: #fcfcfd;
+}
+
+.dense-table .ant-table-tbody > tr.more-row > td.ant-table-cell-fix-left,
+.dense-table .ant-table-tbody > tr.more-row > td.ant-table-cell-fix-right {
+  background: #fafbfc;
+}
+
+.dense-table .ant-table-tbody > tr:hover > td.ant-table-cell-fix-left,
+.dense-table .ant-table-tbody > tr:hover > td.ant-table-cell-fix-right {
+  background: #f0f7ff;
+}
+
+/* 空数据 / 加载态的留白别太挤 */
+.dense-table .ant-table-placeholder .ant-table-cell {
+  border-right: none !important;
+}
+
+/* 表格内的小标签（分类/库存/偏低）收紧一档，避免撑高行 */
+.dense-table .ant-tag {
+  margin-inline-end: 0;
+  font-size: 12px;
+  line-height: 18px;
+  padding-inline: 5px;
+}
+
+/* 数字列右对齐（千分位对齐，方便竖着比大小） */
 .num-cell {
   text-align: right;
   font-variant-numeric: tabular-nums;
