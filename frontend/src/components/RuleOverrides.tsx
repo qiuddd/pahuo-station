@@ -22,7 +22,7 @@ export default function RuleOverrides({ productId, rules }: { productId: number;
 
   return (
     <div>
-      <p style={{ color: '#888', marginBottom: 8 }}>
+      <p style={{ color: 'var(--label-3)', marginBottom: 8, fontSize: 12.5 }}>
         以下为全局规则及当前覆盖值。覆盖仅作用于本商品；清除后恢复继承全局设置。
       </p>
       {groups.map((g) => {
@@ -43,7 +43,7 @@ export default function RuleOverrides({ productId, rules }: { productId: number;
                   dataIndex: 'name',
                   render: (v: string, r: EffectiveRule) => (
                     <>
-                      {v} {r.overridden && <Tag color="purple">已覆盖</Tag>}
+                      {v} {r.overridden && <Tag className="pill-dot" color="purple">已覆盖</Tag>}
                     </>
                   ),
                 },

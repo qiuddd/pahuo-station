@@ -52,7 +52,7 @@ export default function SettingsPage() {
     modal.confirm({
       title: `还原备份「${b.name}」？`,
       content: (
-        <div style={{ color: '#666' }}>
+        <div style={{ color: 'var(--label-2)' }}>
           当前数据库与图片目录会先自动做一次安全备份（pre-restore-*.zip），然后用该备份覆盖。
           还原完成后页面自动刷新；正在采集时请等采集完成再还原。
         </div>
@@ -295,7 +295,7 @@ export default function SettingsPage() {
                   </Form.Item>
                 </Space>
               ) : (
-                <p style={{ color: '#888' }}>
+                <p style={{ color: 'var(--label-3)' }}>
                   当前自动汇率：1 CNY = {settings?.exchange_rate ?? '-'} AUD / {settings?.exchange_rate_usd ?? '-'} USD
                   {settings?.exchange_rate_date
                     ? `（${new Date(settings.exchange_rate_date).toLocaleDateString()}）`
@@ -367,7 +367,7 @@ export default function SettingsPage() {
                     value={newCatPrefix}
                     onChange={(e) => setNewCatPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
                   />
-                  <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
+                  <div style={{ color: 'var(--label-3)', fontSize: 12, marginTop: 4 }}>
                     设置后，该分类下新入库商品的货号以这个字母开头（如 B0001）。
                   </div>
                 </div>
@@ -404,7 +404,7 @@ export default function SettingsPage() {
                         value={newCatPrefix}
                         onChange={(e) => setNewCatPrefix(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))}
                       />
-                      <div style={{ color: '#999', fontSize: 12, marginTop: 4 }}>
+                      <div style={{ color: 'var(--label-3)', fontSize: 12, marginTop: 4 }}>
                         保存后，把商品改到该分类时会自动重编货号（序号保留、升为 4 位）。
                       </div>
                     </div>
@@ -432,7 +432,7 @@ export default function SettingsPage() {
               {c.code_prefix ? `[${c.code_prefix}] ` : ''}{c.name}（{c.product_count}）
             </Tag>
           ))}
-          {(!categories || categories.length === 0) && <span style={{ color: '#999' }}>暂无分类</span>}
+          {(!categories || categories.length === 0) && <span style={{ color: 'var(--label-3)' }}>暂无分类</span>}
         </Space>
       </Card>
 
@@ -455,7 +455,7 @@ export default function SettingsPage() {
           </Button>
         }
       >
-        <p style={{ color: '#888' }}>
+        <p style={{ color: 'var(--label-3)' }}>
           每天首次启动程序会自动备份；当前备份目录为
           {settings?.backup_dir ? (
             <b> {settings.backup_dir}</b>

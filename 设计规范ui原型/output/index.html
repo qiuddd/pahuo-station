@@ -1,0 +1,1516 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>花花小爬货 · 商品中台</title>
+<style>
+/* ══════════════════════════════════════════════════════════════
+   01 · DESIGN TOKENS — macOS 系统设计令牌
+   ══════════════════════════════════════════════════════════════ */
+:root{
+  --accent:#007AFF; --accent-press:#0060D1;
+  --accent-soft:rgba(0,122,255,.12);
+
+  --red:#FF3B30;    --red-ink:#C9271D;    --red-soft:rgba(255,59,48,.13);
+  --orange:#FF9500; --orange-ink:#A96500; --orange-soft:rgba(255,149,0,.15);
+  --yellow:#FFCC00; --yellow-ink:#8A6D00; --yellow-soft:rgba(255,204,0,.18);
+  --green:#34C759;  --green-ink:#1B8A3C;  --green-soft:rgba(52,199,89,.14);
+  --teal:#30B0C7;   --teal-ink:#1D7C8E;   --teal-soft:rgba(48,176,199,.14);
+  --indigo:#5856D6; --indigo-ink:#3F3DAD; --indigo-soft:rgba(88,86,214,.13);
+  --purple:#AF52DE; --purple-ink:#8B34B8; --purple-soft:rgba(175,82,222,.13);
+  --pink:#FF2D55;   --pink-ink:#C41B3E;   --pink-soft:rgba(255,45,85,.12);
+
+  --label:#1D1D1F; --label-2:#6E6E73; --label-3:#8E8E93; --label-4:#AEAEB2;
+
+  --bg-window:#DCDCE2;  --bg-content:#F4F4F6;  --bg-card:#FFFFFF;
+  --bg-card-sunk:#FAFAFB; --bg-chrome:rgba(255,255,255,.74);
+
+  --fill-1:rgba(120,120,128,.08);
+  --fill-2:rgba(120,120,128,.13);
+  --fill-3:rgba(120,120,128,.19);
+
+  --sep:rgba(60,60,67,.10); --sep-soft:rgba(60,60,67,.062);
+  --sep-strong:rgba(60,60,67,.17); --hairline:rgba(0,0,0,.06);
+
+  /* 列蒙版：替代刺眼的大色块 */
+  --tint-calc:rgba(120,120,128,.048);
+  --tint-calc-hi:rgba(120,120,128,.085);
+  --tint-acc:rgba(0,122,255,.048);
+  --tint-acc-hi:rgba(0,122,255,.085);
+
+  --row:var(--bg-card); --row-hover:#FAFAFB; --row-pick:#F3F7FE; --row-child:#FCFCFD;
+
+  --r-xs:5px; --r-sm:7px; --r-md:9px; --r-lg:14px; --r-pill:999px;
+
+  --sh-card:0 0 0 .5px rgba(0,0,0,.045),0 1px 2px rgba(0,0,0,.04),0 8px 24px -6px rgba(0,0,0,.07);
+  --sh-btn:0 .5px 1.5px rgba(0,0,0,.07),0 0 0 .5px rgba(0,0,0,.09);
+  --sh-inset:inset 0 1px 2px rgba(0,0,0,.035);
+
+  --ease:cubic-bezier(.32,.72,0,1); --t-fast:.14s var(--ease); --t:.24s var(--ease);
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Mono",Menlo,Consolas,monospace;
+}
+[data-theme="dark"]{
+  --bg-window:#16161A; --bg-content:#1C1C1F; --bg-card:#242427;
+  --bg-card-sunk:#2A2A2E; --bg-chrome:rgba(36,36,40,.76);
+  --label:#FFFFFF; --label-2:#E8E8ED; --label-3:#C9C9D0; --label-4:#ADADB5;
+  /* 暗色下语义底色加深，否则胶囊在深色卡上发闷 */
+  --red-soft:rgba(255,80,70,.24);     --orange-soft:rgba(255,159,10,.24);
+  --green-soft:rgba(52,199,89,.24);   --teal-soft:rgba(48,176,199,.24);
+  --indigo-soft:rgba(88,86,214,.26);  --purple-soft:rgba(175,82,222,.24);
+  --pink-soft:rgba(255,45,85,.24);    --yellow-soft:rgba(255,204,0,.24);
+  --fill-1:rgba(255,255,255,.07); --fill-2:rgba(255,255,255,.11); --fill-3:rgba(255,255,255,.16);
+  --sep:rgba(255,255,255,.11); --sep-soft:rgba(255,255,255,.062);
+  --sep-strong:rgba(255,255,255,.18); --hairline:rgba(255,255,255,.07);
+  --tint-calc:rgba(255,255,255,.035); --tint-calc-hi:rgba(255,255,255,.07);
+  --tint-acc:rgba(10,132,255,.10); --tint-acc-hi:rgba(10,132,255,.16);
+  --row:var(--bg-card); --row-hover:#2B2B2F; --row-pick:#243040; --row-child:#212124;
+  --accent:#0A84FF; --accent-soft:rgba(10,132,255,.20);
+  --red-ink:#FF7A70; --orange-ink:#FFB84D; --green-ink:#66E08A; --teal-ink:#6ED6EA;
+  --indigo-ink:#A9A7F5; --purple-ink:#DA9BF5; --pink-ink:#FF7D95; --yellow-ink:#FFD84D;
+  --sh-card:0 0 0 .5px rgba(255,255,255,.055),0 1px 2px rgba(0,0,0,.4),0 10px 28px -8px rgba(0,0,0,.5);
+  --sh-btn:0 .5px 1.5px rgba(0,0,0,.35),0 0 0 .5px rgba(255,255,255,.10);
+  --sh-inset:inset 0 1px 2px rgba(0,0,0,.25);
+}
+
+/* ══════════════════════════════════════════════════════════════
+   02 · BASE
+   ══════════════════════════════════════════════════════════════ */
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%}
+body{
+  font-family:var(--font);font-size:13px;line-height:1.45;color:var(--label);
+  background:var(--bg-window);overflow:hidden;
+  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
+}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+a{color:var(--accent);text-decoration:none}a:hover{text-decoration:underline}
+.num{font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1}
+::-webkit-scrollbar{width:11px;height:11px}
+::-webkit-scrollbar-track{background:transparent}
+::-webkit-scrollbar-thumb{background:rgba(120,120,128,.32);border:3px solid transparent;background-clip:content-box;border-radius:8px}
+::-webkit-scrollbar-thumb:hover{background:rgba(120,120,128,.5);background-clip:content-box}
+::-webkit-scrollbar-corner{background:transparent}
+
+/* ══ 03 · TOPBAR ══ */
+.app{height:100%;display:flex;flex-direction:column;background:var(--bg-content)}
+.topbar{
+  flex:none;height:52px;display:flex;align-items:center;gap:18px;padding:0 16px;z-index:50;
+  background:var(--bg-chrome);backdrop-filter:saturate(180%) blur(24px);
+  -webkit-backdrop-filter:saturate(180%) blur(24px);border-bottom:.5px solid var(--sep);
+}
+.brand{display:flex;align-items:center;gap:9px;flex:none}
+.logo{
+  width:26px;height:26px;border-radius:8px;flex:none;display:grid;place-items:center;color:#fff;
+  background:linear-gradient(150deg,#5AC8FA,#007AFF 55%,#5856D6);
+  box-shadow:0 1px 3px rgba(0,90,200,.35),inset 0 .5px 0 rgba(255,255,255,.5);
+}
+.brand b{font-size:13.5px;font-weight:600;letter-spacing:-.015em;display:block;line-height:1.15}
+.brand small{font-size:10.5px;color:var(--label-3);display:block}
+
+.seg{display:inline-flex;padding:2px;gap:1px;border-radius:8px;background:var(--fill-1);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.04)}
+.seg button{
+  height:26px;padding:0 13px;border-radius:6px;font-size:12.5px;font-weight:500;color:var(--label-2);
+  display:inline-flex;align-items:center;gap:6px;white-space:nowrap;transition:var(--t-fast);
+}
+.seg button:hover{color:var(--label)}
+.seg button.on{background:var(--bg-card);color:var(--label);font-weight:600;box-shadow:0 1px 3px rgba(0,0,0,.10),0 0 0 .5px rgba(0,0,0,.05)}
+.seg .cnt{font-size:10px;font-weight:600;padding:0 5px;height:15px;line-height:15px;border-radius:5px;background:var(--fill-2);color:var(--label-3)}
+.seg button.on .cnt{background:var(--accent-soft);color:var(--accent)}
+
+.topbar-r{margin-left:auto;display:flex;align-items:center;gap:10px}
+.icon-btn{width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--label-2);transition:var(--t-fast)}
+.icon-btn:hover{background:var(--fill-1);color:var(--label)}
+.icon-btn:active{background:var(--fill-2)}
+.avatar{
+  width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font-size:11.5px;font-weight:600;color:#fff;
+  background:linear-gradient(140deg,#FF9F0A,#FF2D55);box-shadow:0 1px 3px rgba(0,0,0,.18),inset 0 .5px 0 rgba(255,255,255,.35);
+}
+
+/* ══ 05 · VIEWS ══ */
+.workspace{flex:1;min-height:0;position:relative;overflow:hidden}
+.view{
+  position:absolute;inset:0;display:none;flex-direction:column;min-height:0;
+}
+.view.on{display:flex;animation:fadeup .26s var(--ease) both}
+@keyframes fadeup{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:none}}
+.scroller{flex:1;min-height:0;overflow:auto;padding:18px 20px 34px}
+.scroller.tight{padding:0;display:flex;flex-direction:column}
+
+/* ══ 06 · CARD ══ */
+.card{background:var(--bg-card);border-radius:var(--r-lg);box-shadow:var(--sh-card);overflow:hidden}
+.card + .card{margin-top:16px}
+.card-hd{display:flex;align-items:center;gap:12px;padding:13px 18px;border-bottom:1px solid var(--hairline)}
+.card-hd h3{font-size:13.5px;font-weight:600;letter-spacing:-.012em}
+.card-hd .sub{font-size:11.5px;color:var(--label-3);margin-top:1px}
+.card-hd .sp{margin-left:auto;display:flex;align-items:center;gap:8px}
+.card-bd{padding:18px}
+.card-bd.flush{padding:0}
+.card-ft{padding:11px 18px;border-top:1px solid var(--hairline);display:flex;align-items:center;gap:10px;background:var(--bg-card-sunk)}
+
+/* ══ 07 · BUTTONS ══ */
+.btn{
+  display:inline-flex;align-items:center;justify-content:center;gap:6px;height:28px;padding:0 12px;
+  border-radius:var(--r-sm);font-size:12.5px;font-weight:500;color:var(--label);background:var(--bg-card);
+  box-shadow:var(--sh-btn);transition:var(--t-fast);white-space:nowrap;user-select:none;
+}
+.btn:hover{background:#FCFCFD}
+[data-theme="dark"] .btn:hover{background:#2C2C30}
+.btn:active{background:var(--fill-2);transform:scale(.985)}
+.btn.primary{
+  background:linear-gradient(180deg,#0A84FF,#0071E3);color:#fff;
+  box-shadow:0 .5px 1.5px rgba(0,70,170,.35),inset 0 .5px 0 rgba(255,255,255,.28),0 0 0 .5px rgba(0,90,190,.5);
+}
+.btn.primary:hover{background:linear-gradient(180deg,#1A8DFF,#0A7AF0)}
+.btn.tinted{background:var(--accent-soft);color:var(--accent);box-shadow:none}
+.btn.tinted:hover{background:rgba(0,122,255,.19)}
+.btn.ghost{background:transparent;box-shadow:none;color:var(--label-2)}
+.btn.ghost:hover{background:var(--fill-1);color:var(--label)}
+.btn.ghost.on{background:var(--accent-soft);color:var(--accent)}
+.btn.danger-ghost{background:transparent;box-shadow:none;color:var(--red)}
+.btn.danger-ghost:hover{background:var(--red-soft)}
+.btn.sm{height:24px;padding:0 9px;font-size:11.5px;border-radius:6px}
+.popup{
+  display:inline-flex;align-items:center;gap:7px;height:28px;padding:0 8px 0 11px;border-radius:var(--r-sm);
+  font-size:12.5px;font-weight:500;color:var(--label);background:var(--bg-card);
+  box-shadow:var(--sh-btn);transition:var(--t-fast);
+}
+.popup:hover{background:#FCFCFD}
+.popup.plain{box-shadow:none;background:transparent;color:var(--label-2)}
+.popup.plain:hover{background:var(--fill-1);color:var(--label)}
+.caret{opacity:.45;flex:none}
+
+/* ══ 08 · FORMS ══ */
+.field{
+  width:100%;height:30px;padding:0 10px;border-radius:var(--r-sm);border:0;font-size:12.5px;
+  background:var(--bg-card);color:var(--label);
+  box-shadow:0 0 0 .5px rgba(0,0,0,.13),var(--sh-inset);transition:var(--t-fast);
+}
+[data-theme="dark"] .field{box-shadow:0 0 0 .5px rgba(255,255,255,.14),var(--sh-inset)}
+.field::placeholder{color:var(--label-4)}
+.field:focus{outline:0;box-shadow:0 0 0 3.5px var(--accent-soft),0 0 0 .5px var(--accent)}
+textarea.field{height:auto;padding:9px 11px;resize:vertical;line-height:1.62}
+select.field{
+  appearance:none;padding-right:26px;cursor:pointer;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='10' height='10' viewBox='0 0 10 10'><path d='M1.5 3.5L5 7l3.5-3.5' fill='none' stroke='%238E8E93' stroke-width='1.4' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+  background-repeat:no-repeat;background-position:right 9px center;
+}
+.field.mono{font-family:var(--mono);font-size:12px;letter-spacing:-.01em}
+.field.right{text-align:right}
+.search{
+  display:flex;align-items:center;gap:7px;height:28px;padding:0 9px;min-width:250px;
+  border-radius:var(--r-sm);background:var(--fill-1);transition:var(--t-fast);
+}
+.search:focus-within{background:var(--bg-card);box-shadow:0 0 0 3.5px var(--accent-soft),0 0 0 .5px var(--accent)}
+.search svg{flex:none;color:var(--label-3)}
+.search input{flex:1;border:0;background:none;outline:0;font-size:12.5px;min-width:0}
+.search input::placeholder{color:var(--label-4)}
+.search kbd{font-family:var(--font);font-size:10px;color:var(--label-3);padding:1px 5px;border-radius:4px;background:var(--fill-2)}
+.chips{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.chip{
+  display:inline-flex;align-items:center;gap:5px;height:26px;padding:0 6px 0 11px;border-radius:var(--r-sm);
+  background:var(--fill-1);color:var(--label-2);font-size:12px;transition:var(--t-fast);
+}
+.chip:hover{background:var(--fill-2);color:var(--label)}
+.chip svg{opacity:.5}
+.chip.label-only{padding:0 10px}
+.chip.on{background:var(--accent-soft);color:var(--accent);font-weight:500}
+.cb{
+  appearance:none;width:14px;height:14px;flex:none;border-radius:4px;cursor:pointer;position:relative;
+  background:var(--bg-card);box-shadow:0 0 0 .5px rgba(0,0,0,.22),var(--sh-inset);transition:var(--t-fast);
+}
+[data-theme="dark"] .cb{box-shadow:0 0 0 .5px rgba(255,255,255,.22),var(--sh-inset)}
+.cb:hover{box-shadow:0 0 0 .5px rgba(0,0,0,.34),var(--sh-inset)}
+.cb:checked,.cb:indeterminate{background:var(--accent);box-shadow:none}
+.cb:checked::after{content:"";position:absolute;left:4.5px;top:1.5px;width:4px;height:8px;border:1.8px solid #fff;border-top:0;border-left:0;transform:rotate(42deg);border-radius:1px}
+.cb:indeterminate::after{content:"";position:absolute;left:3px;top:5.5px;width:8px;height:2px;background:#fff;border-radius:1px}
+.sw{position:relative;width:36px;height:21px;flex:none;border-radius:var(--r-pill);background:rgba(120,120,128,.28);transition:background .22s var(--ease);cursor:pointer}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:17px;height:17px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.22),0 0 0 .5px rgba(0,0,0,.05);transition:transform .22s var(--ease)}
+.sw[aria-checked="true"]{background:var(--accent)}
+.sw[aria-checked="true"]::after{transform:translateX(15px)}
+.sw:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.radio{display:flex;align-items:center;gap:7px;cursor:pointer;font-size:12.5px;color:var(--label-2)}
+.radio input{
+  appearance:none;width:14px;height:14px;flex:none;border-radius:50%;cursor:pointer;display:grid;place-items:center;
+  background:var(--bg-card);box-shadow:0 0 0 .5px rgba(0,0,0,.22),var(--sh-inset);transition:var(--t-fast);
+}
+.radio input:checked{background:var(--accent);box-shadow:none}
+.radio input:checked::after{content:"";width:5px;height:5px;border-radius:50%;background:#fff}
+.radio:hover{color:var(--label)}
+
+/* ══ 09 · PILLS / TAGS ══ */
+.pill{
+  display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 9px 0 7px;border-radius:var(--r-pill);
+  font-size:11.5px;font-weight:500;white-space:nowrap;
+}
+.pill::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;flex:none;opacity:.9}
+.pill.no-dot{padding:0 9px}.pill.no-dot::before{display:none}
+.pill.gray{background:var(--fill-2);color:var(--label-2)}
+.pill.blue{background:var(--accent-soft);color:var(--accent)}
+.pill.green{background:var(--green-soft);color:var(--green-ink)}
+.pill.orange{background:var(--orange-soft);color:var(--orange-ink)}
+.pill.red{background:var(--red-soft);color:var(--red-ink)}
+.pill.teal{background:var(--teal-soft);color:var(--teal-ink)}
+.pill.purple{background:var(--purple-soft);color:var(--purple-ink)}
+.pill.indigo{background:var(--indigo-soft);color:var(--indigo-ink)}
+.tag{display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;border-radius:5px;font-size:11px;font-weight:500;background:var(--fill-1);color:var(--label-2);white-space:nowrap}
+.tag.mono{font-family:var(--mono);font-size:10.5px;letter-spacing:-.01em}
+
+/* 关键指标配色定义在下方 table 区块（必须在 td.mute 之后） */
+.legend{display:inline-flex;align-items:center;gap:5px}
+.legend i{width:9px;height:9px;border-radius:3px;display:block}
+
+/* 采纳建议价后的反馈 */
+.cell-in.filled{color:var(--accent);font-weight:600}
+@keyframes adoptPulse{
+  0%{box-shadow:0 0 0 4px var(--accent-soft),0 0 0 .5px var(--accent)}
+  100%{box-shadow:none}
+}
+.cell-in.pulse{animation:adoptPulse .95s var(--ease)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.14)}
+
+/* ══ 10 · TOOLBAR ══ */
+.toolbar{flex:none;display:flex;align-items:center;gap:9px;padding:10px 16px;flex-wrap:wrap;background:var(--bg-card);border-bottom:1px solid var(--hairline)}
+.toolbar .div{width:1px;height:18px;background:var(--sep);flex:none;margin:0 2px}
+.toolbar .grow{flex:1;min-width:8px}
+.tool-row2{
+  flex:none;display:flex;align-items:center;gap:7px;padding:9px 16px;flex-wrap:wrap;
+  background:var(--bg-card-sunk);border-bottom:1px solid var(--hairline);
+}
+
+/* ══ 11 · TABLE ★核心 ══ */
+.tbl-wrap{overflow:auto;overscroll-behavior:contain;background:var(--bg-card);position:relative}
+.tbl{border-collapse:separate;border-spacing:0;width:100%;font-size:12.5px}
+.tbl thead th{
+  position:sticky;top:0;z-index:6;padding:0 12px;height:36px;text-align:left;white-space:nowrap;
+  font-size:11px;font-weight:600;color:var(--label-3);letter-spacing:.03em;
+  background:var(--bg-chrome);backdrop-filter:saturate(180%) blur(20px);
+  -webkit-backdrop-filter:saturate(180%) blur(20px);border-bottom:1px solid var(--sep);
+}
+.tbl thead th.r,.tbl thead th.right{text-align:right}
+.tbl thead th.c,.tbl thead th.center{text-align:center}
+.tbl thead th .th{display:inline-flex;align-items:center;gap:4px}
+.tbl thead th .th svg{opacity:.34}
+.tbl thead th.grp{border-left:1px solid var(--sep-soft)}
+.tbl thead th.acc{color:var(--accent)}
+.tbl thead th.acc .th svg{opacity:.6}
+.tbl thead th.calc{color:var(--label-2)}
+.tbl thead th.calc span{display:inline-block;padding:2px 7px;border-radius:5px;background:var(--tint-calc)}
+.tbl tbody td{
+  padding:0 12px;height:52px;vertical-align:middle;background:var(--row);
+  border-bottom:1px solid var(--sep-soft);transition:background var(--t-fast);
+}
+.tbl tbody tr{--row:var(--bg-card)}
+.tbl tbody tr:hover{--row:var(--row-hover)}
+.tbl tbody tr.open{--row:var(--row-pick)}
+.tbl tbody tr.child{--row:var(--row-child)}
+.tbl tbody tr.child:hover{--row:var(--row-hover)}
+.tbl tbody tr.child.open{--row:var(--row-pick)}
+.tbl tbody tr:last-child td{border-bottom:0}
+.tbl tbody tr.grp-end td{border-bottom:1px solid var(--sep-strong)}
+.tbl tbody td.grp{border-left:1px solid var(--sep-soft)}
+.tbl tbody td.calc{background-image:linear-gradient(var(--tint-calc),var(--tint-calc))}
+.tbl tbody tr:hover td.calc{background-image:linear-gradient(var(--tint-calc-hi),var(--tint-calc-hi))}
+.tbl tbody td.acc{background-image:linear-gradient(var(--tint-acc),var(--tint-acc))}
+.tbl tbody tr:hover td.acc{background-image:linear-gradient(var(--tint-acc-hi),var(--tint-acc-hi))}
+.tbl tbody td.mute{color:var(--label-3)}
+.tbl tbody td.strong{font-weight:600}
+.tbl tbody td.right{text-align:right}
+.tbl tbody td.center{text-align:center}
+
+/* ── 关键指标配色 ──────────────────────────────────────────
+   红 = 支出（总成本）   橙 = 物流（运费）   青 = 成交口径（到手价）
+   绿 = 收益（利润）     蓝 = 系统建议（建议价）
+   必须写在 td.mute 之后：同特异性下靠后者胜出，否则会被灰色盖掉 */
+.tbl tbody td.c-freight{color:var(--orange-ink)}
+.tbl tbody td.c-landed {color:var(--teal-ink)}
+.tbl tbody td.c-cost   {color:var(--red-ink)}
+.tbl tbody td.c-profit {color:var(--green-ink)}
+.tbl tbody td.c-suggest{color:var(--accent);font-weight:600}
+.blank-dash{display:inline-block;width:26px;height:14px;border-radius:5px;background:var(--fill-1)}
+.line1{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.line2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.42}
+.cellwrap{display:flex;align-items:center;gap:8px;min-width:0}
+.stack{display:flex;flex-direction:column;gap:3px;min-width:0}
+.thumb{
+  width:38px;height:38px;border-radius:9px;flex:none;overflow:hidden;display:grid;place-items:center;color:rgba(255,255,255,.9);
+  box-shadow:0 0 0 .5px rgba(0,0,0,.07),0 1px 3px rgba(0,0,0,.07);
+}
+.thumb svg{width:19px;height:19px;opacity:.92}
+.thumb.sm{width:26px;height:26px;border-radius:7px}.thumb.sm svg{width:13px;height:13px}
+.g1{background:linear-gradient(145deg,#8E9BAA,#5C6673)}
+.g2{background:linear-gradient(145deg,#C9AE8E,#9B7B57)}
+.g3{background:linear-gradient(145deg,#9AAEC0,#6A8099)}
+.g4{background:linear-gradient(145deg,#B7A6C4,#8A76A0)}
+.g5{background:linear-gradient(145deg,#93BFA8,#5E8F76)}
+.cell-in{
+  width:100%;height:26px;padding:0 7px;border-radius:6px;border:0;background:transparent;
+  color:inherit;font-size:12.5px;transition:var(--t-fast);
+}
+.cell-in:hover{background:var(--fill-1)}
+.cell-in:focus{outline:0;background:var(--bg-card);box-shadow:0 0 0 3px var(--accent-soft),0 0 0 .5px var(--accent)}
+.cell-in.mono{font-family:var(--mono);font-size:11.5px}
+.cell-in.right{text-align:right}
+.cell-in.center{text-align:center}
+.cell-in.ph{color:var(--label-4)}
+.row-act{display:flex;align-items:center;gap:2px;justify-content:flex-end}
+.row-act button{height:26px;min-width:26px;padding:0 6px;border-radius:6px;display:grid;place-items:center;color:var(--label-3);transition:var(--t-fast)}
+.row-act button:hover{background:var(--fill-1);color:var(--accent)}
+.row-act button.del:hover{background:var(--red-soft);color:var(--red)}
+.row-act .txt{width:auto;padding:0 9px;font-size:11.5px;font-weight:500;color:var(--accent);background:var(--accent-soft)}
+.row-act .txt:hover{background:rgba(0,122,255,.19);color:var(--accent)}
+.stick{position:sticky;z-index:5}
+/* 冻结的表头单元格必须高于同排未冻结的表头，否则横向滚动时会盖住冻结列；
+   同时给不透明底色，避免 74% 半透明表头把下方滚动内容透出来 */
+.tbl thead th.stick{
+  z-index:9;
+  background-color:var(--bg-card);
+  background-image:linear-gradient(var(--bg-chrome),var(--bg-chrome));
+}
+.stick.last::after{
+  content:"";position:absolute;top:0;right:-1px;bottom:0;width:12px;pointer-events:none;opacity:0;transition:opacity var(--t);
+  background:linear-gradient(90deg,rgba(0,0,0,.05),transparent);
+}
+.tbl-wrap.scrolled .stick.last::after{opacity:1}
+.caret-btn{width:20px;height:20px;border-radius:5px;display:grid;place-items:center;color:var(--label-3);transition:var(--t-fast);flex:none}
+.caret-btn:hover{background:var(--fill-1);color:var(--label)}
+.caret-btn svg{transition:transform .2s var(--ease)}
+tr.open .caret-btn svg{transform:rotate(90deg)}
+.tbl tbody tr.sect td{height:30px;background:var(--bg-card-sunk);font-size:11px;color:var(--label-3);font-weight:600;letter-spacing:.03em;border-top:1px solid var(--sep)}
+
+/* ══ 12 · PAGER ══ */
+.pager{flex:none;display:flex;align-items:center;gap:10px;padding:10px 16px;border-top:1px solid var(--hairline);background:var(--bg-card);font-size:12px;color:var(--label-2)}
+.pager .nums{display:flex;gap:2px;margin-left:auto}
+.pager .nums button{min-width:26px;height:26px;padding:0 7px;border-radius:6px;font-size:12px;font-weight:500;color:var(--label-2);transition:var(--t-fast)}
+.pager .nums button:hover{background:var(--fill-1);color:var(--label)}
+.pager .nums button.on{background:var(--accent);color:#fff;font-weight:600;box-shadow:0 1px 3px rgba(0,90,190,.3)}
+
+/* ══ 13 · DETAIL ══ */
+.detail-head{flex:none;display:flex;align-items:center;gap:11px;padding:11px 16px;background:var(--bg-card);border-bottom:1px solid var(--hairline)}
+.back-btn{
+  width:28px;height:28px;border-radius:7px;display:grid;place-items:center;flex:none;
+  color:var(--label);background:var(--bg-card);box-shadow:var(--sh-btn);transition:var(--t-fast);
+}
+.back-btn:hover{background:#FCFCFD;color:var(--accent)}
+.detail-head .code{font-family:var(--mono);font-size:12px;font-weight:600;padding:2px 7px;border-radius:5px;background:var(--fill-1);flex:none;letter-spacing:-.02em}
+.detail-head .ttl{font-size:13.5px;font-weight:600;letter-spacing:-.012em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.detail-head .sp{margin-left:auto;display:flex;align-items:center;gap:8px;flex:none}
+.dsplit{flex:1;min-height:0;display:flex;overflow:hidden}
+.rail{
+  width:78px;flex:none;overflow:auto;padding:10px 0;display:flex;flex-direction:column;align-items:center;gap:6px;
+  background:var(--bg-chrome);backdrop-filter:saturate(180%) blur(24px);
+  -webkit-backdrop-filter:saturate(180%) blur(24px);border-right:.5px solid var(--sep);
+}
+.rail .item{width:58px;padding:5px;border-radius:9px;display:flex;flex-direction:column;align-items:center;gap:4px;cursor:pointer;transition:var(--t-fast)}
+.rail .item:hover{background:var(--fill-1)}
+.rail .item.on{background:var(--bg-card);box-shadow:var(--sh-card)}
+.rail .item .thumb{width:44px;height:44px;border-radius:8px}
+.rail .item span{font-size:9.5px;color:var(--label-3);font-weight:500}
+.rail .item.on span{color:var(--accent)}
+.rail .more{width:58px;padding:7px 4px;border-radius:9px;font-size:10px;line-height:1.35;color:var(--accent);text-align:center;transition:var(--t-fast)}
+.rail .more:hover{background:var(--accent-soft)}
+.dmain{flex:1;min-width:0;display:flex;flex-direction:column}
+.tabs{flex:none;display:flex;align-items:center;gap:2px;padding:0 14px;background:var(--bg-card);border-bottom:1px solid var(--hairline);position:relative}
+.tabs button{
+  height:38px;padding:0 13px;font-size:12.5px;font-weight:500;color:var(--label-2);
+  display:inline-flex;align-items:center;gap:6px;transition:color var(--t-fast);position:relative;
+}
+.tabs button:hover{color:var(--label)}
+.tabs button.on{color:var(--accent);font-weight:600}
+.tabs button .cnt{font-size:10.5px;font-weight:600;padding:0 5px;height:16px;line-height:16px;border-radius:5px;background:var(--fill-2);color:var(--label-3)}
+.tabs button.on .cnt{background:var(--accent-soft);color:var(--accent)}
+.tabs .ink{position:absolute;bottom:-1px;height:2px;border-radius:2px 2px 0 0;background:var(--accent);transition:left .28s var(--ease),width .28s var(--ease)}
+.kv{display:grid;grid-template-columns:1fr 1fr;gap:0 34px;padding:4px 0}
+.kv-row{display:grid;grid-template-columns:106px 1fr;gap:12px;align-items:start;padding:9px 0;border-bottom:1px solid var(--sep-soft)}
+.kv-row .k{font-size:12.5px;color:var(--label-2);padding-top:6px}
+.kv-row .v{min-width:0}
+.kv-row .v .static{font-size:12.5px;padding-top:6px;line-height:1.5;word-break:break-all}
+.kv-row .v .static.muted{color:var(--label-4)}
+.attr{display:flex;flex-wrap:wrap;gap:6px;padding-top:3px}
+.video-card{
+  width:290px;flex:none;border-radius:12px;overflow:hidden;position:relative;aspect-ratio:16/11;
+  display:grid;place-items:center;background:linear-gradient(160deg,#5C6673,#2E353D);
+  box-shadow:0 0 0 .5px rgba(0,0,0,.1),0 8px 22px -6px rgba(0,0,0,.3);
+}
+.video-card .play{width:46px;height:46px;border-radius:50%;display:grid;place-items:center;color:#fff;background:rgba(255,255,255,.22);backdrop-filter:blur(12px);box-shadow:inset 0 0 0 .5px rgba(255,255,255,.4)}
+.video-card .bar{position:absolute;left:0;right:0;bottom:0;height:32px;padding:0 11px;display:flex;align-items:center;gap:8px;color:#fff;font-size:11px;background:linear-gradient(0deg,rgba(0,0,0,.62),transparent);font-variant-numeric:tabular-nums}
+.video-card .bar .prog{flex:1;height:3px;border-radius:2px;background:rgba(255,255,255,.28);position:relative}
+.video-card .bar .prog i{position:absolute;left:0;top:-1.5px;width:38%;height:6px;border-radius:3px;background:#fff}
+.gal{display:flex;flex-wrap:wrap;gap:10px}
+.gal .cell{width:104px;border-radius:10px;overflow:hidden;position:relative;cursor:pointer;transition:var(--t);box-shadow:0 0 0 .5px rgba(0,0,0,.09),0 2px 8px -2px rgba(0,0,0,.13)}
+.gal .cell:hover{transform:translateY(-2px);box-shadow:0 0 0 .5px rgba(0,0,0,.09),0 8px 20px -6px rgba(0,0,0,.24)}
+.gal .cell .img{aspect-ratio:1;display:grid;place-items:center;background:linear-gradient(145deg,#EDEDF0,#D8D8DE);color:#9A9AA2}
+[data-theme="dark"] .gal .cell .img{background:linear-gradient(145deg,#2E2E33,#26262A);color:#5C5C64}
+.gal .cell .img svg{width:28px;height:28px;opacity:.55}
+.gal .cell .img.cover{background:linear-gradient(145deg,#8E9BAA,#5C6673);color:rgba(255,255,255,.85)}
+.gal .cell .img.cover svg{opacity:.9}
+.gal .cell .lb{position:absolute;top:6px;left:6px;height:17px;padding:0 6px;border-radius:5px;display:grid;place-items:center;font-size:10px;font-weight:500;color:#fff;background:rgba(0,0,0,.42);backdrop-filter:blur(8px)}
+
+/* ══ 14 · LAYOUT HELPERS ══ */
+.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px 18px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 18px}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px 18px}
+.fld{min-width:0}
+.fld > label{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--label-2);margin-bottom:6px}
+.fld .info{width:13px;height:13px;border-radius:50%;background:var(--fill-2);color:var(--label-3);font-size:9px;display:grid;place-items:center;font-weight:600;cursor:help}
+.fld .hint{font-size:11px;color:var(--label-3);margin-top:6px;line-height:1.5}
+.fld .hint.mono{font-family:var(--mono);font-size:10.5px}
+.set-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:11px 0}
+.set-row + .set-row{border-top:1px solid var(--sep-soft)}
+.set-row .t{font-size:12.5px;font-weight:500}
+.set-row .d{font-size:11.5px;color:var(--label-3);margin-top:2px}
+.sect-t{font-size:11px;font-weight:600;color:var(--label-3);letter-spacing:.055em;text-transform:uppercase;margin-bottom:12px}
+.divider{height:1px;background:var(--hairline);margin:16px 0}
+.rowflex{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.empty{padding:52px 20px;text-align:center;font-size:12.5px;color:var(--label-3)}
+.empty .ic{width:44px;height:44px;margin:0 auto 12px;border-radius:12px;display:grid;place-items:center;background:var(--fill-1);color:var(--label-4)}
+.empty b{display:block;font-size:13px;font-weight:600;color:var(--label-2);margin-bottom:4px}
+
+/* ══ 15 · RESPONSIVE ══ */
+@media (max-width:1180px){
+  .grid4{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .grid3{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .kv{grid-template-columns:1fr}
+}
+@media (max-width:860px){
+  .grid4,.grid3,.grid2{grid-template-columns:1fr}
+  .brand small{display:none}
+  .seg button{padding:0 9px;font-size:12px}
+  .scroller{padding:14px}
+  .search{min-width:150px}
+}
+@media (prefers-reduced-motion:reduce){*{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <!-- ═══════════════ TOPBAR ═══════════════ -->
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="2.5"/><ellipse cx="12" cy="5.2" rx="2.6" ry="3.4"/><ellipse cx="12" cy="18.8" rx="2.6" ry="3.4"/><ellipse cx="5.2" cy="12" rx="3.4" ry="2.6"/><ellipse cx="18.8" cy="12" rx="3.4" ry="2.6"/></svg>
+      </div>
+      <div><b>花花小爬货</b><small>商品中台</small></div>
+    </div>
+
+    <nav class="seg" id="nav">
+      <button class="on" data-view="library">国内商品库<span class="cnt">13</span></button>
+      <button data-view="oversea">海外选品库</button>
+      <button data-view="ops">商品导入</button>
+      <button data-view="settings">设置</button>
+    </nav>
+
+    <div class="topbar-r">
+      <button class="icon-btn" id="themeBtn" title="切换浅色 / 深色外观">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg>
+      </button>
+      <button class="icon-btn" title="通知">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 006 8c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 01-3.4 0"/></svg>
+      </button>
+      <div class="avatar">Q</div>
+    </div>
+  </header>
+
+  <div class="workspace">
+
+    <!-- ══════════ VIEW 1 · 国内商品库 ══════════ -->
+    <section class="view on" id="v-library">
+      <div class="scroller tight">
+        <div class="toolbar">
+          <label class="search">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input placeholder="搜索货号 / SKU / 商品标题…">
+            <kbd>⌘K</kbd>
+          </label>
+          <div class="div"></div>
+          <div class="chips">
+            <button class="chip">分类<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>
+            <button class="chip on">状态：全部<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>
+            <button class="chip">供应商<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>
+            <button class="chip">创建时间<svg width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button>
+            <button class="chip label-only">重置</button>
+          </div>
+          <div class="grow"></div>
+          <button class="btn ghost sm" id="pinBtn">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5M9 3h6l-1 6 3 3v2H7v-2l3-3-1-6z"/></svg>置顶
+          </button>
+          <button class="btn sm">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4M7 10l5 5 5-5M12 15V3"/></svg>导出表格
+          </button>
+          <button class="btn sm" id="selAllBtn">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M8 12l3 3 5-6"/></svg>全选本页
+          </button>
+          <button class="btn sm">
+            <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18M7 15l4-5 3 3 5-7"/></svg>成本明细
+          </button>
+          <div class="div"></div>
+          <button class="popup"><span style="font-weight:600">¥</span> 人民币
+            <svg class="caret" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg>
+          </button>
+        </div>
+
+        <div class="tool-row2">
+          <span class="pill gray no-dot">13 个商品 · 47 个 SKU</span>
+          <span class="pill blue no-dot" id="selCnt">已选 0</span>
+          <div class="grow"></div>
+          <span style="font-size:11.5px;color:var(--label-3)">货源价区间</span>
+          <span class="tag mono">¥13.00 – ¥29.50</span>
+          <span class="legend" title="关键指标配色：运费=橙 · 到手价=青 · 总成本=红 · 利润=绿 · 建议价=蓝">
+            <i style="background:var(--orange)"></i>
+            <i style="background:var(--teal)"></i>
+            <i style="background:var(--red)"></i>
+            <i style="background:var(--green)"></i>
+          </span>
+          <span style="font-size:11px;color:var(--label-3)">关键指标</span>
+          <span style="font-size:11.5px;color:var(--label-3)">毛利率提示线</span>
+          <span class="pill green no-dot">≥ 30%</span>
+        </div>
+
+        <div class="tbl-wrap" id="wrap-lib" style="flex:1;min-height:0"></div>
+
+        <div class="pager">
+          <span>共 <b class="num">13</b> 个商品</span>
+          <span class="tag mono">每页 20 条</span>
+          <div class="nums">
+            <button>‹</button><button class="on">1</button><button>›</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════ VIEW 2 · 海外选品库 ══════════ -->
+    <section class="view" id="v-oversea">
+      <div class="scroller tight">
+        <div class="toolbar">
+          <label class="search">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+            <input placeholder="搜索 Amazon / eBay / Temu 商品…">
+          </label>
+          <div class="div"></div>
+          <div class="chips">
+            <button class="chip on">平台：全部</button>
+            <button class="chip">站点：US</button>
+            <button class="chip">评分 ≥ 4.5</button>
+            <button class="chip label-only">重置</button>
+          </div>
+          <div class="grow"></div>
+          <button class="btn sm">导入到商品库</button>
+        </div>
+        <div class="tool-row2">
+          <span class="pill gray no-dot">286 个候选商品</span>
+          <div class="grow"></div>
+          <span style="font-size:11.5px;color:var(--label-3)">汇率</span>
+          <span class="tag mono">1 USD = 6.7257 CNY</span>
+        </div>
+        <div class="tbl-wrap" id="wrap-oversea" style="flex:1;min-height:0"></div>
+        <div class="pager">
+          <span>共 <b class="num">286</b> 个商品</span>
+          <span class="tag mono">每页 20 条</span>
+          <div class="nums"><button>‹</button><button class="on">1</button><button>2</button><button>3</button><button>›</button></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════ VIEW 3 · 商品导入 ══════════ -->
+    <section class="view" id="v-ops">
+      <div class="scroller">
+        <div style="max-width:920px;margin:0 auto">
+          <div class="card">
+            <div class="card-hd">
+              <div>
+                <h3>批量导入商品</h3>
+                <div class="sub">自动识别 1688 · 亚马逊 · eBay 商品信息与规格</div>
+              </div>
+              <div class="sp">
+                <span class="pill indigo no-dot">Tokenpool 余额 1412 次</span>
+              </div>
+            </div>
+            <div class="card-bd">
+              <textarea class="field mono" rows="7" style="font-size:11.5px" placeholder="每行粘贴一个商品链接&#10;https://detail.1688.com/offer/xxxxxxxx.html&#10;https://www.amazon.com/dp/B0XXXXXXXX&#10;https://www.ebay.com/itm/xxxxxxxxxx">https://detail.1688.com/offer/705208986413.html
+https://detail.1688.com/offer/824157390266.html
+https://www.amazon.com/dp/B0CQ7X8M2L</textarea>
+              <div class="rowflex" style="margin-top:12px">
+                <button class="btn primary">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+                  开始导入
+                </button>
+                <span style="font-size:11.5px;color:var(--label-3);line-height:1.6">
+                  亚马逊 / eBay 走 <b style="color:var(--label-2)">Amazon 采集</b>；
+                  1688 走 <b style="color:var(--label-2)">云端浏览器</b>，未开启时转为人工验证，多条链接约 10 分钟。
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <div><h3>最近导入任务</h3></div>
+              <div class="sp">
+                <button class="btn ghost sm" id="refreshTasks">
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 0115.5-6.2M21 12a9 9 0 01-15.5 6.2M18 3v4h-4M6 21v-4h4"/></svg>
+                  刷新
+                </button>
+              </div>
+            </div>
+            <div class="card-bd flush" style="max-height:420px;overflow:auto">
+              <div class="tbl-wrap" id="wrap-tasks" style="overflow:visible"></div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════ VIEW 4 · 设置 ══════════ -->
+    <section class="view" id="v-settings">
+      <div class="scroller">
+        <div style="max-width:1080px;margin:0 auto">
+          <div class="card">
+            <div class="card-hd"><div><h3>全局参数</h3><div class="sub">影响采集、定价与备份的全局默认值</div></div></div>
+            <div class="card-bd">
+              <div class="grid4">
+                <div class="fld"><label>低库存预警<span class="info">?</span></label><input class="field num" value="50"></div>
+                <div class="fld"><label>目标成本加成率<span class="info">?</span></label><input class="field num" value="30"><div class="hint">%</div></div>
+                <div class="fld"><label>售价取整步长</label><input class="field num" value="0.1"><div class="hint">元</div></div>
+                <div class="fld"><label>退货率</label><input class="field num" value="8"><div class="hint">%</div></div>
+                <div class="fld"><label>单笔退货损失</label><input class="field num" value="5"><div class="hint">元</div></div>
+                <div class="fld"><label>备份保留数量</label><input class="field num" value="7"><div class="hint">份，超出后自动轮转</div></div>
+                <div class="fld" style="grid-column:span 2">
+                  <label>备份目录<span class="info">?</span></label>
+                  <div style="display:flex;gap:8px">
+                    <input class="field mono" value="data/backup" readonly>
+                    <button class="btn" style="flex:none">选择…</button>
+                  </div>
+                  <div class="hint">每日三次自动备份，路径相对站点根目录</div>
+                </div>
+              </div>
+
+              <div class="divider"></div>
+
+              <div class="grid2" style="gap:16px 40px">
+                <div>
+                  <div class="set-row">
+                    <div><div class="t">1688 采集云端浏览器</div><div class="d">关闭后需人工验证滑块</div></div>
+                    <div class="sw" role="switch" aria-checked="true" tabindex="0"></div>
+                  </div>
+                  <div class="set-row">
+                    <div><div class="t">跳过 1688 人工验证</div><div class="d">仅在信任来源链接时开启</div></div>
+                    <div class="sw" role="switch" aria-checked="true" tabindex="0"></div>
+                  </div>
+                </div>
+                <div>
+                  <div class="sect-t">汇率模式</div>
+                  <div class="rowflex" style="gap:20px">
+                    <label class="radio"><input type="radio" name="fx" checked>自动获取（每日最新汇率）</label>
+                    <label class="radio"><input type="radio" name="fx">手动设置</label>
+                  </div>
+                  <div class="field mono" style="margin-top:12px;height:auto;padding:9px 11px;font-size:11.5px;color:var(--label-2);line-height:1.7">
+                    当前自动汇率：<br>
+                    1 CNY = 0.207774 AUD / 0.148694 USD <span style="color:var(--label-4)">(2026/9/13)</span>
+                  </div>
+                  <button class="btn primary" style="margin-top:12px">
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 13l4 4L19 7"/></svg>
+                    保存设置
+                  </button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd">
+              <div><h3>定价规则</h3><div class="sub">全局默认，商品可单独覆盖</div></div>
+              <div class="sp">
+                <button class="btn sm">成本准则</button>
+                <button class="btn sm tinted">＋ 新增准则</button>
+              </div>
+            </div>
+            <div class="card-bd flush"><div class="tbl-wrap" id="wrap-rules" style="overflow:visible"></div></div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><div><h3>商品分类</h3><div class="sub">用于商品库筛选与批量操作</div></div><div class="sp"><button class="btn sm">＋ 新增分类</button></div></div>
+            <div class="card-bd">
+              <div class="empty" style="padding:32px 20px">
+                <div class="ic"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg></div>
+                <b>暂无分类</b>新增分类后可在商品列表中批量归类
+              </div>
+            </div>
+          </div>
+
+          <div class="card">
+            <div class="card-hd"><div><h3>数据备份</h3><div class="sub">每天三次自动备份，最多保留 7 份</div></div><div class="sp"><button class="btn sm tinted">立即备份</button></div></div>
+            <div class="card-bd flush"><div class="tbl-wrap" id="wrap-backup" style="overflow:visible"></div></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ══════════ VIEW 5 · 商品详情（从列表进入） ══════════ -->
+    <section class="view" id="v-detail">
+      <div class="detail-head">
+        <button class="back-btn" id="backBtn" title="返回商品库">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 6l-6 6 6 6"/></svg>
+        </button>
+        <span class="code">A0016</span>
+        <span class="ttl">亚马逊遛车载包外出安全座椅宠物汽车座椅狗狗防脏车载宠物包</span>
+        <div class="sp">
+          <span class="pill orange">未上架</span>
+          <button class="btn sm">成本明细</button>
+          <button class="btn primary sm">保存</button>
+        </div>
+      </div>
+
+      <div class="dsplit">
+        <aside class="rail">
+          <div class="item"><div class="thumb g1"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 9.5a2 2 0 100-4 2 2 0 000 4zm15 0a2 2 0 100-4 2 2 0 000 4zM12 12c-3.9 0-6.5 2.6-6.5 5.2 0 1.7 1.3 2.8 3 2.8 1.2 0 2.3-.6 3.5-.6s2.3.6 3.5.6c1.7 0 3-1.1 3-2.8C18.5 14.6 15.9 12 12 12z"/></svg></div><span>A0016</span></div>
+          <div class="item"><div class="thumb g2"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9"><rect x="3" y="5" width="18" height="14" rx="2.5"/><circle cx="12" cy="12" r="3.2"/><path d="M7.5 5l1-2h7l1 2"/></svg></div><span>A0015</span></div>
+          <div class="item"><div class="thumb g4"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 9.5a2 2 0 100-4 2 2 0 000 4zm15 0a2 2 0 100-4 2 2 0 000 4zM12 12c-3.9 0-6.5 2.6-6.5 5.2 0 1.7 1.3 2.8 3 2.8 1.2 0 2.3-.6 3.5-.6s2.3.6 3.5.6c1.7 0 3-1.1 3-2.8C18.5 14.6 15.9 12 12 12z"/></svg></div><span>A0014</span></div>
+          <button class="more">展开<br>其余 5 个</button>
+        </aside>
+
+        <div class="dmain">
+          <div class="tabs" id="detailTabs">
+            <button class="on" data-tab="basic">基本信息</button>
+            <button data-tab="sku">SKU 与定价<span class="cnt">13</span></button>
+            <button data-tab="media">图片<span class="cnt">21</span></button>
+            <button data-tab="rules">参数覆盖</button>
+            <span class="ink"></span>
+          </div>
+
+          <!-- 基本信息 -->
+          <div class="scroller" data-pane="basic"><div style="max-width:1080px;margin:0 auto">
+            <div class="card">
+              <div class="card-bd">
+                <div class="kv" id="kvWrap"></div>
+              </div>
+            </div>
+          </div></div>
+
+          <!-- SKU 与定价 -->
+          <div class="scroller tight" data-pane="sku" hidden>
+            <div class="toolbar">
+              <button class="btn tinted sm">
+                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+                新增 SKU
+              </button>
+              <div class="div"></div>
+              <div class="rowflex" style="gap:14px">
+                <label class="radio"><input type="checkbox" checked>同步库存到所有规格</label>
+                <label class="radio"><input type="checkbox" checked>全部上架</label>
+                <label class="radio"><input type="checkbox">全部下架</label>
+                <label class="radio"><input type="checkbox">下架规格图</label>
+              </div>
+              <div class="grow"></div>
+              <span style="font-size:11.5px;color:var(--label-3)">批量加成</span>
+              <div class="search" style="min-width:96px;height:26px;padding:0 10px">
+                <input class="num" value="30" style="text-align:right"><span style="font-size:11.5px;color:var(--label-3)">%</span>
+              </div>
+              <button class="btn sm">应用到所有 SKU</button>
+            </div>
+            <div class="tbl-wrap" id="wrap-sku" style="flex:1;min-height:0"></div>
+          </div>
+
+          <!-- 图片 -->
+          <div class="scroller" data-pane="media" hidden><div style="max-width:1240px;margin:0 auto">
+            <div class="card">
+              <div class="card-hd"><div><h3>商品视频</h3><div class="sub">来自 1688 详情页的原视频</div></div><div class="sp"><label class="radio"><input type="checkbox">仅保留原视频</label></div></div>
+              <div class="card-bd">
+                <div class="video-card">
+                  <div class="play"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4.5l12 7.5-12 7.5z"/></svg></div>
+                  <div class="bar"><span>0:00</span><div class="prog"><i></i></div><span>0.25</span>
+                    <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M11 5L6 9H3v6h3l5 4V5zM16 9a4 4 0 010 6"/></svg>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-hd">
+                <div><h3>图片</h3><div class="sub">主图 5 张 · 详情图 16 张 · 合规图 0 张</div></div>
+                <div class="sp">
+                  <button class="btn sm">主图</button>
+                  <button class="btn sm tinted">＋ 添加详情图</button>
+                  <button class="btn sm">补下缺失图片</button>
+                  <button class="btn sm">全部导出到本地</button>
+                </div>
+              </div>
+              <div class="card-bd">
+                <div class="sect-t">主图 · 5</div>
+                <div class="gal" id="galMain"></div>
+                <div class="divider"></div>
+                <div class="sect-t" style="display:flex;align-items:center;gap:10px">
+                  详情图 · 16
+                  <span class="tag mono">已排序</span>
+                </div>
+                <div class="gal" id="galDetail"></div>
+              </div>
+            </div>
+          </div></div>
+
+          <!-- 参数覆盖 -->
+          <div class="scroller" data-pane="rules" hidden><div style="max-width:1080px;margin:0 auto">
+            <div class="card" style="border-radius:var(--r-lg)">
+              <div class="card-bd" style="padding:14px 18px">
+                <div class="rowflex">
+                  <span class="pill blue no-dot">以下为全局规则在当前商品的覆盖值</span>
+                  <span style="font-size:11.5px;color:var(--label-3)">留空则回退到全局设置</span>
+                  <div style="margin-left:auto"><button class="btn sm">恢复全默认</button></div>
+                </div>
+              </div>
+            </div>
+            <div class="card">
+              <div class="card-hd"><div><h3>优惠规则</h3></div><div class="sp"><button class="btn sm tinted">＋ 新增</button></div></div>
+              <div class="card-bd flush"><div class="tbl-wrap" id="wrap-promo" style="overflow:visible"></div></div>
+            </div>
+            <div class="card">
+              <div class="card-hd"><div><h3>成本规则</h3></div><div class="sp"><button class="btn sm tinted">＋ 新增</button></div></div>
+              <div class="card-bd flush"><div class="tbl-wrap" id="wrap-cost" style="overflow:visible"></div></div>
+            </div>
+          </div></div>
+
+        </div>
+      </div>
+    </section>
+
+  </div>
+</div>
+<style>
+/* ── 修正：hidden 必须胜过 display:flex ── */
+[hidden]{display:none!important}
+/* ── 修正：固定表格布局，让 colgroup 宽度真正生效（否则被压缩换行）── */
+.tbl{table-layout:fixed}
+.tbl.auto{table-layout:auto}
+.tbl thead th,.tbl tbody td{overflow:hidden}
+.tbl .popup,.tbl .tag,.tbl .pill{max-width:100%}
+.tbl .popup > span,.tbl .popup{white-space:nowrap}
+/* ── 修正：行悬停优先级高于行内 --row ── */
+.tbl tbody tr:hover{--row:var(--row-hover)!important}
+.tbl tbody tr.open{--row:var(--row-pick)!important}
+.tbl tbody tr.ghost:hover{--row:transparent!important}
+
+/* ── 表格行高细分 ── */
+.tbl tbody tr.child td{height:44px}
+.tbl tbody tr.ghost td{height:16px;background:transparent;border-bottom:0;padding:0}
+.tbl tbody tr.ghost:hover td{background:transparent}
+.tbl tbody tr.head td{height:56px}
+/* 居中列：不能把 <td> 变成 flex，否则表行高计算会被破坏 */
+.tbl .colsel{text-align:center}
+.tbl td.colsel > *{vertical-align:middle}
+.tbl td.colsel .sw{display:inline-block}
+.tbl td.colsel .thumb{display:inline-grid}
+</style>
+
+<script>
+/* ══════════════════════════════════════════════════════════════
+   DATA
+   ══════════════════════════════════════════════════════════════ */
+const PAW   = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M4.5 9.6a2.05 2.05 0 100-4.1 2.05 2.05 0 000 4.1zm15 0a2.05 2.05 0 100-4.1 2.05 2.05 0 000 4.1zM7.6 14.2a2.05 2.05 0 100-4.1 2.05 2.05 0 000 4.1zm8.8 0a2.05 2.05 0 100-4.1 2.05 2.05 0 000 4.1zM12 12.2c-3.95 0-6.6 2.65-6.6 5.3 0 1.72 1.32 2.85 3.05 2.85 1.22 0 2.33-.6 3.55-.6s2.33.6 3.55.6c1.73 0 3.05-1.13 3.05-2.85 0-2.65-2.65-5.3-6.6-5.3z"/></svg>';
+const CAM   = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.6"/><circle cx="12" cy="12" r="3.2"/><path d="M7.5 5l1-2h7l1 2"/></svg>';
+const FRAME = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2.6"/><path d="M8 3v18M16 3v18M3 8h18M3 16h18"/></svg>';
+
+const money = n => '¥' + Number(n).toFixed(2);
+/* 利润着色：正数=绿（收益），负数=红（亏损），0=不着色（未计算） */
+const profitCls = v => Number(v) > 0 ? 'c-profit' : Number(v) < 0 ? 'c-cost' : '';
+const STATUS = {
+  off:   ['gray',   '未上架'],
+  on:    ['green',  '已上架'],
+  wait:  ['orange', '等待验证'],
+  part:  ['red',    '部分失败'],
+  done:  ['green',  '已完成'],
+  fail:  ['red',    '失败']
+};
+const st = k => `<span class="pill ${STATUS[k][0]}">${STATUS[k][1]}</span>`;
+
+/* — 商品库数据 — */
+const PRODUCTS = [
+  {
+    code:'A0016', title:'亚马逊遛车载包外出安全座椅宠物汽车座椅狗狗防脏车载宠物包',
+    g:'g1', icon:PAW, skus:13, sales:'1.0万+', range:'¥26.91 – ¥29.50',
+    freight:'2.42', freightAdd:'5.00', cost:'5.00', profit:'56.10', status:'off',
+    supplier:'和趣人家', src:'1688', cat:null, sub:'销量 1.0万+ · 起订 1',
+    rows:[
+      {code:'A0016-009', c:'#F4B6C6', n:'粉丝色', spec:'粉丝色 · 均码',           stock:'81874',   price:27.00, cost:5.00, profit:55.30, m:32.4, s:'off'},
+      {code:'A0016-011', c:'#3A3A3E', n:'黑色',   spec:'黑色 · 均码',             stock:'856474',  price:27.50, cost:5.00, profit:56.00, m:32.6, s:'off'},
+      {code:'A0016-006', c:'#F3A0B8', n:'粉色',   spec:'粉色 · 均码',             stock:'1146203', price:27.50, cost:5.00, profit:56.00, m:32.6, s:'off'},
+      {code:'A0016-004', c:'#E0703C', n:'橙色',   spec:'橙色 · 均码',             stock:'7541210', price:28.50, cost:5.00, profit:57.30, m:32.0, s:'off'},
+      {code:'A0016-012', c:'#4A6E9E', n:'蓝色',   spec:'蓝色 · 均码',             stock:'1364311', price:27.50, cost:5.00, profit:56.00, m:32.6, s:'off'},
+      {code:'A0016-007', c:'#7A5C46', n:'棕色',   spec:'棕色 · 均码',             stock:'11223',   price:29.00, cost:5.00, profit:57.90, m:31.8, s:'off'},
+      {code:'A0016-001', c:'#3A3A3E', n:'黑色',   spec:'黑色 · 均码',             stock:'759027',  price:27.50, cost:5.00, profit:56.00, m:32.6, s:'off'},
+      {code:'A0016-010', c:'#B9B9BF', n:'浅灰',   spec:'浅灰 · 均码',             stock:'593720',  price:29.00, cost:5.00, profit:57.90, m:31.8, s:'off'},
+      {code:'A0016-013', c:'#C6B393', n:'卡其',   spec:'卡其 · 均码',             stock:'124030',  price:29.00, cost:5.00, profit:57.90, m:31.8, s:'on'},
+      {code:'A0016-003', c:'#9E9EA6', n:'中灰',   spec:'中灰 · 均码',             stock:'8383',    price:26.91, cost:5.00, profit:55.30, m:31.5, s:'off'},
+      {code:'A0016-002', c:'#6E6E76', n:'深灰',   spec:'深灰 · 均码',             stock:'4505565', price:29.50, cost:5.00, profit:58.60, m:32.2, s:'off'},
+      {code:'A0016-005', c:'#8C6B52', n:'咖色',   spec:'咖色 · 均码',             stock:'8489467', price:29.50, cost:5.00, profit:58.60, m:32.2, s:'off'},
+      {code:'A0016-008', c:'#C8433A', n:'酒红',   spec:'酒红 · 均码',             stock:'4884589', price:29.50, cost:5.00, profit:58.60, m:32.2, s:'off'}
+    ]
+  },
+  {
+    code:'A0015', title:'情侣diy宠物相机相框狗狗猫咪纪念品 磨砂纸板相框 纪念礼品diy相册套装',
+    g:'g2', icon:CAM, skus:4, sales:'700+', range:'¥13.00 – ¥13.90',
+    freight:'2.42', freightAdd:'2.50', cost:'2.50', profit:'40.60', status:'off',
+    supplier:'金宇星手作一城', src:'1688', cat:null, sub:'销量 700+ · 起订 1',
+    rows:[
+      {code:'A0015-001', c:'#D8BF9A', n:'原木色', spec:'内框尺寸：原木色【纸盒装】外框尺寸：10寸', stock:'364',  price:13.00, cost:2.50, profit:40.60, m:38.2, s:'off'},
+      {code:'A0015-002', c:'#EDE7DC', n:'奶白色', spec:'内框尺寸：奶白色【纸盒装】外框尺寸：10寸', stock:'825',  price:13.00, cost:2.50, profit:40.60, m:38.2, s:'off'},
+      {code:'A0015-003', c:'#FFFFFF', n:'白色',   spec:'内框尺寸：白色【纸盒装】外框尺寸：10寸',   stock:'364',  price:13.90, cost:2.50, profit:40.60, m:35.9, s:'off'},
+      {code:'A0015-004', c:'#4A4A50', n:'黑色',   spec:'内框尺寸：黑色【纸盒装】外框尺寸：10寸',   stock:'482',  price:13.90, cost:2.50, profit:40.60, m:35.9, s:'off'}
+    ]
+  },
+  {
+    code:'A0014', title:'卡迪密布的棉帆布白帆布棉麻织撞色大熊猫软布艺包毛绒布偶',
+    g:'g4', icon:PAW, skus:3, sales:'40+', range:'¥3.10 – ¥7.80',
+    freight:'2.42', freightAdd:'2.00', cost:'2.00', profit:'24.40', status:'off',
+    supplier:'拾贝百货阁', src:'1688', cat:null, sub:'销量 40+ · 起订 1',
+    rows:[
+      {code:'A0014-001', c:'#C9C4BC', n:'奶白', spec:'高 20cm', stock:'5200', price:3.10, cost:2.00, profit:24.40, m:36.1, s:'off'},
+      {code:'A0014-002', c:'#8E8A82', n:'浅灰', spec:'高 25cm', stock:'5095', price:5.80, cost:2.00, profit:27.00, m:34.6, s:'off'},
+      {code:'A0014-003', c:'#44403C', n:'深灰', spec:'高 30cm', stock:'4949', price:7.80, cost:2.00, profit:29.60, m:35.4, s:'off'}
+    ]
+  },
+  {
+    code:'A0013', title:'宠物自动喂食器智能定时投食机猫咪狗狗定量喂食器大容量',
+    g:'g3', icon:CAM, skus:3, sales:'2.6k+', range:'¥45.00 – ¥62.00',
+    freight:'3.80', freightAdd:'6.00', cost:'2.28', profit:'0.00', status:'off',
+    supplier:'深圳沃宠科技', src:'1688', cat:null, sub:'销量 2.6k+ · 起订 2',
+    rows:[
+      {code:'A0013-001', c:'#F2F2F4', n:'珍珠白', spec:'珍珠白 · 2L', stock:'1204', price:45.00, cost:2.28, profit:8.40, m:18.6, s:'on'},
+      {code:'A0013-002', c:'#F2F2F4', n:'珍珠白', spec:'珍珠白 · 4L', stock:'862',  price:56.00, cost:2.28, profit:10.10, m:18.0, s:'on'},
+      {code:'A0013-003', c:'#3A3A3E', n:'磨砂黑', spec:'磨砂黑 · 4L', stock:'540',  price:62.00, cost:2.28, profit:11.20, m:18.1, s:'off'}
+    ]
+  },
+  {
+    code:'A0012', title:'实木猫爬架剑麻猫树多层猫窝猫抓板一体式猫咪玩具',
+    g:'g2', icon:PAW, skus:2, sales:'430+', range:'¥88.00 – ¥128.00',
+    freight:'6.50', freightAdd:'12.00', cost:'17.60', profit:'0.00', status:'off',
+    supplier:'森木家居工厂', src:'1688', cat:null, sub:'销量 430+ · 起订 1',
+    rows:[
+      {code:'A0012-001', c:'#C9A87C', n:'原木色', spec:'原木色 · 三层 40cm', stock:'268', price:88.00,  cost:17.60, profit:21.50, m:24.4, s:'off'},
+      {code:'A0012-002', c:'#8C6A46', n:'胡桃色', spec:'胡桃色 · 四层 52cm', stock:'142', price:128.00, cost:17.60, profit:29.80, m:23.3, s:'off'}
+    ]
+  },
+  {
+    code:'A0011', title:'便携折叠宠物推车轻便可分离宠物手推车猫咪外出手推车',
+    g:'g5', icon:PAW, skus:2, sales:'180+', range:'¥156.00 – ¥168.00',
+    freight:'9.20', freightAdd:'18.00', cost:'31.20', profit:'0.00', status:'off',
+    supplier:'优行户外用品', src:'1688', cat:null, sub:'销量 180+ · 起订 1',
+    rows:[
+      {code:'A0011-001', c:'#8E8E96', n:'高级灰', spec:'高级灰 · 标准版', stock:'96',  price:156.00, cost:31.20, profit:34.60, m:22.2, s:'off'},
+      {code:'A0011-002', c:'#EDE7DC', n:'米白色', spec:'米白色 · 加大版', stock:'54',  price:168.00, cost:31.20, profit:37.40, m:22.3, s:'off'}
+    ]
+  },
+  {
+    code:'A0010', title:'宠物冰垫夏季降温凝胶凉席垫猫咪狗狗散热垫免注水',
+    g:'g3', icon:CAM, skus:3, sales:'9.8k+', range:'¥6.80 – ¥12.50',
+    freight:'0.80', freightAdd:'1.50', cost:'0.34', profit:'0.00', status:'off',
+    supplier:'凉爽一夏家纺', src:'1688', cat:null, sub:'销量 9.8k+ · 起订 10',
+    rows:[
+      {code:'A0010-001', c:'#BEE3F8', n:'天蓝', spec:'S 号 30×20cm', stock:'18420', price:6.80,  cost:0.34, profit:3.10, m:28.2, s:'on'},
+      {code:'A0010-002', c:'#A8D8C0', n:'薄荷', spec:'M 号 45×30cm', stock:'12680', price:9.60,  cost:0.34, profit:4.20, m:27.6, s:'on'},
+      {code:'A0010-003', c:'#F4C7C3', n:'蜜桃', spec:'L 号 60×40cm', stock:'7320',  price:12.50, cost:0.34, profit:5.30, m:26.4, s:'off'}
+    ]
+  },
+  {
+    code:'A0009', title:'宠物除臭消毒喷雾生物酶地板去味剂猫狗尿味清洁剂',
+    g:'g5', icon:CAM, skus:2, sales:'5.1k+', range:'¥9.90 – ¥15.60',
+    freight:'1.20', freightAdd:'2.00', cost:'0.06', profit:'0.00', status:'off',
+    supplier:'净安日化', src:'1688', cat:null, sub:'销量 5.1k+ · 起订 5',
+    rows:[
+      {code:'A0009-001', c:'#CFE8D5', n:'草本绿', spec:'500ml 补充装', stock:'9680', price:9.90,  cost:0.06, profit:4.50, m:28.4, s:'on'},
+      {code:'A0009-002', c:'#4A6E9E', n:'深海蓝', spec:'1000ml 家庭装', stock:'5240', price:15.60, cost:0.06, profit:7.10, m:28.6, s:'off'}
+    ]
+  }
+];
+
+/* — 海外选品 — */
+const OVERSEA = [
+  {p:'Amazon', t:'Pet Dog Car Seat Booster with Safety Belt, Waterproof PU Leather', site:'US', price:'$32.99', rate:'4.6', rev:'1,204', mo:'2.1k', landed:'¥96.40', suggest:'¥299.00', gp:'42.8%', s:'done'},
+  {p:'Amazon', t:'Dog Safety Belt Harness Adjustable Pet Car Restraint Clip',           site:'US', price:'$18.50', rate:'4.5', rev:'863',   mo:'3.4k', landed:'¥54.20', suggest:'¥169.00', gp:'45.1%', s:'done'},
+  {p:'eBay',   t:'Portable Pet Travel Carrier Bag Airline Approved Soft Sided',        site:'US', price:'$24.99', rate:'4.7', rev:'512',   mo:'980',  landed:'¥72.80', suggest:'¥229.00', gp:'40.2%', s:'done'},
+  {p:'Temu',   t:'Plush Panda Stuffed Animal Soft Cotton Linen Fabric Doll 30cm',      site:'US', price:'$9.99',  rate:'4.4', rev:'2,341', mo:'8.7k', landed:'₹—',    suggest:'¥79.00',  gp:'28.6%', s:'wait'},
+  {p:'Amazon', t:'DIY Couple Photo Frame Frosted Cardboard Album Gift Set 10 inch',    site:'DE', price:'€14.90', rate:'4.6', rev:'337',   mo:'540',  landed:'¥68.10', suggest:'¥199.00', gp:'31.4%', s:'done'}
+];
+
+/* — 导入任务 — */
+const TASKS = [
+  [15,3,3,0,'2026/9/12 18:42:49','done'], [14,10,10,0,'2026/9/12 18:01:32','done'],
+  [13,3,0,0,'2026/9/12 17:51:05','wait'],  [12,3,0,4,'2026/9/12 17:42:13','part'],
+  [11,1,1,0,'2026/9/12 16:42:06','done'],  [10,1,1,0,'2026/9/12 14:03:08','done'],
+  [9,2,2,0,'2026/9/12 13:55:23','done'],   [8,3,3,0,'2026/9/12 13:36:27','done'],
+  [7,1,0,1,'2026/9/12 07:53:15','part'],   [6,1,0,1,'2026/9/12 07:03:17','part']
+];
+
+/* — 规则 — */
+const COST_RULES = [
+  ['运费加价','固定金额','–','5.00 元'],       ['平台佣金','百分比','到手价','0.60%'],
+  ['运费宝','固定金额','–','0.30 元'],         ['预计退货损失','系统公式','–','0.00 元'],
+  ['广告预算','百分比','到手价','0.00%'],      ['企业税负','百分比','到手价','0.00%']
+];
+const PROMO_RULES = [
+  ['店铺优惠','固定金额','–','8.00 元'], ['商家优惠','固定金额','–','1.00 元'], ['好评返现','固定金额','–','0.00 元']
+];
+
+/* — 备份 — */
+const BACKUPS = [
+  ['backup-20260913-010018.zip','52.21 MB','2026/9/13 01:00:24'],
+  ['backup-20260912-153600.zip','12.62 MB','2026/9/12 15:36:02'],
+  ['backup-20260909-035625.zip','0.00 MB','2026/9/9 03:56:25']
+];
+
+/* — 详情 · 基本信息 — */
+const KV_A = [
+  ['标签文案',  {html:'<input class="field" value="亚马逊遛车载包外出安全座椅宠物汽车座椅狗狗防脏车载宠物包">'}],
+  ['原始标题',  {html:'<div class="static" style="color:var(--label-2)">亚马逊遛车载包外出安全座椅宠物汽车座椅狗狗防脏车载宠物包</div>'}],
+  ['描述文案',  {html:'<input class="field" placeholder="点击编辑描述文案">'}],
+  ['分类',      {html:'<select class="field"><option>未分类</option><option>宠物出行</option><option>家居百货</option></select>'}],
+  ['状态',      {html:'<select class="field"><option>未上架</option><option>已上架</option></select>'}],
+  ['SKU 数',    {html:'<div class="static num">13 <span style="color:var(--label-3);font-size:11.5px">（已上架 1）</span></div>'}],
+  ['运费',      {html:'<input class="field num" value="2.42">'}],
+  ['重量',      {html:'<input class="field num" placeholder="未填写">'}],
+  ['备注',      {html:'<input class="field" placeholder="点击编辑备注">'}],
+  ['原始属性',  {html:'<div class="attr"><span class="tag">图案：绿色</span><span class="tag">硬度：中软</span><span class="tag">材质：牛津布</span></div>'}]
+];
+const KV_B = [
+  ['供应商',     {html:'<input class="field" value="和趣人家">'}],
+  ['销量',       {html:'<div class="static num">1.0万+</div>'}],
+  ['货源价区间', {html:'<div class="static num">¥26.91 – ¥29.50</div>'}],
+  ['起订量',     {html:'<div class="static num">1</div>'}],
+  ['1688 链接',  {html:'<div class="static"><a href="#" onclick="return false">https://detail.1688.com/offer/705208986413.html</a></div>'}]
+];
+
+/* ══════════════════════════════════════════════════════════════
+   RENDER · 商品库表格
+   ══════════════════════════════════════════════════════════════ */
+const LIB_HEAD = `
+<colgroup>
+  <col style="width:34px"><col style="width:52px"><col style="width:98px"><col style="width:184px">
+  <col style="width:88px"><col style="width:84px"><col style="width:112px"><col style="width:64px">
+  <col style="width:152px"><col style="width:66px"><col style="width:66px"><col style="width:80px">
+  <col style="width:78px"><col style="width:82px"><col style="width:78px"><col style="width:70px">
+  <col style="width:80px"><col style="width:80px"><col style="width:74px"><col style="width:88px">
+</colgroup>
+<thead><tr>
+  <th class="stick colsel" style="left:0"><input class="cb" type="checkbox" id="checkAll"></th>
+  <th class="stick" style="left:34px">图片</th>
+  <th class="stick last" style="left:86px">货号</th>
+  <th>商品标题</th>
+  <th>分类</th>
+  <th>状态</th>
+  <th>供应商</th>
+  <th>来源</th>
+  <th class="grp">SKU / 规格</th>
+  <th class="right">库存</th>
+  <th class="right">销量</th>
+  <th class="right grp">货源价</th>
+  <th class="right">运费</th>
+  <th class="right acc">定价
+    <svg width="10" height="10" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" style="vertical-align:-1px;opacity:.55"><path d="M4 20h4L20 8l-4-4L4 16v4z"/></svg>
+  </th>
+  <th class="right">到手价</th>
+  <th class="right">优惠</th>
+  <th class="right grp calc"><span>总成本</span></th>
+  <th class="right calc"><span>利润</span></th>
+  <th class="right calc"><span>利润率</span></th>
+  <th class="right">操作</th>
+</tr></thead>`;
+
+function libRows(){
+  let out = '';
+  PRODUCTS.forEach((p, pi) => {
+    const gid = 'g' + pi;
+    out += `
+    <tr class="head" data-g="${gid}">
+      <td class="stick colsel" style="left:0"><input class="cb row-cb" type="checkbox"></td>
+      <td class="stick" style="left:34px"><div class="thumb ${p.g}">${p.icon}</div></td>
+      <td class="stick last" style="left:86px">
+        <div class="cellwrap">
+          <button class="caret-btn" data-toggle="${gid}">
+            <svg width="11" height="11" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 1.5L7 5l-3.5 3.5"/></svg>
+          </button>
+          <span class="tag mono">${p.code}</span>
+        </div>
+      </td>
+      <td><span class="line2">${p.title}</span></td>
+      <td><button class="popup plain" style="color:${p.cat?'var(--label-2)':'var(--label-4)'}">${p.cat||'未分类'}
+        <svg class="caret" width="9" height="9" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1.5 3.5L5 7l3.5-3.5"/></svg></button></td>
+      <td>${st(p.status)}</td>
+      <td><span class="line1" style="font-size:12.5px">${p.supplier}</span></td>
+      <td><span class="tag mono">${p.src}</span></td>
+      <td class="grp"><div class="stack">
+        <span class="line1 num" style="font-size:12px;color:var(--label-2)">共 <b style="color:var(--label)">${p.skus}</b> 个规格</span>
+        <span class="line1 num" style="font-size:11.5px;color:var(--label-3)">${p.range}</span>
+      </div></td>
+      <td class="right mute">—</td>
+      <td class="right num">${p.sales}</td>
+      <td class="right grp num" style="font-size:11.5px">${p.range.split(' – ')[0]}<span style="color:var(--label-4)"> 起</span></td>
+      <td class="right num c-freight">${p.freight} <span style="color:var(--label-4)">+${p.freightAdd}</span></td>
+      <td class="right acc"><span class="blank">未定价</span></td>
+      <td class="right num strong c-landed">−${money(9)}</td>
+      <td class="right"><span class="blank-dash"></span></td>
+      <td class="right num calc c-cost">${money(p.cost)}</td>
+      <td class="right num calc strong ${profitCls(p.profit)}">${money(p.profit)}</td>
+      <td class="right calc"><span class="pill gray no-dot">未计算</span></td>
+      <td><div class="row-act">
+        <button class="txt" data-open="detail">详情</button>
+        <button class="del" title="删除">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>
+        </button>
+      </div></td>
+    </tr>`;
+
+    p.rows.forEach((r, ri) => {
+      const last = ri === p.rows.length - 1 ? ' grp-end' : '';
+      out += `
+      <tr class="child${last}" data-p="${gid}" hidden>
+        <td class="stick colsel" style="left:0"><input class="cb row-cb" type="checkbox"></td>
+        <td class="stick" style="left:34px"><div class="thumb sm ${p.g}">${p.icon}</div></td>
+        <td class="stick last" style="left:86px"><span class="tag mono">${r.code}</span></td>
+        <td><div class="cellwrap"><span class="dot" style="background:${r.c}"></span>
+          <span class="line1" style="color:var(--label-2)">${r.n}</span></div></td>
+        <td class="mute" style="font-size:11.5px">继承</td>
+        <td>${st(r.s)}</td>
+        <td colspan="2" class="mute">—</td>
+        <td class="grp"><span class="line1" style="color:var(--label-2);font-size:12px">${r.spec}</span></td>
+        <td class="right num mute">${r.stock}</td>
+        <td class="right mute">—</td>
+        <td class="right num grp">${money(r.price)}</td>
+        <td class="right num c-freight">${p.freight} <span style="color:var(--label-4)">+${p.freightAdd}</span></td>
+        <td class="right acc"><span class="blank">未定价</span></td>
+        <td class="right num strong c-landed">−${money(9)}</td>
+        <td class="right"><span class="blank-dash"></span></td>
+        <td class="right num calc c-cost">${money(r.cost)}</td>
+        <td class="right num calc strong ${profitCls(r.profit)}">${money(r.profit)}</td>
+        <td class="right calc"><span class="pill green no-dot">${r.m.toFixed(1)}%</span></td>
+        <td class="right mute">—</td>
+      </tr>`;
+    });
+
+    if (pi < PRODUCTS.length - 1) {
+      out += `<tr class="ghost"><td colspan="20"></td></tr>`;
+    }
+  });
+  return out;
+}
+document.getElementById('wrap-lib').innerHTML =
+  `<table class="tbl" style="width:1710px">${LIB_HEAD}<tbody>${libRows()}</tbody></table>`;
+
+/* ══════════════════════════════════════════════════════════════
+   RENDER · 海外选品库
+   ══════════════════════════════════════════════════════════════ */
+document.getElementById('wrap-oversea').innerHTML = `
+<table class="tbl auto">
+  <colgroup><col style="width:64px"><col style="width:88px"><col><col style="width:70px">
+  <col style="width:90px"><col style="width:74px"><col style="width:90px"><col style="width:76px">
+  <col style="width:112px"><col style="width:100px"><col style="width:94px"><col style="width:130px"></colgroup>
+  <thead><tr>
+    <th style="padding-left:18px">图片</th><th>平台</th><th>商品标题</th><th class="c">站点</th>
+    <th class="right">售价</th><th class="right">评分</th><th class="right">评论数</th><th class="right">月销</th>
+    <th class="right grp">预估到手成本</th><th class="right acc">建议售价</th>
+    <th class="right calc"><span>预估毛利率</span></th><th class="right">操作</th>
+  </tr></thead>
+  <tbody>${OVERSEA.map((o,i)=>`
+  <tr style="--row:var(--bg-card)">
+    <td style="padding-left:18px"><div class="thumb sm ${['g1','g3','g5','g4','g2'][i%5]}">${i===3?PAW:CAM}</div></td>
+    <td><span class="tag" style="background:${{'Amazon':'rgba(255,149,0,.15)','eBay':'rgba(0,122,255,.12)','Temu':'rgba(255,45,85,.12)'}[o.p]};color:${{'Amazon':'var(--orange-ink)','eBay':'var(--accent)','Temu':'var(--pink-ink)'}[o.p]}">${o.p}</span></td>
+    <td><span class="line1">${o.t}</span></td>
+    <td class="center"><span class="tag mono">${o.site}</span></td>
+    <td class="right num strong">${o.price}</td>
+    <td class="right num"><span style="color:${parseFloat(o.rate)>=4.5?'var(--green-ink)':'var(--label-2)'}">★ ${o.rate}</span></td>
+    <td class="right num mute">${o.rev}</td>
+    <td class="right num mute">${o.mo}</td>
+    <td class="right num grp">${o.landed}</td>
+    <td class="right num acc strong">${o.suggest}</td>
+    <td class="right num calc"><span class="pill ${parseFloat(o.gp)>=40?'green':parseFloat(o.gp)>=30?'orange':'gray'} no-dot">${o.gp}</span></td>
+    <td><div class="row-act"><button class="txt">导入</button><button class="del"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div></td>
+  </tr>`).join('')}</tbody>
+</table>`;
+
+/* ══════════════════════════════════════════════════════════════
+   RENDER · 导入任务
+   ══════════════════════════════════════════════════════════════ */
+document.getElementById('wrap-tasks').innerHTML = `
+<table class="tbl auto">
+  <colgroup><col style="width:76px"><col style="width:130px"><col style="width:80px">
+  <col style="width:80px"><col style="width:80px"><col></colgroup>
+  <thead><tr>
+    <th style="padding-left:18px">任务</th><th>状态</th><th class="right">总数</th>
+    <th class="right">成功</th><th class="right">失败</th><th>创建时间</th>
+  </tr></thead>
+  <tbody>${TASKS.map(t=>`
+  <tr style="--row:var(--bg-card)">
+    <td style="padding-left:18px"><span class="tag mono" style="font-size:11.5px">#${t[0]}</span></td>
+    <td>${st(t[5])}</td>
+    <td class="right num">${t[1]}</td>
+    <td class="right num" style="color:var(--green-ink);font-weight:500">${t[2]}</td>
+    <td class="right num" style="color:${t[3]>0?'var(--red-ink)':'var(--label-4)'};font-weight:${t[3]>0?'500':'400'}">${t[3]}</td>
+    <td class="num mute" style="font-size:12px">${t[4]}</td>
+  </tr>`).join('')}</tbody>
+</table>`;
+
+/* ══════════════════════════════════════════════════════════════
+   RENDER · 规则 / 备份
+   ══════════════════════════════════════════════════════════════ */
+const ruleTable = (title, rows) => `
+<table class="tbl">
+  <colgroup><col style="width:30%"><col style="width:12%"><col style="width:10%"><col style="width:14%"><col style="width:8%"><col style="width:12%"></colgroup>
+  <thead><tr>
+    <th style="padding-left:18px">名称</th><th>类型</th><th>基准</th>
+    <th class="right">${title}</th><th class="c">应用</th><th class="right">操作</th>
+  </tr></thead>
+  <tbody>${rows.map(r=>`
+  <tr style="--row:var(--bg-card)">
+    <td style="padding-left:18px;font-weight:500">${r[0]}</td>
+    <td><span class="tag">${r[1]}</span></td>
+    <td class="mute" style="font-size:12px">${r[2]}</td>
+    <td class="right num strong">${r[3]}</td>
+    <td class="colsel"><div class="sw" role="switch" aria-checked="${r[0].includes('税负')||r[0].includes('好评')?'false':'true'}" tabindex="0"></div></td>
+    <td><div class="row-act"><button class="txt" style="color:var(--red);background:var(--red-soft)">删除</button></div></td>
+  </tr>`).join('')}</tbody>
+</table>`;
+
+document.getElementById('wrap-rules').innerHTML =
+  `<div class="sect-t" style="padding:14px 18px 0">成本准则 · ${COST_RULES.length}</div>` +
+  ruleTable('成本值', COST_RULES) +
+  `<div class="sect-t" style="padding:20px 18px 0">优惠准则 · ${PROMO_RULES.length}</div>` +
+  ruleTable('优惠值', PROMO_RULES);
+
+document.getElementById('wrap-cost').innerHTML  = ruleTable('成本值', COST_RULES);
+document.getElementById('wrap-promo').innerHTML = ruleTable('优惠值', PROMO_RULES);
+
+document.getElementById('wrap-backup').innerHTML = `
+<table class="tbl">
+  <colgroup><col style="width:46%"><col style="width:14%"><col style="width:26%"><col style="width:14%"></colgroup>
+  <thead><tr><th style="padding-left:18px">备份文件</th><th class="right">大小</th><th>创建时间</th><th class="right">操作</th></tr></thead>
+  <tbody>${BACKUPS.map(b=>`
+  <tr style="--row:var(--bg-card)">
+    <td style="padding-left:18px"><span class="tag mono" style="font-size:11.5px">${b[0]}</span></td>
+    <td class="right num strong">${b[1]}</td>
+    <td class="num mute" style="font-size:12px">${b[2]}</td>
+    <td><div class="row-act"><button class="txt">还原</button></div></td>
+  </tr>`).join('')}</tbody>
+</table>`;
+
+/* ══════════════════════════════════════════════════════════════
+      ══════════════════════════════════════════════════════════════ */
+
+document.getElementById('kvWrap').innerHTML = `
+  <div>
+    ${KV_A.map(([k,v])=>`<div class="kv-row"><div class="k">${k}</div><div class="v">${v.html}</div></div>`).join('')}
+  </div>
+  <div>
+    ${KV_B.map(([k,v])=>`<div class="kv-row"><div class="k">${k}</div><div class="v">${v.html}</div></div>`).join('')}
+    <div class="kv-row" style="border-bottom:0"></div>
+  </div>`;
+
+const SKU0 = PRODUCTS[0].rows;
+
+document.getElementById('wrap-sku').innerHTML = `
+<table class="tbl" style="min-width:1516px;width:100%">
+  <colgroup>
+    <col style="width:34px"><col style="width:96px"><col style="width:88px"><col style="width:60px">
+    <col style="width:250px"><col style="width:100px"><col style="width:88px"><col style="width:104px">
+    <col style="width:92px"><col style="width:88px"><col style="width:76px"><col style="width:88px">
+    <col style="width:88px"><col style="width:80px"><col style="width:88px"><col style="width:112px">
+  </colgroup>
+  <thead><tr>
+    <th class="stick colsel" style="left:0"><input class="cb" type="checkbox"></th>
+    <th class="stick last" style="left:34px">SKU</th>
+    <th class="c">上架</th><th class="c">规格图</th>
+    <th>规格（可编辑）</th><th class="right">库存（可编辑）</th>
+    <th class="right grp">货源价</th><th class="right">运费</th>
+    <th class="right acc">定价</th><th class="right">到手价</th>
+    <th class="right">优惠</th><th class="right calc"><span>总成本</span></th>
+    <th class="right calc"><span>利润</span></th><th class="right calc"><span>利润率</span></th>
+    <th class="right">建议价</th><th class="right">操作</th>
+  </tr></thead>
+  <tbody>${SKU0.map((r,i)=>`
+  <tr class="${i===8?'open':''}">
+    <td class="stick colsel" style="left:0"><input class="cb" type="checkbox" ${i===8?'checked':''}></td>
+    <td class="stick last" style="left:34px"><span class="tag mono">${r.code}</span></td>
+    <td class="colsel"><div class="sw" role="switch" aria-checked="${r.s==='on'}" tabindex="0"></div></td>
+    <td class="colsel"><div class="thumb sm ${['g1','g1','g4','g2','g3','g2','g1','g3','g2','g1','g2','g3','g4'][i]}">${PAW}</div></td>
+    <td><input class="cell-in" value="${r.spec}" style="padding-left:0"></td>
+    <td class="right"><input class="cell-in mono right" value="${r.stock}"></td>
+    <td class="right num grp">${money(r.price)}</td>
+    <td class="right num c-freight">2.42 <span style="color:var(--label-4)">+5.00</span></td>
+    <td class="right acc"><input class="cell-in right mono ph" value="未定价"></td>
+    <td class="right num strong c-landed">−${money(9)}</td>
+    <td class="right"><span class="blank-dash"></span></td>
+    <td class="right num calc c-cost">${money(r.cost)}</td>
+    <td class="right num calc strong ${profitCls(r.profit)}">${money(r.profit)}</td>
+    <td class="right calc"><span class="pill green no-dot">${r.m.toFixed(1)}%</span></td>
+    <td class="right num c-suggest">${money(r.profit*1.28)}</td>
+    <td><div class="row-act">
+      <button class="txt" data-adopt data-price="${money(r.profit*1.28)}" title="采纳建议价，填入本行定价">采纳</button>
+      <button class="del" title="删除此 SKU">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V5h6v2M6 7l1 13h10l1-13M10 11v5M14 11v5"/></svg>
+      </button>
+    </div></td>
+  </tr>`).join('')}</tbody>
+</table>`;
+
+document.getElementById('galMain').innerHTML =
+  Array.from({length:5},(_,i)=>`
+  <div class="cell">
+    <div class="img cover">${PAW}</div>
+    <span class="lb">主图 ${i+1}</span>
+  </div>`).join('');
+
+document.getElementById('galDetail').innerHTML =
+  Array.from({length:16},(_,i)=>`
+  <div class="cell">
+    <div class="img">${i%4===0?FRAME:CAM}</div>
+    <span class="lb">${String(i+1).padStart(2,'0')}</span>
+  </div>`).join('');
+
+/* ══════════════════════════════════════════════════════════════
+   INTERACTIONS
+   ══════════════════════════════════════════════════════════════ */
+// 视图切换
+const nav = document.getElementById('nav');
+function showView(name){
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'v-' + name));
+  const key = name === 'detail' ? 'library' : name;   // 详情页归属「国内商品库」
+  document.querySelectorAll('#nav button').forEach(b => b.classList.toggle('on', b.dataset.view === key));
+}
+nav.addEventListener('click', e => {
+  const b = e.target.closest('button[data-view]');
+  if (b) showView(b.dataset.view);
+});
+document.getElementById('backBtn').onclick = () => showView('library');
+document.addEventListener('click', e => {
+  const t = e.target.closest('[data-open="detail"]');
+  if (t) showView('detail');
+});
+
+// 展开 / 收起 SKU 分组
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-toggle]');
+  if (!b) return;
+  const gid = b.dataset.toggle;
+  const head = document.querySelector(`tr.head[data-g="${gid}"]`);
+  const open = head.classList.toggle('open');
+  document.querySelectorAll(`tr.child[data-p="${gid}"]`).forEach(r => r.hidden = !open);
+});
+
+// 选中统计
+const selCnt = document.getElementById('selCnt');
+function syncSel(){
+  const all = [...document.querySelectorAll('#wrap-lib .row-cb')];
+  const n = all.filter(c => c.checked).length;
+  const ca = document.getElementById('checkAll');
+  ca.checked = n > 0 && n === all.length;
+  ca.indeterminate = n > 0 && n < all.length;
+  selCnt.textContent = `已选 ${n}`;
+  selCnt.className = 'pill no-dot ' + (n ? 'blue' : 'gray');
+}
+document.getElementById('checkAll').addEventListener('change', e => {
+  document.querySelectorAll('#wrap-lib .row-cb').forEach(c => c.checked = e.target.checked);
+  syncSel();
+});
+document.getElementById('wrap-lib').addEventListener('change', e => {
+  if (e.target.classList.contains('row-cb')) syncSel();
+});
+document.getElementById('selAllBtn').onclick = () => {
+  document.querySelectorAll('#wrap-lib .row-cb').forEach(c => c.checked = true);
+  syncSel();
+};
+
+// 置顶
+document.getElementById('pinBtn').onclick = e => e.currentTarget.classList.toggle('on');
+
+// 采纳建议价 → 填入该行「定价」
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-adopt]');
+  if (!b) return;
+  const tr = b.closest('tr');
+  const cell = tr && tr.querySelector('td.acc .cell-in');
+  if (!cell) return;
+  cell.value = b.dataset.price;
+  cell.classList.remove('ph');
+  cell.classList.add('filled','pulse');
+  setTimeout(() => cell.classList.remove('pulse'), 1000);
+  const old = b.textContent;
+  b.textContent = '已采纳';
+  b.disabled = true;
+  setTimeout(() => { b.textContent = old; b.disabled = false; }, 1500);
+});
+
+// 外观切换
+document.getElementById('themeBtn').onclick = () => {
+  const r = document.documentElement;
+  r.dataset.theme = r.dataset.theme === 'dark' ? 'light' : 'dark';
+};
+
+// 开关（点击 + 键盘）
+document.addEventListener('click', e => {
+  const s = e.target.closest('.sw');
+  if (s) s.setAttribute('aria-checked', s.getAttribute('aria-checked') !== 'true');
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== ' ' && e.key !== 'Enter') return;
+  const s = e.target.closest?.('.sw');
+  if (s) { e.preventDefault(); s.setAttribute('aria-checked', s.getAttribute('aria-checked') !== 'true'); }
+});
+
+// 详情标签页
+const tabs = document.getElementById('detailTabs');
+const ink  = tabs.querySelector('.ink');
+function moveInk(){
+  const on = tabs.querySelector('button.on');
+  if (!on) return;
+  ink.style.left  = (on.offsetLeft + 6) + 'px';
+  ink.style.width = (on.offsetWidth - 12) + 'px';
+}
+tabs.addEventListener('click', e => {
+  const b = e.target.closest('button[data-tab]');
+  if (!b) return;
+  tabs.querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+  const key = b.dataset.tab;
+  document.querySelectorAll('[data-pane]').forEach(p => p.hidden = p.dataset.pane !== key);
+  moveInk();
+});
+window.addEventListener('load', moveInk);
+window.addEventListener('resize', moveInk);
+setTimeout(moveInk, 60);
+
+// 横向滚动时给冻结列加投影
+document.querySelectorAll('.tbl-wrap').forEach(w => {
+  const upd = () => w.classList.toggle('scrolled', w.scrollLeft > 4);
+  w.addEventListener('scroll', upd, {passive:true});
+  upd();
+});
+
+// 刷新任务
+document.getElementById('refreshTasks').onclick = e => {
+  const b = e.currentTarget;
+  b.style.opacity = '.5';
+  setTimeout(() => b.style.opacity = '', 420);
+};
+
+/* ══════════════════════════════════════════════════════════════
+   BOOT — 动态计数 + 深链接
+   ══════════════════════════════════════════════════════════════ */
+const totalSku = PRODUCTS.reduce((s,p) => s + p.skus, 0);
+document.querySelector('#nav button[data-view="library"] .cnt').textContent = PRODUCTS.length;
+const statPill = document.querySelector('.tool-row2 .pill.gray');
+if (statPill) statPill.textContent = `${PRODUCTS.length} 个商品 · ${totalSku} 个 SKU`;
+const pagerTop = document.querySelector('.pager b.num');
+if (pagerTop) pagerTop.textContent = PRODUCTS.length;
+
+// 支持 #detail / #settings / #ops / #oversea 直接打开；#detail:sku 可定位到指定标签页
+const [hView, hTab] = location.hash.replace('#','').split(':');
+if (['library','oversea','ops','settings','detail'].includes(hView)) {
+  showView(hView);
+  if (hView === 'detail' && hTab) {
+    const tb = tabs.querySelector(`button[data-tab="${hTab}"]`);
+    if (tb) tb.click();
+  }
+}
+
+syncSel();
+moveInk();
+</script>
+</body>
+</html>

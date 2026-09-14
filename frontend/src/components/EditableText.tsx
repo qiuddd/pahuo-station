@@ -49,7 +49,7 @@ export default function EditableText({ value, onSave, placeholder, style, ellips
       onClick={() => setEditing(true)}
       title={value ?? ''}
     >
-      {value || <span style={{ color: '#bbb' }}>{placeholder || '点击编辑'}</span>}
+      {value || <span style={{ color: 'var(--label-4)' }}>{placeholder || '点击编辑'}</span>}
     </span>
   )
 }

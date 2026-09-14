@@ -14,7 +14,7 @@ import {
 import type { Product, Sku } from '../api/types'
 import { SALE_STATUS_LABELS } from '../api/types'
 import StatusTag, { StockTag } from '../components/StatusTag'
-import { fmtMargin, marginColor } from '../utils/format'
+import { fmtMargin, marginColor, marginTone } from '../utils/format'
 import { useCurrency } from '../utils/currency'
 import ProductDetailDrawer from './ProductDetailDrawer'
 
@@ -146,13 +146,13 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
     key: `cost_${i}`,
     width: 72,
     align: 'right',
-    className: 'col-cost',
+    className: 'calc',
     render: (_: unknown, row: Row) => {
       const item = row.sku?.pricing.cost_items?.[i]
       return (
         <span className="num-cell price-hint">
           {item?.amount_cents != null ? fmt(item.amount_cents) : '-'}
-          {item?.overridden ? <Tag style={{ marginLeft: 2, fontSize: 10, lineHeight: '16px', padding: '0 3px' }}>覆</Tag> : null}
+          {item?.overridden ? <Tag color="purple" style={{ marginLeft: 3 }}>覆</Tag> : null}
         </span>
       )
     },
@@ -226,13 +226,13 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       onCell: rowSpanCell,
       render: (_: unknown, row: Row) => {
         const p = row.product
-        if (!p.main_image_url) return <div style={{ width: 52, height: 52, background: '#f5f5f5', borderRadius: 4, lineHeight: '52px', textAlign: 'center', fontSize: 11, color: '#bbb' }}>无图</div>
+        if (!p.main_image_url) return <div style={{ width: 40, height: 40, background: 'var(--fill-1)', borderRadius: 9, lineHeight: '40px', textAlign: 'center', fontSize: 11, color: 'var(--label-4)' }}>无图</div>
         return (
           <Image
             src={p.main_image_url}
-            width={52}
-            height={52}
-            style={{ objectFit: 'cover', borderRadius: 4 }}
+            width={40}
+            height={40}
+            style={{ objectFit: 'cover', borderRadius: 9 }}
             preview={false}
             onClick={() => setDrawerId(p.id)}
           />
@@ -248,7 +248,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       render: (v: string, row: Row) => {
         // 折叠提示行的按钮在「商品标题」列（货号列已固定，合并跨列会错位）
         if (row.moreRow) return null
-        return <a onClick={() => setDrawerId(row.product.id)} style={{ fontWeight: 600 }}>{v}</a>
+        return <a onClick={() => setDrawerId(row.product.id)} style={{ fontWeight: 600, fontFamily: 'var(--mono)', fontSize: 12 }}>{v}</a>
       },
     },
     {
@@ -281,7 +281,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         }
         // 外围表格只读；标题文案在详情抽屉编辑
         return (
-          <span style={{ color: row.product.work_title ? undefined : '#bbb' }}>
+          <span className="line2" style={{ color: row.product.work_title ? undefined : 'var(--label-4)' }}>
             {row.product.work_title || <i>未填写</i>}
           </span>
         )
@@ -335,13 +335,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
             />
             {summary && summary.total > 0 && (
               <Tooltip title="已上架款式/总款式（在详情抽屉「上架」列逐款设置）">
-                <div
-                  style={{
-                    fontSize: 11, lineHeight: '16px', marginTop: 1,
-                    color: summary.listed > 0 ? '#389e0d' : '#bbb',
-                    fontWeight: summary.listed > 0 ? 600 : 400,
-                  }}
-                >
+                <div className={`listed-summary${summary.listed > 0 ? ' on' : ''}`}>
                   已上架 {summary.listed}/{summary.total} 款
                 </div>
               </Tooltip>
@@ -381,6 +375,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       title: 'SKU / 规格',
       key: 'sku',
       width: 190,
+      className: 'group-start',
       render: (_: unknown, row: Row) => {
         if (!row.sku) return <Tag>无 SKU</Tag>
         // 规格图（本地落盘优先，无本地用源图），点击可放大
@@ -403,14 +398,14 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
                 />
               )}
               <div style={{ minWidth: 0 }}>
-                <div style={{ fontSize: 12, color: '#888' }}>{row.sku.internal_sku_code}</div>
+                <div style={{ fontSize: 11.5, color: 'var(--label-3)', fontFamily: 'var(--mono)' }}>{row.sku.internal_sku_code}</div>
                 {items.length ? (
                   <div style={{ lineHeight: '18px' }}>
                     {items.map((it, i) => (
                       <div key={i}>{it.name}：{it.value}</div>
                     ))}
                     {specArr.length > 4 && (
-                      <div style={{ color: '#999' }}>+{specArr.length - 4} 项…</div>
+                      <div style={{ color: 'var(--label-4)' }}>+{specArr.length - 4} 项…</div>
                     )}
                   </div>
                 ) : '-'}
@@ -436,10 +431,10 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         const t = row.product.sales_text
         return t ? (
           <Tooltip title={row.product.sales_count != null ? `约 ${row.product.sales_count.toLocaleString()} 件` : t}>
-            <span style={{ color: '#555' }}>{t}</span>
+            <span className="num-cell" style={{ color: 'var(--label-2)' }}>{t}</span>
           </Tooltip>
         ) : (
-          <span style={{ color: '#bbb' }}>无</span>
+          <span style={{ color: 'var(--label-4)' }}>无</span>
         )
       },
     },
@@ -448,7 +443,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'source_price',
       width: 80,
       align: 'right',
-      className: 'col-price group-start',
+      className: 'group-start',
       render: (_: unknown, row: Row) => (row.sku ? (
         <span className="num-cell price-source">{row.sku.source_unit_price_cents != null ? fmt(row.sku.source_unit_price_cents) : '-'}</span>
       ) : '-'),
@@ -458,7 +453,6 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'shipping',
       width: 100,
       align: 'right',
-      className: 'col-cost group-start',
       onCell: rowSpanCell,
       render: (_: unknown, row: Row) => {
         if (!row.isFirst) return null
@@ -470,7 +464,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           <Tooltip title={`源运费 ${src != null ? (src / 100).toFixed(2) : '?'} + 运费叠加 ${(addon / 100).toFixed(2)}；点「详情」可编辑源运费`}>
             <span className="num-cell price-ship">
               {src != null ? fmt(src) : '?'}
-              <span style={{ color: '#999' }}>+{(addon / 100).toFixed(2)}</span>
+              <span style={{ color: 'var(--label-4)' }}> +{(addon / 100).toFixed(2)}</span>
             </span>
           </Tooltip>
         )
@@ -481,13 +475,13 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'list_price',
       width: 100,
       align: 'right',
-      className: 'col-price',
+      className: 'acc',
       render: (_: unknown, row: Row) => (row.sku ? (
-        <span className="num-cell price-list">
-          {row.sku.list_price_cents != null ? fmt(row.sku.list_price_cents) : (
-            <span className="price-none">未定价</span>
-          )}
-        </span>
+        row.sku.list_price_cents != null ? (
+          <span className="num-cell price-list">{fmt(row.sku.list_price_cents)}</span>
+        ) : (
+          <span className="blank">未定价</span>
+        )
       ) : '-'),
     },
     {
@@ -495,7 +489,6 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'sale_price',
       width: 80,
       align: 'right',
-      className: 'col-price',
       render: (_: unknown, row: Row) => {
         const v = row.sku?.pricing.sale_price_cents
         return <span className="num-cell price-final">{v != null ? fmt(v) : '-'}</span>
@@ -506,10 +499,9 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'discount',
       width: 70,
       align: 'right',
-      className: 'col-hint group-start',
       render: (_: unknown, row: Row) => {
         const v = row.sku?.pricing.discount_total_cents
-        return <span className="num-cell price-hint">{v ? `-${fmt(v)}` : '-'}</span>
+        return <span className="num-cell price-hint">{v ? `-${fmt(v)}` : <span className="blank-dash" />}</span>
       },
     },
     {
@@ -521,15 +513,15 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         >
           <CaretRightOutlined
             rotate={costDetailOpen ? 90 : 0}
-            style={{ fontSize: 11, color: costDetailOpen ? '#d46808' : '#bbb', marginRight: 3 }}
+            style={{ fontSize: 11, color: costDetailOpen ? 'var(--red-ink)' : 'var(--label-4)', marginRight: 3 }}
           />
-          <span style={{ color: '#ad4e00' }}>总成本</span>
+          <span>总成本</span>
         </span>
       ),
       key: 'total_cost',
       width: 90,
       align: 'right',
-      className: 'col-cost',
+      className: 'calc group-start',
       render: (_: unknown, row: Row) => {
         const v = row.sku?.pricing.total_cost_cents
         return <span className="num-cell price-cost">{v != null ? fmt(v) : '-'}</span>
@@ -541,10 +533,10 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'profit',
       width: 80,
       align: 'right',
-      className: 'col-profit group-start',
+      className: 'calc',
       render: (_: unknown, row: Row) => {
         const v = row.sku?.pricing.profit_cents
-        return <span className="num-cell" style={{ color: marginColor(row.sku?.pricing.margin), fontWeight: 700 }}>{v != null ? fmt(v) : '-'}</span>
+        return <span className="num-cell price-profit" style={{ color: v != null ? marginColor(row.sku?.pricing.margin) : undefined }}>{v != null ? fmt(v) : '-'}</span>
       },
     },
     {
@@ -552,10 +544,13 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'margin',
       width: 75,
       align: 'right',
-      className: 'col-profit',
+      className: 'calc',
       render: (_: unknown, row: Row) => {
         const v = row.sku?.pricing.margin
-        return <span className="num-cell" style={{ color: marginColor(v), fontWeight: 700 }}>{fmtMargin(v)}</span>
+        // 无利润率（未计算）走中性短横，不占一个灰胶囊
+        return v == null
+          ? <span className="price-none">-</span>
+          : <span className={`mg-pill ${marginTone(v)}`}>{fmtMargin(v)}</span>
       },
     },
     {
@@ -563,18 +558,16 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'suggested',
       width: 85,
       align: 'right',
-      className: 'col-hint group-start',
       render: (_: unknown, row: Row) => {
         const v = row.sku?.pricing.recommended_min_list_price_cents
-        return <span className="num-cell price-hint">{v != null ? fmt(v) : '-'}</span>
+        return <span className="num-cell price-suggest">{v != null ? fmt(v) : '-'}</span>
       },
     },
     {
       title: '低于建议',
       key: 'below_min',
       width: 70,
-      className: 'col-hint',
-      render: (_: unknown, row: Row) => (row.sku?.pricing.below_min ? <Tag color="red">偏低</Tag> : null),
+      render: (_: unknown, row: Row) => (row.sku?.pricing.below_min ? <Tag className="pill-dot" color="red">偏低</Tag> : null),
     },
     {
       title: '操作',
@@ -698,7 +691,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
     <div>
       {/* 工具栏 + 批量操作栏：sticky 常驻顶部，滚表格时筛选/操作始终可用 */}
       <div className="lib-toolbar">
-      <Space wrap style={{ marginBottom: 8 }}>
+      <Space wrap style={{ marginBottom: 0 }}>
         <Input
           allowClear
           prefix={<SearchOutlined />}
@@ -808,7 +801,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
 
       {/* 批量操作栏 */}
       {selectedProductIds.length > 0 && (
-        <Space wrap style={{ marginBottom: 8, padding: '6px 12px', background: '#e6f4ff', borderRadius: 6 }}>
+        <div className="bulk-bar">
           <span>已选 <b>{selectedProductIds.length}</b> 个商品</span>
           <Button size="small" onClick={bulkSetCategory}>设置分类</Button>
           <Button size="small" onClick={bulkSetStatus}>设置状态</Button>
@@ -825,7 +818,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           <Button size="small" onClick={() => bulk('clear_overrides', {}, '已清除参数覆盖')}>清除覆盖</Button>
           <Button size="small" danger onClick={bulkDelete}>删除</Button>
           <Button size="small" type="text" onClick={() => setSelectedRowKeys([])}>取消选择</Button>
-        </Space>
+        </div>
       )}
       </div>
 
@@ -846,7 +839,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       />
 
       {/* 商品级分页：数据已在后端按商品分页，行级交由表格内部折叠，禁止 antd 按行切片 */}
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
+      <div className="pager">
         <Pagination
           current={pageNum}
           pageSize={PAGE_SIZE}

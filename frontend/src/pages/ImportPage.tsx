@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { App, Alert, Badge, Button, Card, Input, Progress, Space, Table, Tag, Tooltip } from 'antd'
+import { App, Alert, Button, Card, Input, Progress, Space, Table, Tag, Tooltip } from 'antd'
 import { CloudDownloadOutlined, ReloadOutlined, ThunderboltOutlined } from '@ant-design/icons'
 import {
   useCreateImportJob, useFirecrawlUsage, useImportJob, useImportJobs, useResumeJob, useRetryItem,
@@ -16,13 +16,14 @@ const ITEM_STATUS: Record<string, { color: string; text: string }> = {
   failed: { color: 'error', text: '失败' },
 }
 
-const JOB_STATUS: Record<string, { status: string; text: string }> = {
-  pending: { status: 'default', text: '等待中' },
-  running: { status: 'processing', text: '运行中' },
-  paused_for_human: { status: 'warning', text: '等待人工验证' },
-  completed: { status: 'success', text: '已完成' },
-  completed_with_errors: { status: 'warning', text: '部分失败' },
-  failed: { status: 'error', text: '失败' },
+/** 任务状态 → 状态胶囊（规范：灰=等待 / 蓝=进行中 / 橙=等人工 / 绿=完成 / 红=失败） */
+const JOB_STATUS: Record<string, { tone: string; text: string }> = {
+  pending: { tone: 'gray', text: '等待中' },
+  running: { tone: 'blue', text: '运行中' },
+  paused_for_human: { tone: 'orange', text: '等待人工验证' },
+  completed: { tone: 'green', text: '已完成' },
+  completed_with_errors: { tone: 'red', text: '部分失败' },
+  failed: { tone: 'red', text: '失败' },
 }
 
 export default function ImportPage() {
@@ -57,7 +58,7 @@ export default function ImportPage() {
     }
   }
 
-  const jobStatusConf = job ? JOB_STATUS[job.status] || { status: 'default', text: job.status } : null
+  const jobStatusConf = job ? JOB_STATUS[job.status] || { tone: 'gray', text: job.status } : null
   const isRunning = job?.status === 'running' || job?.status === 'pending'
   const needHuman = job?.status === 'paused_for_human'
 
@@ -97,7 +98,7 @@ export default function ImportPage() {
           >
             开始导入
           </Button>
-          <span style={{ color: '#888' }}>
+          <span style={{ color: 'var(--label-3)' }}>
             亚马逊 / eBay 优先 Firecrawl 云端采集（失败自动回退本地浏览器）；1688 走本地浏览器（失败可自动云端兜底），如遇人机验证会暂停等待。多条链接每条间隔 10 秒限速采集。
           </span>
         </Space>
@@ -108,7 +109,7 @@ export default function ImportPage() {
           title={`导入任务 #${job.id}`}
           extra={
             <Space>
-              <Badge status={jobStatusConf?.status as any} text={jobStatusConf?.text} />
+              <span className={`pill ${jobStatusConf?.tone}`}>{jobStatusConf?.text}</span>
               <Button size="small" icon={<ReloadOutlined />} onClick={() => refetchHistory()}>
                 刷新
               </Button>
@@ -179,7 +180,7 @@ export default function ImportPage() {
                 width: 120,
                 render: (v: string) => {
                   const c = ITEM_STATUS[v] || { color: 'default', text: v }
-                  return <Tag color={c.color}>{c.text}</Tag>
+                  return <Tag className="pill-dot" color={c.color}>{c.text}</Tag>
                 },
               },
               {
@@ -239,8 +240,8 @@ export default function ImportPage() {
               dataIndex: 'status',
               width: 110,
               render: (v: string) => {
-                const c = JOB_STATUS[v] || { status: 'default', text: v }
-                return <Badge status={c.status as any} text={c.text} />
+                const c = JOB_STATUS[v] || { tone: 'gray', text: v }
+                return <span className={`pill ${c.tone}`}>{c.text}</span>
               },
             },
             { title: '总数', dataIndex: 'total_count', width: 70, align: 'right' },

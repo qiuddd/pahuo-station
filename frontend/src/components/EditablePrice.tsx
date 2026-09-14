@@ -68,7 +68,7 @@ export default function EditablePrice({ cents, onSave, placeholder }: Props) {
   }
   return (
     <span className="editable-cell num-cell" onClick={() => setEditing(true)}>
-      {cents != null ? fmt(cents) : <span style={{ color: '#bbb' }}>{placeholder || '定价'}</span>}
+      {cents != null ? fmt(cents) : <span style={{ color: 'var(--label-4)' }}>{placeholder || '定价'}</span>}
     </span>
   )
 }

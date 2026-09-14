@@ -1,5 +1,4 @@
 import { HashRouter, Navigate, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
-import { Layout, Menu } from 'antd'
 import {
   AppstoreOutlined,
   CloudDownloadOutlined,
@@ -18,25 +17,53 @@ const MENU_ITEMS = [
   { key: '/settings', icon: <SettingOutlined />, label: '设置' },
 ]
 
+/** 品牌标识（四瓣花朵，与设计规范一致） */
+function BrandMark() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2"
+      strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="12" cy="12" r="2.5" />
+      <ellipse cx="12" cy="5.2" rx="2.6" ry="3.4" />
+      <ellipse cx="12" cy="18.8" rx="2.6" ry="3.4" />
+      <ellipse cx="5.2" cy="12" rx="3.4" ry="2.6" />
+      <ellipse cx="18.8" cy="12" rx="3.4" ry="2.6" />
+    </svg>
+  )
+}
+
 function AppInner() {
   const location = useLocation()
   const navigate = useNavigate()
+  // 商品库两个库都是「全出血」布局：工具栏/表头/分页贴边并冻结
+  const fullBleed = location.pathname === '/library' || location.pathname === '/overseas'
+
   return (
-    <Layout style={{ height: '100vh' }}>
-      <Layout.Header style={{ display: 'flex', alignItems: 'center', padding: '0 24px' }}>
-        <div style={{ color: '#fff', fontWeight: 700, fontSize: 16, marginRight: 32 }}>
-          爬货小站
+    <div className="app">
+      <header className="topbar">
+        <div className="brand">
+          <div className="logo"><BrandMark /></div>
+          <div>
+            <b>爬货小站</b>
+            <small>商品中台</small>
+          </div>
         </div>
-        <Menu
-          theme="dark"
-          mode="horizontal"
-          selectedKeys={[location.pathname]}
-          onClick={(e) => navigate(e.key)}
-          items={MENU_ITEMS}
-          style={{ flex: 1, minWidth: 0 }}
-        />
-      </Layout.Header>
-      <Layout.Content style={{ overflow: 'auto', padding: 12 }}>
+
+        <nav className="seg">
+          {MENU_ITEMS.map((item) => (
+            <button
+              key={item.key}
+              type="button"
+              className={location.pathname === item.key ? 'on' : ''}
+              onClick={() => navigate(item.key)}
+            >
+              {item.icon}
+              {item.label}
+            </button>
+          ))}
+        </nav>
+      </header>
+
+      <main className={fullBleed ? 'workspace tight' : 'workspace'}>
         <Routes>
           <Route path="/" element={<Navigate to="/library" replace />} />
           <Route path="/library" element={<ProductLibrary key="domestic" library="domestic" />} />
@@ -44,8 +71,8 @@ function AppInner() {
           <Route path="/import" element={<ImportPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
-      </Layout.Content>
-    </Layout>
+      </main>
+    </div>
   )
 }
 

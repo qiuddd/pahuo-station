@@ -1,0 +1,306 @@
+import type { ThemeConfig } from 'antd'
+
+/**
+ * antd 主题令牌 — 与 src/styles/tokens.css 成对维护。
+ *
+ * 为什么这里必须写字面色值：antd 的 token 会被它内部的色彩算法解析/派生
+ * （色阶、hover、disabled 等），传 `var(--x)` 会解析失败导致派生色算错。
+ * 因此 CSS 变量用于我们自己的样式，这里写字面值，两边改一处要一起改。
+ *
+ * 口径同规范：主色 #007AFF；背景分层 content/card；圆角 7/9/14；
+ * 控件高 28（对齐 .btn / .field）；表格与卡片的具体皮肤见 styles/antd.css。
+ */
+export const macosTheme: ThemeConfig = {
+  token: {
+    // 主色与语义色（antd 会据此派生 hover / active / 色阶）
+    colorPrimary: '#007AFF',
+    colorInfo: '#007AFF',
+    colorSuccess: '#34C759',
+    colorWarning: '#FF9500',
+    colorError: '#FF3B30',
+    colorLink: '#007AFF',
+    colorLinkHover: '#0060D1',
+
+    // 文字四级灰阶
+    colorText: '#1D1D1F',
+    colorTextSecondary: '#6E6E73',
+    colorTextTertiary: '#8E8E93',
+    colorTextQuaternary: '#AEAEB2',
+    colorTextPlaceholder: '#AEAEB2',
+    colorIcon: '#8E8E93',
+    colorIconHover: '#1D1D1F',
+
+    // 表面
+    colorBgLayout: '#F4F4F6',
+    colorBgContainer: '#FFFFFF',
+    colorBgElevated: '#FFFFFF',
+    colorFillQuaternary: 'rgba(120,120,128,.08)',
+    colorFillTertiary: 'rgba(120,120,128,.10)',
+    colorFillSecondary: 'rgba(120,120,128,.13)',
+    colorFill: 'rgba(120,120,128,.19)',
+
+    // 分隔线
+    colorBorder: 'rgba(60,60,67,.17)',
+    colorBorderSecondary: 'rgba(60,60,67,.10)',
+    colorSplit: 'rgba(60,60,67,.10)',
+
+    // 圆角 / 尺寸
+    borderRadius: 9,
+    borderRadiusXS: 5,
+    borderRadiusSM: 7,
+    borderRadiusLG: 14,
+    controlHeight: 28,
+    controlHeightSM: 24,
+    controlHeightLG: 34,
+    controlHeightXS: 20,
+    fontSize: 13,
+    fontSizeSM: 11.5,
+    fontSizeLG: 13.5,
+    fontSizeHeading4: 13.5,
+    fontSizeHeading5: 12.5,
+    lineHeight: 1.45,
+    fontFamily:
+      '-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif',
+
+    // 阴影：三层叠加而非单层黑影
+    boxShadow: '0 0 0 .5px rgba(0,0,0,.045),0 1px 2px rgba(0,0,0,.04),0 8px 24px -6px rgba(0,0,0,.07)',
+    boxShadowSecondary: '0 0 0 .5px rgba(0,0,0,.05),0 4px 12px -2px rgba(0,0,0,.10),0 14px 34px -10px rgba(0,0,0,.14)',
+    boxShadowTertiary: '0 .5px 1.5px rgba(0,0,0,.07),0 0 0 .5px rgba(0,0,0,.09)',
+
+    // 动效走 macOS 弹性曲线
+    motionDurationFast: '0.14s',
+    motionDurationMid: '0.2s',
+    motionDurationSlow: '0.26s',
+    motionEaseOut: 'cubic-bezier(.32,.72,0,1)',
+    motionEaseInOut: 'cubic-bezier(.32,.72,0,1)',
+
+    wireframe: false,
+  },
+  components: {
+    Layout: {
+      headerBg: 'transparent',
+      headerHeight: 52,
+      headerPadding: 0,
+      bodyBg: '#F4F4F6',
+    },
+    Card: {
+      borderRadiusLG: 14,
+      headerBg: 'transparent',
+      headerHeight: 46,
+      headerHeightSM: 44,
+      headerFontSize: 13.5,
+      headerFontSizeSM: 13.5,
+      headerPadding: 13,
+      headerPaddingSM: 13,
+      bodyPadding: 18,
+      bodyPaddingSM: 16,
+      paddingLG: 18,
+    },
+    Table: {
+      headerBg: 'transparent',
+      headerColor: '#8E8E93',
+      headerSplitColor: 'transparent',
+      headerBorderRadius: 0,
+      borderColor: 'rgba(60,60,67,.062)',
+      bodySortBg: 'transparent',
+      rowHoverBg: 'transparent',
+      rowSelectedBg: '#F3F7FE',
+      rowSelectedHoverBg: '#EDF4FE',
+      cellPaddingBlock: 6,
+      cellPaddingInline: 12,
+      cellPaddingBlockMD: 6,
+      cellPaddingInlineMD: 12,
+      cellPaddingBlockSM: 6,
+      cellPaddingInlineSM: 12,
+      cellFontSizeSM: 12.5,
+      cellFontSizeMD: 12.5,
+      footerBg: 'transparent',
+    },
+    Tabs: {
+      itemColor: '#6E6E73',
+      itemHoverColor: '#1D1D1F',
+      itemSelectedColor: '#007AFF',
+      inkBarColor: '#007AFF',
+      titleFontSize: 12.5,
+      titleFontSizeSM: 12.5,
+      horizontalItemPadding: '0 13px',
+      horizontalItemPaddingSM: '0 13px',
+      horizontalItemGutter: 2,
+      horizontalMargin: '0',
+      cardBg: 'transparent',
+    },
+    Drawer: {
+      paddingLG: 18,
+      footerPaddingBlock: 12,
+      footerPaddingInline: 18,
+    },
+    Modal: {
+      borderRadiusLG: 14,
+      padding: 18,
+      paddingContentHorizontalLG: 20,
+      titleFontSize: 14,
+      headerBg: 'transparent',
+      contentBg: '#FFFFFF',
+    },
+    Descriptions: {
+      labelBg: 'transparent',
+      titleColor: '#1D1D1F',
+      titleMarginBottom: 10,
+      itemPaddingBottom: 10,
+      itemPaddingEnd: 14,
+      contentColor: '#1D1D1F',
+      extraColor: '#6E6E73',
+    },
+    Switch: {
+      // 滑动开关 36×21，手柄 17px + 双层阴影（原型 .sw）；
+      // 轨道底色不在组件令牌范围内（antd 由别名令牌派生），在 styles/antd.css 里覆盖
+      trackHeight: 21,
+      trackMinWidth: 36,
+      trackPadding: 2,
+      handleSize: 17,
+      handleBg: '#FFFFFF',
+      handleShadow: '0 1px 3px rgba(0,0,0,.22),0 0 0 .5px rgba(0,0,0,.05)',
+      colorPrimary: '#007AFF',
+      colorPrimaryHover: '#0A84FF',
+      trackHeightSM: 16,
+      trackMinWidthSM: 28,
+      handleSizeSM: 12,
+    },
+    Slider: {
+      railBg: 'rgba(120,120,128,.20)',
+      railHoverBg: 'rgba(120,120,128,.28)',
+      trackBg: '#007AFF',
+      trackHoverBg: '#0060D1',
+      handleColor: '#FFFFFF',
+      handleActiveColor: '#FFFFFF',
+      handleSize: 14,
+      handleSizeHover: 16,
+      railSize: 4,
+      dotBorderColor: 'rgba(120,120,128,.22)',
+    },
+    Progress: {
+      defaultColor: '#007AFF',
+      remainingColor: 'rgba(120,120,128,.13)',
+      lineBorderRadius: 999,
+    },
+    Tag: {
+      defaultBg: 'rgba(120,120,128,.13)',
+      defaultColor: '#6E6E73',
+      borderRadiusSM: 999,
+    },
+    Pagination: {
+      itemBg: 'transparent',
+      itemSize: 26,
+      itemSizeSM: 24,
+      itemActiveBg: '#007AFF',
+      colorPrimary: '#007AFF',
+      colorPrimaryHover: '#0A84FF',
+      borderRadius: 6,
+      fontSize: 12,
+    },
+    Segmented: {
+      trackBg: 'rgba(120,120,128,.08)',
+      itemColor: '#6E6E73',
+      itemHoverColor: '#1D1D1F',
+      itemSelectedBg: '#FFFFFF',
+      itemSelectedColor: '#1D1D1F',
+      trackPadding: 2,
+      borderRadius: 6,
+      borderRadiusSM: 6,
+    },
+    Input: {
+      paddingBlock: 4,
+      paddingInline: 10,
+      activeShadow: '0 0 0 3.5px rgba(0,122,255,.12)',
+      errorActiveShadow: '0 0 0 3.5px rgba(255,59,48,.12)',
+      warningActiveShadow: '0 0 0 3.5px rgba(255,149,0,.12)',
+      hoverBorderColor: 'rgba(0,0,0,.22)',
+      activeBorderColor: '#007AFF',
+    },
+    InputNumber: {
+      handleBg: 'transparent',
+    },
+    Select: {
+      optionSelectedBg: 'rgba(0,122,255,.10)',
+      optionSelectedColor: '#007AFF',
+      optionSelectedFontWeight: 500,
+      optionPadding: '5px 10px',
+      optionHeight: 30,
+      optionFontSize: 12.5,
+      selectorBg: '#FFFFFF',
+      clearBg: 'transparent',
+    },
+    Form: {
+      itemMarginBottom: 16,
+      verticalLabelPadding: '0 0 5px',
+      labelColor: '#6E6E73',
+      labelFontSize: 12,
+      labelHeight: 20,
+      labelColonMarginInlineStart: 2,
+      labelColonMarginInlineEnd: 6,
+    },
+    Button: {
+      fontWeight: 500,
+      primaryShadow: '0 .5px 1.5px rgba(0,70,170,.35)',
+      defaultShadow: '0 .5px 1.5px rgba(0,0,0,.07)',
+      dangerShadow: '0 .5px 1.5px rgba(180,20,10,.25)',
+      paddingInline: 12,
+      paddingInlineSM: 9,
+      contentFontSize: 12.5,
+      contentFontSizeSM: 11.5,
+      defaultBg: '#FFFFFF',
+      defaultBorderColor: 'rgba(0,0,0,.09)',
+      defaultColor: '#1D1D1F',
+      textHoverBg: 'rgba(120,120,128,.08)',
+    },
+    Checkbox: {
+      borderRadiusSM: 4,
+      controlInteractiveSize: 14,
+    },
+    Radio: {
+      radioSize: 14,
+      dotSize: 5,
+      buttonPaddingInline: 12,
+    },
+    Menu: {
+      itemColor: '#6E6E73',
+      itemSelectedColor: '#1D1D1F',
+      itemHoverColor: '#1D1D1F',
+      horizontalItemSelectedColor: '#1D1D1F',
+      activeBarBorderWidth: 0,
+      itemBg: 'transparent',
+      horizontalItemBorderRadius: 6,
+    },
+    Alert: {
+      borderRadiusLG: 12,
+      defaultPadding: '9px 12px',
+      withDescriptionPadding: '14px 16px',
+      fontSize: 12.5,
+    },
+    Badge: {
+      textFontSize: 12,
+      textFontSizeSM: 12,
+      dotSize: 6,
+      indicatorHeight: 16,
+      indicatorHeightSM: 14,
+    },
+    Popover: {
+      borderRadiusLG: 12,
+      titleMinWidth: 120,
+    },
+    Tooltip: {
+      borderRadius: 8,
+      colorBgSpotlight: 'rgba(29,29,31,.92)',
+      fontSize: 12,
+      paddingSM: 7,
+    },
+    Message: {
+      contentBg: '#FFFFFF',
+      borderRadiusLG: 12,
+      contentPadding: '9px 14px',
+    },
+    Empty: {
+      colorTextDescription: '#8E8E93',
+    },
+  },
+}

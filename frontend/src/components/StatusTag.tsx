@@ -9,8 +9,13 @@ const STATUS_COLOR: Record<string, string> = {
   out_of_stock: 'volcano',
 }
 
+/** 状态胶囊（规范：高 21px / 圆角 999 / 左侧 5px 圆点 / 文字用同色系 -ink） */
 export default function StatusTag({ status }: { status: string }) {
-  return <Tag color={STATUS_COLOR[status] || 'default'}>{SALE_STATUS_LABELS[status] || status}</Tag>
+  return (
+    <Tag className="pill-dot" color={STATUS_COLOR[status] || 'default'}>
+      {SALE_STATUS_LABELS[status] || status}
+    </Tag>
+  )
 }
 
 export const STOCK_STATUS = {
@@ -22,9 +27,15 @@ export const STOCK_STATUS = {
 
 export function StockTag({ status, stock }: { status: string; stock: number | null }) {
   const conf = STOCK_STATUS[status as keyof typeof STOCK_STATUS] || STOCK_STATUS.unknown
+  const label = `${stock ?? '?'}${conf.text !== '有货' && stock !== null ? ` · ${conf.text}` : ''}`
+  // 有货 / 未知走中性文本：库存本身不是异常状态，铺满绿胶囊会让表格变成调色板；
+  // 只有低库存、缺货才用状态胶囊（规范：颜色归语义）
+  if (status !== 'low_stock' && status !== 'out_of_stock') {
+    return <span className={`num-cell stock-calm${stock == null ? ' is-unknown' : ''}`}>{label}</span>
+  }
   return (
-    <Tag color={conf.color}>
-      {stock ?? '?'} {conf.text !== '有货' && stock !== null ? `· ${conf.text}` : ''}
+    <Tag className="pill-dot" color={conf.color}>
+      {label}
     </Tag>
   )
 }

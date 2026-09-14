@@ -1,0 +1,91 @@
+/* ══════════════════════════════════════════════════════════════
+   设计令牌 — macOS 视觉规范（源自「设计规范ui原型/output/design-system.md」）
+   ══════════════════════════════════════════════════════════════
+   口径：底色归中性，颜色归语义。
+   语义色只出现在 胶囊标签 / 开关 / 图标 / 链接 / 关键指标数字 上，
+   绝不铺满单元格；列提示只用 4.8% 透明度的蒙版（--tint-*）。
+
+   注意：antd 组件主题令牌在 src/styles/theme.ts 中成对映射（antd 只接受字面
+   色值，不认 var()），两边改一处要一起改。深色令牌已就位（给 <html> 加
+   data-theme="dark" 即生效），当前未挂切换开关，以免新增功能。
+   ══════════════════════════════════════════════════════════════ */
+:root{
+  /* 主色 */
+  --accent:#007AFF; --accent-press:#0060D1;
+  --accent-soft:rgba(0,122,255,.12);
+
+  /* 语义色：每个色三档 base / ink(文字，达 AA) / soft(底色) */
+  --red:#FF3B30;    --red-ink:#C9271D;    --red-soft:rgba(255,59,48,.13);
+  --orange:#FF9500; --orange-ink:#A96500; --orange-soft:rgba(255,149,0,.15);
+  --yellow:#FFCC00; --yellow-ink:#8A6D00; --yellow-soft:rgba(255,204,0,.18);
+  --green:#34C759;  --green-ink:#1B8A3C;  --green-soft:rgba(52,199,89,.14);
+  --teal:#30B0C7;   --teal-ink:#1D7C8E;   --teal-soft:rgba(48,176,199,.14);
+  --indigo:#5856D6; --indigo-ink:#3F3DAD; --indigo-soft:rgba(88,86,214,.13);
+  --purple:#AF52DE; --purple-ink:#8B34B8; --purple-soft:rgba(175,82,222,.13);
+  --pink:#FF2D55;   --pink-ink:#C41B3E;   --pink-soft:rgba(255,45,85,.12);
+
+  /* 文字四级灰阶 */
+  --label:#1D1D1F; --label-2:#6E6E73; --label-3:#8E8E93; --label-4:#AEAEB2;
+
+  /* 表面 */
+  --bg-window:#DCDCE2;  --bg-content:#F4F4F6;  --bg-card:#FFFFFF;
+  --bg-card-sunk:#FAFAFB; --bg-chrome:rgba(255,255,255,.74);
+
+  /* 填充（控件的“无边框实底”档） */
+  --fill-1:rgba(120,120,128,.08);
+  --fill-2:rgba(120,120,128,.13);
+  --fill-3:rgba(120,120,128,.19);
+
+  /* 分隔 */
+  --sep:rgba(60,60,67,.10); --sep-soft:rgba(60,60,67,.062);
+  --sep-strong:rgba(60,60,67,.17); --hairline:rgba(0,0,0,.06);
+
+  /* 列蒙版：替代刺眼的大色块（系统计算列 / 需人工填写列） */
+  --tint-calc:rgba(120,120,128,.048);
+  --tint-calc-hi:rgba(120,120,128,.085);
+  --tint-acc:rgba(0,122,255,.048);
+  --tint-acc-hi:rgba(0,122,255,.085);
+
+  /* 行状态 */
+  --row:var(--bg-card); --row-hover:#FAFAFB; --row-pick:#F3F7FE; --row-child:#FCFCFD;
+
+  /* 圆角 */
+  --r-xs:5px; --r-sm:7px; --r-md:9px; --r-lg:14px; --r-pill:999px;
+
+  /* 阴影：macOS 特征是「0.5px 描边 + 小位移 + 大范围低透明度扩散」三层叠加 */
+  --sh-card:0 0 0 .5px rgba(0,0,0,.045),0 1px 2px rgba(0,0,0,.04),0 8px 24px -6px rgba(0,0,0,.07);
+  --sh-btn:0 .5px 1.5px rgba(0,0,0,.07),0 0 0 .5px rgba(0,0,0,.09);
+  --sh-inset:inset 0 1px 2px rgba(0,0,0,.035);
+
+  /* 动效 */
+  --ease:cubic-bezier(.32,.72,0,1); --t-fast:.14s var(--ease); --t:.24s var(--ease);
+
+  /* 字体：字号阶梯 11 / 11.5 / 12 / 12.5 / 13.5px */
+  --font:-apple-system,BlinkMacSystemFont,"SF Pro Text","Helvetica Neue","PingFang SC","Microsoft YaHei",sans-serif;
+  --mono:ui-monospace,"SF Mono","JetBrains Mono","Cascadia Mono",Menlo,Consolas,monospace;
+}
+
+/* 深色模式硬约束：所有层级文字亮度 ≥ L150，
+   层级差靠四档白灰拉开，而不是往黑色方向压暗 */
+[data-theme="dark"]{
+  --bg-window:#16161A; --bg-content:#1C1C1F; --bg-card:#242427;
+  --bg-card-sunk:#2A2A2E; --bg-chrome:rgba(36,36,40,.76);
+  --label:#FFFFFF; --label-2:#E8E8ED; --label-3:#C9C9D0; --label-4:#ADADB5;
+  /* 语义底色加深，否则胶囊在深色卡上发闷 */
+  --red-soft:rgba(255,80,70,.24);     --orange-soft:rgba(255,159,10,.24);
+  --green-soft:rgba(52,199,89,.24);   --teal-soft:rgba(48,176,199,.24);
+  --indigo-soft:rgba(88,86,214,.26);  --purple-soft:rgba(175,82,222,.24);
+  --pink-soft:rgba(255,45,85,.24);    --yellow-soft:rgba(255,204,0,.24);
+  --fill-1:rgba(255,255,255,.07); --fill-2:rgba(255,255,255,.11); --fill-3:rgba(255,255,255,.16);
+  --sep:rgba(255,255,255,.11); --sep-soft:rgba(255,255,255,.062);
+  --sep-strong:rgba(255,255,255,.18); --hairline:rgba(255,255,255,.07);
+  --tint-calc:rgba(255,255,255,.035); --tint-calc-hi:rgba(255,255,255,.07);
+  --tint-acc:rgba(10,132,255,.10); --tint-acc-hi:rgba(10,132,255,.16);
+  --row:var(--bg-card); --row-hover:#2B2B2F; --row-pick:#243040; --row-child:#212124;
+  --accent:#0A84FF; --accent-soft:rgba(10,132,255,.20);
+  --red-ink:#FF7A70; --orange-ink:#FFB84D; --green-ink:#66E08A; --teal-ink:#6ED6EA;
+  --indigo-ink:#A9A7F5; --purple-ink:#DA9BF5; --pink-ink:#FF7D95; --yellow-ink:#FFD84D;
+  --sh-card:0 0 0 .5px rgba(255,255,255,.055),0 1px 2px rgba(0,0,0,.4),0 10px 28px -8px rgba(0,0,0,.5);
+  --sh-btn:0 .5px 1.5px rgba(0,0,0,.35),0 0 0 .5px rgba(255,255,255,.10);
+  --sh-inset:inset 0 1px 2px rgba(0,0,0,.25);
+}

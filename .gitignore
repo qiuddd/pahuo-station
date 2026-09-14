@@ -16,3 +16,6 @@ data/
 *.log
 *.tmp
 .zcode/
+
+# 外部设计工具的临时工作目录（设计规范原型的 output/ 要入库）
+.workbuddy/
