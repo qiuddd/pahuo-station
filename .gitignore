@@ -12,6 +12,10 @@ frontend/tsconfig.tsbuildinfo
 # 运行数据（SQLite、图片、浏览器登录态、日志、备份）与密钥
 data/
 
+# 备份产物：备份目录可以在设置页自定义到项目根目录，绝不能入库（单个 50MB+）
+backup-*.zip
+pre-restore-*.zip
+
 # 日志与临时文件
 *.log
 *.tmp
