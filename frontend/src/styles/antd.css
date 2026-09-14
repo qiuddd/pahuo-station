@@ -1,224 +1,28 @@
 /* ══════════════════════════════════════════════════════════════
-   antd 组件皮肤 — macOS 视觉规范
+   antd 桥接层 — 把仍在使用的 antd 控件对齐到原型观感
    ══════════════════════════════════════════════════════════════
-   与 styles/theme.ts 分工：能用 antd 令牌表达的在 theme.ts（色、圆角、尺寸、
-   阴影、动效），表达不了的形状/层次在这里用 CSS 覆盖。
+   页面主体（卡片 / 表格 / 工具栏 / 标签页 / 键值网格 / 分页器）已按原型 DOM
+   手写，样式在 prototype.css；这里只处理还需要的 antd 组件：
+   输入类控件（Input / InputNumber / Select / Textarea）、Switch、Checkbox、
+   Radio、Slider、Modal、Drawer、Popconfirm、Tooltip、message、Empty、Progress、Alert。
 
-   为什么要 !important：antd 5 用 cssinjs 在运行时插入 <style>，插入位置不受
-   我们控制，属性优先级不可靠；表格皮肤是主线视觉，用 !important 保证生效
-   （与改造前的写法一致，保持项目风格）。
+   为什么加 !important：antd 5 用 cssinjs 在运行时插 <style>，插入位置不受控，
+   属性优先级不可靠（与改造前保持一致的写法）。
    ══════════════════════════════════════════════════════════════ */
 
-*{box-sizing:border-box}
+/* ── 布局链修复（★ 设置页不能滚动的根因） ──
+   antd 的 <App> 会多包一层 <div class="ant-app">，这层没有高度会让
+   .app 的 height:100% 断链、整页被内容撑高，而 body 是 overflow:hidden，
+   于是页面既不能滚、下半部分也永远看不到 */
+.ant-app{height:100%}
 
-body{
-  color:var(--label);
-  background:var(--bg-content);
-  -webkit-font-smoothing:antialiased;-moz-osx-font-smoothing:grayscale;
-}
+/* ── 图片预览遮罩：antd 默认悬浮时盖一层黑罩，鼠标划过图库会忽明忽暗 ──
+   原型里图片卡片没有遮罩（只有阴影变化），点开预览的能力保留 */
+.ant-image-mask{display:none!important}
+.ant-image-preview-wrap,.ant-image-preview-mask{z-index:1080}
 
-/* 等宽数字：所有数值列竖着能对齐 */
-.num,.num-cell,.ant-input-number-input,.ant-table-cell .num-cell{
-  font-variant-numeric:tabular-nums;font-feature-settings:"tnum" 1;
-}
-
-/* 滚动条：细、无轨道底 */
-::-webkit-scrollbar{width:11px;height:11px}
-::-webkit-scrollbar-track{background:transparent}
-::-webkit-scrollbar-thumb{
-  background:rgba(120,120,128,.32);border:3px solid transparent;
-  background-clip:content-box;border-radius:8px;
-}
-::-webkit-scrollbar-thumb:hover{background:rgba(120,120,128,.5);background-clip:content-box}
-::-webkit-scrollbar-corner{background:transparent}
-
-/* ══════════════════ 表格 ★ 本次重点 ══════════════════ */
-/* 数据表：无竖线、无斑马纹，只留 1px 发丝行线；底色归中性 */
-.dense-table .ant-table{
-  background:var(--bg-card);
-  border:0!important;
-  border-radius:0!important;
-  font-size:12.5px;
-}
-.dense-table .ant-table-container,
-.dense-table .ant-table-content{background:var(--bg-card)}
-
-/* 表头：毛玻璃 + 发丝底边，滚动时常驻（scroll.y 时 antd 已分离表头） */
-.dense-table .ant-table-thead > tr > th{
-  height:36px!important;
-  padding:0 12px!important;
-  font-size:11px!important;
-  font-weight:600!important;
-  color:var(--label-3)!important;
-  letter-spacing:.03em;
-  text-align:left;
-  white-space:nowrap;
-  background:var(--bg-chrome)!important;
-  backdrop-filter:saturate(180%) blur(20px);
-  -webkit-backdrop-filter:saturate(180%) blur(20px);
-  border-bottom:1px solid var(--sep)!important;
-  border-right:0!important;
-  vertical-align:middle;
-}
-/* 去掉 antd 自带的表头竖线（会与发丝线叠成双线） */
-.dense-table .ant-table-thead > tr > th::before{display:none!important}
-/* 数值列表头跟随 antd 的 align 右对齐（规范：表头与数据必须同侧对齐） */
-.dense-table .ant-table-thead > tr > th.ant-table-cell-align-right,
-.dense-table .ant-table-thead > tr > th.ant-table-column-has-sorters{white-space:nowrap}
-.dense-table .ant-table-thead .ant-table-column-sorters{justify-content:inherit}
-/* 列组标题（总成本/利润/利润率这类系统计算列）给一层蒙版底 */
-.dense-table .ant-table-thead > tr > th.calc{color:var(--label-2)!important}
-.dense-table .ant-table-thead > tr > th.acc{color:var(--accent)!important}
-.dense-table .ant-table-column-sorter{color:var(--label-4)}
-
-/* 表体：行状态由 <tr> 上的 --row 变量驱动，悬停 2.2% 浮起 */
-.dense-table .ant-table-tbody > tr{--row:var(--bg-card)}
-.dense-table .ant-table-tbody > tr:hover{--row:var(--row-hover)!important}
-.dense-table .ant-table-tbody > tr.ant-table-row-selected{--row:var(--row-pick)}
-.dense-table .ant-table-tbody > tr.ant-table-row-selected:hover{--row:var(--row-pick)}
-.dense-table .ant-table-tbody > tr > td{
-  /* 用 background-color 而非 background 简写：让列蒙版的 background-image 能叠加上来 */
-  background-color:var(--row)!important;
-  border-bottom:1px solid var(--sep-soft)!important;
-  border-right:0!important;
-  padding:6px 12px!important;
-  height:44px;
-  vertical-align:middle;
-  transition:background-color var(--t-fast);
-}
-/* 商品首行（父行）高一档，与子行拉开层次 */
-.dense-table .ant-table-tbody > tr.product-first-row > td{
-  height:56px;
-  border-bottom:1px solid var(--sep)!important;
-}
-.dense-table .ant-table-tbody > tr:first-child > td{border-top:0!important}
-.dense-table .ant-table-tbody > tr:last-child > td{border-bottom:0!important}
-/* 折叠提示行（展开其余 N 个规格）当分隔条用 */
-.dense-table .ant-table-tbody > tr.more-row > td{
-  height:30px;
-  background-color:var(--bg-card-sunk)!important;
-  border-bottom:1px solid var(--sep-soft)!important;
-}
-.dense-table .ant-table-placeholder > td{background-color:var(--bg-card)!important}
-.dense-table .ant-table-placeholder .ant-table-cell:hover{background-color:var(--bg-card)!important}
-
-/* 列组切分：只用极淡竖线，不用色块 */
-.dense-table .group-start,
-.dense-table .ant-table-cell.group-start{
-  border-left:1px solid var(--sep-soft)!important;
-}
-/* 列蒙版：系统计算列（成本/利润）= 冷灰 4.8%；需人工填写列（定价）= 主色 4.8% */
-.dense-table .ant-table-tbody > tr > td.calc{
-  background-image:linear-gradient(var(--tint-calc),var(--tint-calc));
-}
-.dense-table .ant-table-tbody > tr > td.acc{
-  background-image:linear-gradient(var(--tint-acc),var(--tint-acc));
-}
-.dense-table .ant-table-tbody > tr:hover > td.calc{
-  background-image:linear-gradient(var(--tint-calc-hi),var(--tint-calc-hi));
-}
-.dense-table .ant-table-tbody > tr:hover > td.acc{
-  background-image:linear-gradient(var(--tint-acc-hi),var(--tint-acc-hi));
-}
-
-/* 冻结列：必须自带不透明底，否则横向滚动时下层内容会透出来 */
-.dense-table .ant-table-cell-fix-left,
-.dense-table .ant-table-cell-fix-right{background-color:var(--row)!important}
-/* 冻结边界投影（antd 的 ping-left/right 时机已自动接管，这里调成规范里的 12px 渐变） */
-.dense-table .ant-table-cell-fix-left-last::after{
-  box-shadow:inset 10px 0 8px -8px rgba(0,0,0,.10)!important;
-}
-.dense-table .ant-table-cell-fix-right-first::after{
-  box-shadow:inset -10px 0 8px -8px rgba(0,0,0,.10)!important;
-}
-/* 勾选列：居中，且单元格不能用 flex（会让行高翻倍），靠 text-align */
-.dense-table .ant-table-selection-column{text-align:center}
-.dense-table .ant-table-tbody .ant-table-selection-column{vertical-align:middle}
-
-/* 冻结列的表头必须比同排普通表头高一层，并且自带不透明底色 ——
-   否则横向滚动时，DOM 靠后的普通表头会画在冻结表头上面，加上表头是 74% 半透明，
-   看起来就是「表头冻不住、下方内容从冻结列里透出来」（规范里的坑 #4） */
-.dense-table .ant-table-thead > tr > th.ant-table-cell-fix-left,
-.dense-table .ant-table-thead > tr > th.ant-table-cell-fix-right{
-  z-index:9;
-  background-color:var(--bg-card)!important;
-  background-image:linear-gradient(var(--bg-chrome),var(--bg-chrome))!important;
-}
-
-/* 表内小标签收紧一档，避免撑高行 */
-.dense-table .ant-tag{margin-inline-end:0;font-size:11.5px}
-.dense-table .ant-btn-sm{padding-inline:6px}
-.dense-table .ant-image{border-radius:var(--r-sm);overflow:hidden}
-
-/* ══════════════════ 卡片 ══════════════════ */
-.ant-card{
-  border-radius:var(--r-lg)!important;
-  border:0!important;
-  box-shadow:var(--sh-card);
-  background:var(--bg-card);
-}
-.ant-card + .ant-card{margin-top:0}
-.ant-card-head{
-  min-height:46px;
-  padding:0 18px!important;
-  border-bottom:1px solid var(--hairline)!important;
-  font-weight:600;
-}
-.ant-card-head-title{
-  font-size:13.5px!important;
-  font-weight:600;
-  letter-spacing:-.012em;
-  padding:12px 0!important;
-}
-.ant-card-extra{padding:12px 0!important}
-.ant-card-small > .ant-card-head{min-height:44px}
-.ant-card-small > .ant-card-head .ant-card-head-title{font-size:13.5px!important;padding:11px 0!important}
-.ant-card-body{padding:18px!important}
-.ant-card-small > .ant-card-body{padding:16px!important}
-/* 卡片内表格与卡片同宽同圆角，不留内衬 */
-.ant-card-body > .dense-table:only-child,
-.ant-card-body > .ant-table-wrapper:only-child .ant-table-container{border-radius:0}
-
-/* ══════════════════ 标签页（Safari 式下划线） ══════════════════ */
-.ant-tabs-top > .ant-tabs-nav::before{border-bottom:1px solid var(--hairline)!important}
-.ant-tabs .ant-tabs-tab{
-  font-weight:500;
-  color:var(--label-2);
-  transition:color var(--t-fast);
-}
-.ant-tabs .ant-tabs-tab:hover{color:var(--label)}
-.ant-tabs .ant-tabs-tab-active .ant-tabs-tab-btn{
-  color:var(--accent)!important;
-  font-weight:600;
-}
-.ant-tabs .ant-tabs-ink-bar{height:2px;border-radius:2px 2px 0 0}
-
-/* ══════════════════ 抽屉 / 弹窗 ══════════════════ */
-.ant-drawer-content{border-radius:0}
-.ant-drawer-header{
-  padding:12px 18px!important;
-  border-bottom:1px solid var(--hairline)!important;
-  background:var(--bg-chrome);
-  backdrop-filter:saturate(180%) blur(24px);
-  -webkit-backdrop-filter:saturate(180%) blur(24px);
-}
-.ant-drawer-title{font-size:13.5px!important;font-weight:600!important;letter-spacing:-.012em}
-.ant-drawer-body{padding:18px!important;background:var(--bg-content)}
-.ant-drawer-body .ant-table-wrapper{background:var(--bg-card);border-radius:var(--r-lg);box-shadow:var(--sh-card);overflow:hidden}
-.ant-drawer-mask{background:rgba(0,0,0,.22)}
-
-.ant-modal-content{
-  border-radius:var(--r-lg)!important;
-  box-shadow:var(--sh-card),0 20px 60px -12px rgba(0,0,0,.28)!important;
-  padding:18px!important;
-}
-.ant-modal-header{margin-bottom:12px!important;background:transparent!important}
-.ant-modal-title{font-size:14px!important;font-weight:600!important;letter-spacing:-.012em}
-.ant-modal-footer{margin-top:14px}
-.ant-modal-confirm .ant-modal-confirm-title{font-size:13.5px;font-weight:600}
-
-/* ══════════════════ 表单控件 ══════════════════ */
-/* 普通输入框：白底 + 0.5px 描边，聚焦给主色光晕（macOS 焦点环） */
+/* ══════════════ 输入类控件 → 原型 .field 观感 ══════════════ */
+/* 白底 + 0.5px 描边，聚焦给主色光晕（macOS 焦点环） */
 .ant-input,
 .ant-input-affix-wrapper,
 .ant-input-number,
@@ -228,13 +32,23 @@ body{
   background:var(--bg-card)!important;
   box-shadow:0 0 0 .5px rgba(0,0,0,.13),var(--sh-inset)!important;
   border-radius:var(--r-sm)!important;
+  font-size:12.5px;
   transition:box-shadow var(--t-fast),background var(--t-fast)!important;
 }
+.ant-input,
+.ant-input-number,
+.ant-select .ant-select-selector{height:30px}
+.ant-input-number .ant-input-number-input{height:28px}
+.ant-input-number-sm .ant-input-number-input{height:26px}
+.ant-input-lg,.ant-select-lg .ant-select-selector{height:34px}
+.ant-input-sm,.ant-select-sm .ant-select-selector{height:24px}
+.ant-select-sm .ant-select-selection-item,.ant-select-sm .ant-select-selection-placeholder{line-height:22px!important}
+.ant-input-sm{padding:0 8px}
+
 .ant-input:hover,
 .ant-input-affix-wrapper:hover,
 .ant-input-number:hover,
-.ant-select:not(.ant-select-disabled):hover .ant-select-selector,
-.ant-picker:hover{
+.ant-select:not(.ant-select-disabled):hover .ant-select-selector{
   box-shadow:0 0 0 .5px rgba(0,0,0,.24),var(--sh-inset)!important;
 }
 .ant-input:focus,
@@ -242,36 +56,23 @@ body{
 .ant-input-affix-wrapper:focus,
 .ant-input-affix-wrapper-focused,
 .ant-input-number-focused,
-.ant-select-focused .ant-select-selector,
-.ant-picker-focused{
+.ant-select-focused .ant-select-selector{
   box-shadow:0 0 0 3.5px var(--accent-soft),0 0 0 .5px var(--accent)!important;
 }
-.ant-input::placeholder,
-.ant-select .ant-select-selection-placeholder{color:var(--label-4)!important}
-.ant-input[disabled],
-.ant-input-number-disabled,
-.ant-select-disabled .ant-select-selector{
-  background:var(--fill-1)!important;
-  box-shadow:none!important;
-  color:var(--label-3)!important;
+.ant-input::placeholder,.ant-select .ant-select-selection-placeholder{color:var(--label-4)!important}
+.ant-input[disabled],.ant-input-number-disabled,.ant-select-disabled .ant-select-selector{
+  background:var(--fill-1)!important;box-shadow:none!important;color:var(--label-3)!important;
 }
-.ant-input-textarea textarea{border-radius:var(--r-sm)!important;line-height:1.62!important;padding:9px 11px!important}
-.ant-input-data-count{color:var(--label-3)}
-/* 下拉箭头弱化一档 */
+.ant-input-textarea textarea{border-radius:var(--r-sm)!important;line-height:1.62!important;padding:9px 11px!important;font-family:var(--mono);font-size:11.5px}
 .ant-select .ant-select-arrow{color:var(--label-3)}
-.ant-select-single.ant-select-sm .ant-select-selector{padding-inline:9px}
-/* 数字输入的上下步进按钮去掉，行内更安静（仍可直接输入/方向键微调） */
-.ant-input-number-handler-wrap{opacity:0!important;pointer-events:none}
-.ant-input-number:hover .ant-input-number-handler-wrap{opacity:0!important}
+/* 数字输入的上下步进器收起（仍可键盘上下调） */
+.ant-input-number-handler-wrap{display:none!important}
 
-/* 下拉面板：毛玻璃 + 大圆角 */
-.ant-select-dropdown,
-.ant-dropdown-menu,
-.ant-picker-dropdown .ant-picker-panel-container{
-  border-radius:12px!important;
-  box-shadow:var(--sh-card),0 14px 34px -10px rgba(0,0,0,.16)!important;
-  padding:5px!important;
+/* 下拉面板 */
+.ant-select-dropdown,.ant-dropdown-menu,.ant-picker-dropdown .ant-picker-panel-container{
+  border-radius:12px!important;padding:5px!important;
   border:1px solid var(--sep-soft);
+  box-shadow:var(--sh-card),0 14px 34px -10px rgba(0,0,0,.16)!important;
 }
 .ant-select-item{border-radius:var(--r-sm)!important;padding:5px 9px!important;font-size:12.5px}
 .ant-select-item-option-active:not(.ant-select-item-option-disabled){background:var(--fill-1)!important}
@@ -279,43 +80,33 @@ body{
   background:var(--accent-soft)!important;color:var(--accent)!important;font-weight:500!important;
 }
 
-/* 表单标签：小一号的次要灰 */
+/* ══════════════ 表单（设置页） ══════════════ */
+.ant-form-item{margin-bottom:0}
+.ant-form-item .ant-form-item-label{padding:0}
 .ant-form-item .ant-form-item-label > label{
-  font-size:12px!important;
-  color:var(--label-2)!important;
-  height:auto;
+  font-size:12px!important;color:var(--label-2)!important;height:auto;
+  display:flex;align-items:center;gap:5px;margin-bottom:6px;
 }
 .ant-form-item-label > label .ant-form-item-tooltip{color:var(--label-3)}
-.ant-form-vertical .ant-form-item-label{padding-bottom:5px}
-.ant-form-item-explain-error{font-size:11.5px;margin-top:3px}
+.ant-form-item-explain-error{font-size:11.5px;margin-top:4px}
+.ant-form-item-control-input{min-height:auto}
 
-/* ══════════════════ 开关 / 滑块 / 选择 ══════════════════ */
-/* 轨道：未选中 rgba(120,120,128,.28)，选中主色（原型 .sw） */
+/* ══════════════ 开关 / 复选 / 单选 / 滑块 ══════════════ */
+/* 轨道未选中 rgba(120,120,128,.28)，选中主色（原型 .sw） */
 .ant-switch:not(.ant-switch-checked){background:rgba(120,120,128,.28)!important}
 .ant-switch:not(.ant-switch-checked):hover{background:rgba(120,120,128,.38)!important}
 .ant-switch{transition:background .22s var(--ease)!important}
-.ant-switch .ant-switch-handle{transition:all .22s var(--ease);top:2px;inset-inline-start:2px}
-.ant-switch.ant-switch-small .ant-switch-handle{top:2px;inset-inline-start:2px}
+.ant-switch .ant-switch-handle{transition:all .22s var(--ease)}
 .ant-switch-checked{background:var(--accent)!important}
 .ant-switch:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
-.ant-slider .ant-slider-handle::after{
-  box-shadow:0 1px 3px rgba(0,0,0,.22),0 0 0 .5px rgba(0,0,0,.06)!important;
-}
-.ant-slider:hover .ant-slider-rail{background:var(--fill-2)!important}
-.ant-slider-disabled .ant-slider-track{background:var(--fill-3)!important}
-
 .ant-checkbox .ant-checkbox-inner{
-  border:0!important;
-  background:var(--bg-card);
+  border:0!important;background:var(--bg-card);
   box-shadow:0 0 0 .5px rgba(0,0,0,.22),var(--sh-inset)!important;
   border-radius:4px!important;
 }
 .ant-checkbox:hover .ant-checkbox-inner{box-shadow:0 0 0 .5px rgba(0,0,0,.34),var(--sh-inset)!important}
-.ant-checkbox-checked .ant-checkbox-inner{
-  background:var(--accent)!important;
-  box-shadow:none!important;
-}
+.ant-checkbox-checked .ant-checkbox-inner{background:var(--accent)!important;box-shadow:none!important}
 .ant-checkbox-indeterminate .ant-checkbox-inner{background:var(--accent)!important;box-shadow:none!important}
 .ant-checkbox-indeterminate .ant-checkbox-inner::after{background:#fff!important}
 .ant-checkbox-wrapper:hover .ant-checkbox-inner{border-color:transparent!important}
@@ -323,122 +114,100 @@ body{
 .ant-radio-wrapper{font-size:12.5px;color:var(--label-2)}
 .ant-radio-wrapper:hover{color:var(--label)}
 .ant-radio .ant-radio-inner{
-  border:0!important;
-  background:var(--bg-card);
+  border:0!important;background:var(--bg-card);
   box-shadow:0 0 0 .5px rgba(0,0,0,.22),var(--sh-inset)!important;
 }
 .ant-radio-checked .ant-radio-inner{background:var(--accent)!important;box-shadow:none!important}
 .ant-radio-checked .ant-radio-inner::after{background:#fff!important}
 
-/* ══════════════════ 标签 → 状态胶囊 ══════════════════ */
-/* 统一：高 21px / 圆角 999px / 无边框 / 底色 13% / 文字用同色系 -ink（对比度 ≥4.5:1） */
+.ant-slider .ant-slider-handle::after{box-shadow:0 1px 3px rgba(0,0,0,.22),0 0 0 .5px rgba(0,0,0,.06)!important}
+.ant-slider:hover .ant-slider-rail{background:var(--fill-2)!important}
+.ant-slider-disabled .ant-slider-track{background:var(--fill-3)!important}
+
+/* ══════════════ 标签 → 原型 .pill（设置页分类等） ══════════════ */
 .ant-tag{
-  display:inline-flex!important;
-  align-items:center;
-  gap:5px;
-  height:21px;
-  margin-inline-end:0;
-  padding:0 9px!important;
-  border:0!important;
-  border-radius:var(--r-pill)!important;
-  font-size:11.5px!important;
-  font-weight:500;
-  line-height:21px!important;
-  white-space:nowrap;
+  display:inline-flex!important;align-items:center;gap:5px;height:21px;
+  margin-inline-end:0;padding:0 9px!important;border:0!important;
+  border-radius:var(--r-pill)!important;font-size:11.5px!important;font-weight:500;
+  line-height:21px!important;white-space:nowrap;
 }
-.ant-tag > .anticon{margin-inline-end:2px}
-/* 状态胶囊：左侧 5px 圆点（StatusTag / StockTag 用 .pill-dot 开启） */
 .ant-tag.pill-dot{padding:0 9px 0 7px!important}
-.ant-tag.pill-dot::before{
-  content:"";width:5px;height:5px;border-radius:50%;
-  background:currentColor;flex:none;opacity:.9;
-}
-/* 语义色映射到规范色板（antd 预设色 → macOS 语义色 + -ink 文字） */
+.ant-tag.pill-dot::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;flex:none;opacity:.9}
 .ant-tag-default{background:var(--fill-2)!important;color:var(--label-2)!important}
-.ant-tag-blue,.ant-tag-geekblue{background:var(--accent-soft)!important;color:var(--accent)!important}
-.ant-tag-green,.ant-tag-lime{background:var(--green-soft)!important;color:var(--green-ink)!important}
-.ant-tag-orange,.ant-tag-gold,.ant-tag-volcano{background:var(--orange-soft)!important;color:var(--orange-ink)!important}
-.ant-tag-red,.ant-tag-magenta{background:var(--red-soft)!important;color:var(--red-ink)!important}
+.ant-tag-blue,.ant-tag-geekblue,.ant-tag-processing{background:var(--accent-soft)!important;color:var(--accent)!important}
+.ant-tag-green,.ant-tag-lime,.ant-tag-success{background:var(--green-soft)!important;color:var(--green-ink)!important}
+.ant-tag-orange,.ant-tag-gold,.ant-tag-volcano,.ant-tag-warning{background:var(--orange-soft)!important;color:var(--orange-ink)!important}
+.ant-tag-red,.ant-tag-magenta,.ant-tag-error{background:var(--red-soft)!important;color:var(--red-ink)!important}
 .ant-tag-cyan{background:var(--teal-soft)!important;color:var(--teal-ink)!important}
 .ant-tag-purple{background:var(--purple-soft)!important;color:var(--purple-ink)!important}
 .ant-tag-yellow{background:var(--yellow-soft)!important;color:var(--yellow-ink)!important}
-.ant-tag-processing{background:var(--accent-soft)!important;color:var(--accent)!important}
-.ant-tag-success{background:var(--green-soft)!important;color:var(--green-ink)!important}
-.ant-tag-error{background:var(--red-soft)!important;color:var(--red-ink)!important}
-.ant-tag-warning{background:var(--orange-soft)!important;color:var(--orange-ink)!important}
 .ant-tag-close-icon{color:currentColor!important;opacity:.55}
 .ant-tag-close-icon:hover{opacity:1}
 .ant-tag-checkable:not(.ant-tag-checkable-checked):hover{background:var(--fill-2)!important;color:var(--label)!important}
 
-/* 状态徽标（Badge）：与胶囊同语言 */
-.ant-badge-status-dot{width:6px;height:6px}
-.ant-badge-status-text{font-size:12px;color:var(--label-2);margin-inline-start:6px}
+/* ══════════════ 按钮：补齐 .btn 阴影与主色渐变 ══════════════ */
+.ant-btn{font-weight:500;transition:all var(--t-fast)}
+.ant-btn:active{transform:scale(.985)}
+.ant-btn-primary{
+  background:linear-gradient(180deg,#0A84FF,#0071E3)!important;
+  box-shadow:0 .5px 1.5px rgba(0,70,170,.35),inset 0 .5px 0 rgba(255,255,255,.28)!important;
+}
+.ant-btn-primary:hover{background:linear-gradient(180deg,#1A8DFF,#0A7AF0)!important}
+.ant-btn-primary:disabled{background:var(--fill-2)!important;box-shadow:none!important;color:var(--label-3)!important}
+.ant-btn-default{border:0!important;box-shadow:var(--sh-btn)}
+.ant-btn-default:not(:disabled):hover{background:#FCFCFD!important}
+.ant-btn-background-ghost.ant-btn-primary{
+  background:var(--accent-soft)!important;color:var(--accent)!important;box-shadow:none!important;
+}
+.ant-btn-background-ghost.ant-btn-primary:not(:disabled):hover{background:rgba(0,122,255,.19)!important}
+.ant-btn-link{padding-inline:6px!important;color:var(--accent)}
+.ant-btn-link:not(:disabled):hover{background:var(--accent-soft)!important;border-radius:6px}
+.ant-btn-link.ant-btn-dangerous{color:var(--red-ink)!important}
+.ant-btn-link.ant-btn-dangerous:not(:disabled):hover{background:var(--red-soft)!important}
+.ant-btn-text:not(:disabled):hover{background:var(--fill-1)!important}
+.ant-btn-text.ant-btn-dangerous:not(:disabled):hover{background:var(--red-soft)!important}
+.ant-btn-dangerous.ant-btn-default{color:var(--red-ink)}
+.ant-upload{color:inherit}
 
-/* ══════════════════ 分页 → pager ══════════════════ */
-.ant-pagination{font-size:12px;color:var(--label-2)}
-.ant-pagination .ant-pagination-total-text{font-size:12px;color:var(--label-2);margin-inline-end:10px}
-.ant-pagination .ant-pagination-item,
-.ant-pagination .ant-pagination-prev .ant-pagination-item-link,
-.ant-pagination .ant-pagination-next .ant-pagination-item-link,
-.ant-pagination .ant-pagination-options-quick-jumper input{
-  border:0!important;
-  border-radius:6px!important;
-  background:transparent!important;
-  font-weight:500;
-  color:var(--label-2);
-  transition:background var(--t-fast),color var(--t-fast);
-}
-.ant-pagination .ant-pagination-item:hover,
-.ant-pagination .ant-pagination-prev:hover .ant-pagination-item-link,
-.ant-pagination .ant-pagination-next:hover .ant-pagination-item-link{
-  background:var(--fill-1)!important;color:var(--label);
-}
-.ant-pagination .ant-pagination-item-active{
-  background:var(--accent)!important;
-  box-shadow:0 1px 3px rgba(0,90,190,.3);
-}
-.ant-pagination .ant-pagination-item-active a{color:#fff!important;font-weight:600}
-.ant-pagination .ant-pagination-disabled .ant-pagination-item-link{color:var(--label-4)!important}
+/* ══════════════ 抽屉 / 弹窗 ══════════════ */
+/* 抽屉表头隐藏：详情页用原型的 .detail-head（返回按钮 + 货号 + 标题 + 操作） */
+.ant-drawer-header{display:none!important}
+.ant-drawer-body{padding:0!important;background:var(--bg-content);display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.ant-drawer-content-wrapper{box-shadow:-16px 0 46px -12px rgba(0,0,0,.24)!important}
+.ant-drawer-mask{background:rgba(0,0,0,.22)}
 
-/* ══════════════════ 描述列表 → 键值网格 ══════════════════ */
-/* 键值对改为「左标签 96px + 右控件」两列，行间只用发丝线 */
-.ant-descriptions-bordered .ant-descriptions-view{
-  border:0!important;
-  border-radius:0!important;
-  overflow:visible!important;
+.ant-modal-content{
+  border-radius:var(--r-lg)!important;padding:18px!important;
+  box-shadow:var(--sh-card),0 20px 60px -12px rgba(0,0,0,.28)!important;
 }
-.ant-descriptions-bordered .ant-descriptions-view table{border-collapse:collapse!important}
-.ant-descriptions-bordered .ant-descriptions-item-label,
-.ant-descriptions-bordered .ant-descriptions-item-content{
-  border:0!important;
-  background:transparent!important;
-  padding:9px 0!important;
-  vertical-align:top!important;
-  font-size:12.5px;
+.ant-modal-header{margin-bottom:12px!important;background:transparent!important}
+.ant-modal-title{font-size:14px!important;font-weight:600!important;letter-spacing:-.012em}
+.ant-modal-footer{margin-top:14px}
+.ant-modal-confirm .ant-modal-confirm-title{font-size:13.5px;font-weight:600}
+
+/* ══════════════ 提示 / 进度 / 空态 ══════════════ */
+.ant-tooltip-inner{
+  border-radius:8px!important;padding:7px 10px!important;font-size:12px;
+  box-shadow:0 6px 20px -4px rgba(0,0,0,.3)!important;
 }
-.ant-descriptions-bordered .ant-descriptions-item-label{
-  width:96px;
-  color:var(--label-2)!important;
-  font-weight:400!important;
-}
-.ant-descriptions-bordered .ant-descriptions-item-content{padding-inline-end:28px!important}
-.ant-descriptions-bordered .ant-descriptions-row:not(:last-child) > .ant-descriptions-item-label,
-.ant-descriptions-bordered .ant-descriptions-row:not(:last-child) > .ant-descriptions-item-content{
-  border-bottom:1px solid var(--sep-soft)!important;
+.ant-tooltip-arrow{display:none}
+.ant-popover-inner{border-radius:12px!important;padding:12px 14px!important;box-shadow:var(--sh-card),0 14px 34px -10px rgba(0,0,0,.16)!important}
+.ant-popconfirm .ant-popconfirm-title{font-size:13px;font-weight:600}
+.ant-message-notice-content{
+  border-radius:12px!important;padding:9px 14px!important;font-size:12.5px;
+  box-shadow:var(--sh-card),0 14px 34px -10px rgba(0,0,0,.16)!important;
 }
 
-/* ══════════════════ 提示 / 进度 / 空态 ══════════════════ */
 .ant-alert{border:0!important;border-radius:12px!important;font-size:12.5px;align-items:flex-start}
 .ant-alert-info{background:var(--accent-soft)!important}
 .ant-alert-info .ant-alert-message,.ant-alert-info .ant-alert-icon{color:var(--accent)!important}
-.ant-alert-info .ant-alert-description{color:var(--label-2)!important}
 .ant-alert-warning{background:var(--orange-soft)!important}
 .ant-alert-warning .ant-alert-message,.ant-alert-warning .ant-alert-icon{color:var(--orange-ink)!important}
-.ant-alert-warning .ant-alert-description{color:var(--label-2)!important}
 .ant-alert-success{background:var(--green-soft)!important}
 .ant-alert-success .ant-alert-message,.ant-alert-success .ant-alert-icon{color:var(--green-ink)!important}
 .ant-alert-error{background:var(--red-soft)!important}
 .ant-alert-error .ant-alert-message,.ant-alert-error .ant-alert-icon{color:var(--red-ink)!important}
+.ant-alert-description{color:var(--label-2)!important}
 .ant-alert-message{font-weight:500}
 
 .ant-progress-line{border-radius:var(--r-pill)!important}
@@ -450,53 +219,23 @@ body{
 .ant-empty-img-simple-ellipse{fill:var(--fill-2)}
 .ant-empty-img-simple-path{fill:var(--fill-1);stroke:var(--sep-strong)}
 
-/* ══════════════════ 其他 ══════════════════ */
-.ant-tooltip-inner{
-  border-radius:8px!important;
-  padding:7px 10px!important;
-  font-size:12px;
-  box-shadow:0 6px 20px -4px rgba(0,0,0,.3)!important;
+/* ══════════════ antd Table 兜底皮肤（本站在用 .tbl，此处防漏） ══════════════ */
+.ant-table{font-size:12.5px;background:var(--bg-card)}
+.ant-table-thead > tr > th{
+  height:36px;padding:0 12px!important;font-size:11px;font-weight:600;
+  color:var(--label-3);letter-spacing:.03em;background:var(--bg-card)!important;
+  border-bottom:1px solid var(--sep)!important;border-right:0!important;
 }
-.ant-tooltip-arrow{display:none}
-.ant-popover-inner{border-radius:12px!important;box-shadow:var(--sh-card),0 14px 34px -10px rgba(0,0,0,.16)!important;padding:12px 14px!important}
-.ant-popconfirm .ant-popconfirm-title{font-size:13px;font-weight:600}
-.ant-message-notice-content{
-  border-radius:12px!important;
-  box-shadow:var(--sh-card),0 14px 34px -10px rgba(0,0,0,.16)!important;
-  padding:9px 14px!important;
-  font-size:12.5px;
+.ant-table-thead > tr > th::before{display:none!important}
+.ant-table-tbody > tr > td{
+  background-color:var(--row);border-bottom:1px solid var(--sep-soft)!important;
+  border-right:0!important;padding:6px 12px!important;vertical-align:middle;
 }
-.ant-btn{
-  font-weight:500;
-  transition:all var(--t-fast);
+.ant-table-tbody > tr{--row:var(--bg-card)}
+.ant-table-tbody > tr:hover{--row:var(--row-hover)}
+.ant-table-cell-fix-left,.ant-table-cell-fix-right{background-color:var(--row)!important}
+.ant-table-thead > tr > th.ant-table-cell-fix-left,
+.ant-table-thead > tr > th.ant-table-cell-fix-right{
+  z-index:9;background-color:var(--bg-card)!important;
 }
-.ant-btn:active{transform:scale(.985)}
-.ant-btn-primary{
-  background:linear-gradient(180deg,#0A84FF,#0071E3)!important;
-  box-shadow:0 .5px 1.5px rgba(0,70,170,.35),inset 0 .5px 0 rgba(255,255,255,.28)!important;
-}
-.ant-btn-primary:hover{background:linear-gradient(180deg,#1A8DFF,#0A7AF0)!important}
-.ant-btn-primary:disabled{background:var(--fill-2)!important;box-shadow:none!important;color:var(--label-3)!important}
-.ant-btn-link{padding-inline:4px!important}
-.ant-btn-link:not(:disabled):hover{background:var(--accent-soft)!important;border-radius:6px}
-.ant-btn-link.ant-btn-dangerous:not(:disabled):hover{background:var(--red-soft)!important}
-.ant-btn-text:not(:disabled):hover{background:var(--fill-1)!important}
-.ant-btn-text.ant-btn-dangerous:not(:disabled):hover{background:var(--red-soft)!important}
-.ant-btn-default{border:0!important;box-shadow:var(--sh-btn)}
-.ant-btn-default:not(:disabled):hover{background:#FCFCFD!important;border:0!important}
-.ant-btn-background-ghost.ant-btn-primary{
-  background:var(--accent-soft)!important;color:var(--accent)!important;box-shadow:none!important;
-}
-.ant-btn-background-ghost.ant-btn-primary:not(:disabled):hover{
-  background:rgba(0,122,255,.19)!important;color:var(--accent)!important;
-}
-.ant-btn.ant-btn-dangerous.ant-btn-default{color:var(--red-ink)}
-.ant-upload{color:inherit}
-
-/* 导入页用的原生标签（非 antd），与胶囊同语言 */
-.tag{
-  display:inline-flex;align-items:center;gap:5px;height:20px;padding:0 8px;
-  border-radius:5px;font-size:11px;font-weight:500;
-  background:var(--fill-1);color:var(--label-2);white-space:nowrap;
-}
-.tag.mono{font-family:var(--mono);font-size:10.5px;letter-spacing:-.01em}
+.ant-table-placeholder > td{background-color:var(--bg-card)!important}

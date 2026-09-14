@@ -1,4 +1,4 @@
-import { Button, InputNumber, Popconfirm, Switch, Table, Tag, App } from 'antd'
+import { App, InputNumber, Popconfirm, Switch } from 'antd'
 import { useClearOverride, useSetOverride } from '../api/hooks'
 import type { EffectiveRule } from '../api/types'
 
@@ -21,104 +21,102 @@ export default function RuleOverrides({ productId, rules }: { productId: number;
   ]
 
   return (
-    <div>
-      <p style={{ color: 'var(--label-3)', marginBottom: 8, fontSize: 12.5 }}>
-        以下为全局规则及当前覆盖值。覆盖仅作用于本商品；清除后恢复继承全局设置。
-      </p>
+    <>
       {groups.map((g) => {
         const rows = rules.filter((r) => r.rule_group === g.key)
         if (!rows.length) return null
         return (
-          <div key={g.key} style={{ marginBottom: 16 }}>
-            <h4>{g.label}</h4>
-            <Table
-              className="dense-table"
-              size="small"
-              rowKey="id"
-              pagination={false}
-              dataSource={rows}
-              columns={[
-                {
-                  title: '名称',
-                  dataIndex: 'name',
-                  render: (v: string, r: EffectiveRule) => (
-                    <>
-                      {v} {r.overridden && <Tag className="pill-dot" color="purple">已覆盖</Tag>}
-                    </>
-                  ),
-                },
-                {
-                  title: '类型',
-                  dataIndex: 'calculation_type',
-                  width: 110,
-                  render: (t: string, r: EffectiveRule) =>
-                    t === 'fixed_amount' ? '固定金额(分)' : t === 'percentage' ? `百分比(bps)` : '系统公式',
-                },
-                { title: '基准', dataIndex: 'calculation_basis', width: 90 },
-                {
-                  title: '生效值',
-                  dataIndex: 'value',
-                  width: 130,
-                  render: (v: number, r: EffectiveRule) => (
-                    <InputNumber
-                      size="small"
-                      value={v}
-                      disabled={!r.enabled}
-                      formatter={(val) => {
-                        if (r.calculation_type === 'percentage') return `${((val ?? 0) / 100).toFixed(2)}%`
-                        return `${((val ?? 0) / 100).toFixed(2)}元`
-                      }}
-                      parser={(text) => {
-                        const n = parseFloat((text || '0').replace(/[^\d.-]/g, ''))
-                        return Number.isNaN(n) ? 0 : Math.round(n * (r.calculation_type === 'percentage' ? 10000 : 100))
-                      }}
-                      onBlur={(e) => {
-                        const raw = parseFloat((e.target as HTMLInputElement).value.replace(/[^\d.-]/g, ''))
-                        if (!Number.isNaN(raw)) {
-                          const cents = Math.round(raw * (r.calculation_type === 'percentage' ? 10000 : 100))
-                          if (cents !== r.value) doSet(r, { override_value: cents })
-                        }
-                      }}
-                      style={{ width: 120 }}
-                    />
-                  ),
-                },
-                {
-                  title: '启用',
-                  dataIndex: 'enabled',
-                  width: 70,
-                  render: (v: boolean, r: EffectiveRule) => (
-                    <Switch
-                      size="small"
-                      checked={v}
-                      onChange={(checked) => doSet(r, { enabled_override: checked })}
-                    />
-                  ),
-                },
-                {
-                  title: '操作',
-                  width: 80,
-                  render: (_: unknown, r: EffectiveRule) => (
-                    <Popconfirm
-                      title="清除该规则的商品级覆盖？"
-                      onConfirm={() =>
-                        clearOverride.mutate(
-                          { productId, ruleId: r.id },
-                          { onSuccess: () => message.success('已恢复继承全局'), onError: (e) => message.error(e.message) },
-                        )
-                      }
-                    >
-                      <Button size="small" type="link" danger>
-                        清除覆盖
-                      </Button>
-                    </Popconfirm>
-                  ),
-                },
-              ]}
-            />
+          <div className="card" key={g.key}>
+            <div className="card-hd">
+              <div>
+                <h3>{g.label}</h3>
+                <div className="sub">留空或未覆盖时继承全局设置</div>
+              </div>
+            </div>
+            <div className="card-bd flush">
+              <table className="tbl auto">
+                <colgroup>
+                  <col style={{ width: '26%' }} /><col style={{ width: '13%' }} /><col style={{ width: '11%' }} />
+                  <col style={{ width: '15%' }} /><col style={{ width: '9%' }} /><col style={{ width: '12%' }} />
+                </colgroup>
+                <thead>
+                  <tr>
+                    <th style={{ paddingLeft: 18 }}>名称</th>
+                    <th>类型</th>
+                    <th>基准</th>
+                    <th className="right">生效值</th>
+                    <th className="c">启用</th>
+                    <th className="right">操作</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((r, i) => (
+                    <tr key={r.id} className={i === rows.length - 1 ? 'grp-end' : ''}>
+                      <td style={{ paddingLeft: 18, fontWeight: 500 }}>
+                        {r.name}
+                        {r.overridden && <span className="pill purple no-dot" style={{ marginLeft: 6 }}>已覆盖</span>}
+                      </td>
+                      <td>
+                        <span className="tag">
+                          {r.calculation_type === 'fixed_amount' ? '固定金额(分)' : r.calculation_type === 'percentage' ? '百分比(bps)' : '系统公式'}
+                        </span>
+                      </td>
+                      <td className="mute" style={{ fontSize: 12 }}>{r.calculation_basis}</td>
+                      <td className="right">
+                        <InputNumber
+                          size="small"
+                          value={r.value}
+                          disabled={!r.enabled}
+                          formatter={(val) => {
+                            if (r.calculation_type === 'percentage') return `${((val ?? 0) / 100).toFixed(2)}%`
+                            return `${((val ?? 0) / 100).toFixed(2)}元`
+                          }}
+                          parser={(text) => {
+                            const n = parseFloat((text || '0').replace(/[^\d.-]/g, ''))
+                            return Number.isNaN(n) ? 0 : Math.round(n * (r.calculation_type === 'percentage' ? 10000 : 100))
+                          }}
+                          onBlur={(e) => {
+                            const raw = parseFloat((e.target as HTMLInputElement).value.replace(/[^\d.-]/g, ''))
+                            if (!Number.isNaN(raw)) {
+                              const cents = Math.round(raw * (r.calculation_type === 'percentage' ? 10000 : 100))
+                              if (cents !== r.value) doSet(r, { override_value: cents })
+                            }
+                          }}
+                          style={{ width: 120 }}
+                        />
+                      </td>
+                      <td className="colsel">
+                        <Switch
+                          size="small"
+                          checked={r.enabled}
+                          onChange={(checked) => doSet(r, { enabled_override: checked })}
+                        />
+                      </td>
+                      <td>
+                        <div className="row-act">
+                          <Popconfirm
+                            title="清除该规则的商品级覆盖？"
+                            onConfirm={() =>
+                              clearOverride.mutate(
+                                { productId, ruleId: r.id },
+                                { onSuccess: () => message.success('已恢复继承全局'), onError: (e) => message.error(e.message) },
+                              )
+                            }
+                          >
+                            <button type="button" className="txt" style={{ color: 'var(--red)', background: 'var(--red-soft)' }}>
+                              清除覆盖
+                            </button>
+                          </Popconfirm>
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
         )
       })}
-    </div>
+    </>
   )
 }

@@ -17,8 +17,8 @@ frontend/ (React 18 + TS + antd 5 + Vite)
                     ProductDetailDrawer(详情抽屉=查看+整理一体) ImageManager
   src/components/   EditablePrice(币种换算编辑) EditableText RuleOverrides StatusTag
   src/utils/        currency.tsx(三币种上下文) format.ts(金额/利润率与配色)
-  src/styles/       tokens.css(设计令牌) theme.ts(antd 主题令牌) antd.css(antd 组件皮肤)
-  src/index.css     应用级样式（顶栏/工作区/胶囊/工具栏/关键指标配色/行内编辑/图片卡片）
+  src/styles/       tokens.css(设计令牌) prototype.css(原型样式表) antd.css(antd 桥接) theme.ts(antd 主题令牌)
+  src/index.css     本站专属样式（关键指标配色/行内编辑/图片卡片/矩阵芯片/工具栏下拉）
   dist/             构建产物，由后端托管（git 忽略，克隆后需先构建）
 
 backend/app/
@@ -54,20 +54,31 @@ backend/app/
 
 **界面样式约定（2026-09-14 起，macOS 视觉规范）**：视觉唯一权威是
 `设计规范ui原型/output/design-system.md`（配套可交互原型 `index.html`，可用 `#library` `#detail:sku`
-`#settings` 等深链接直接定位）。令牌与皮肤分三层，改样式先认这几处：
+`#settings` 等深链接直接定位）。
+
+**做法是「照原型还原」，不是「给 antd 套壳」**：原型里的页面骨架（卡片 `.card`、表格 `.tbl`、
+工具栏 `.toolbar`/`.tool-row2`、胶囊 `.pill`、分段导航 `.seg`、键值网格 `.kv`、页签 `.tabs`+`.ink`、
+分页器 `.pager`、图片网格 `.gal`）都已按原型 DOM 手写在页面组件里，样式直接沿用原型那份 CSS；
+antd 只负责还需要它的交互控件（Input/InputNumber/Select/Switch/Slider/Radio/Checkbox、
+Modal/Drawer/Popconfirm/Tooltip/message）。**新增界面元素时优先照原型的类名写 HTML**，
+不要先想「antd 有没有现成组件」——套 antd 组件反而会离原型更远（列宽、行高、状态语言都要重新对齐）。
+
+样式分四层，改样式先认这几处：
 
 | 文件 | 职责 |
 |---|---|
 | `src/styles/tokens.css` | 设计令牌：主色 + 8 个语义色（每个 `base`/`ink`/`soft` 三档）、四档灰阶文字、表面、列蒙版、圆角、三层阴影、动效曲线、深色令牌 |
-| `src/styles/theme.ts` | antd 主题令牌：能用 antd 表达的（色、圆角、控件高、阴影、动效、各组件 token）都写这里。**antd 只接受字面色值、不认 `var()`**（它要解析色值派生 hover/active 色阶），所以与 tokens.css 成对维护，**改一处要一起改** |
-| `src/styles/antd.css` | 组件皮肤：antd 表达不了的形状与层次（表格网格、表头毛玻璃、冻结列层级、胶囊标签、分页器、键值网格…） |
-| `src/index.css` | 应用级样式：顶栏与分段导航、工作区留白、状态胶囊、工具栏、关键指标配色、行内编辑、图片卡片 |
+| `src/styles/prototype.css` | **原型样式表逐段移植**（顶栏/分段控件/卡片/按钮/表单/胶囊/工具栏/表格/分页/详情页/键值网格/图片网格/栅格与响应式），类名与数值与原型一致 |
+| `src/styles/antd.css` | antd 桥接：把仍在用的 antd 控件对齐到原型观感（输入类控件 = `.field`、开关 = `.sw`、Tag = `.pill`、Modal/Drawer/Popover…） |
+| `src/styles/theme.ts` | antd 主题令牌（色、圆角、控件高、阴影、动效、各组件 token）。**antd 只接受字面色值、不认 `var()`**（它要解析色值派生色阶），与 tokens.css 成对维护，**改一处要一起改** |
+| `src/index.css` | 本站专属：关键指标配色、分类/状态下拉形态、行内编辑、图片卡片、成本明细触发、矩阵芯片条、工具栏内下拉的 chip 形态 |
 
 四条核心口径（规范原文：**底色归中性，颜色归语义**）：
 
-1. **表格只留横向发丝线**：`dense-table` 无竖线、无斑马纹，只保留 `border-bottom:1px solid var(--sep-soft)`；
-   列组之间用 `.group-start`（极淡竖线）切分，商品首行（`.product-first-row`）用 `--sep` 稍重一档做分组分隔。
-   表头 11px + `letter-spacing:.03em`，数值列表头与数据必须同侧对齐（靠 antd 的 `align`，别再全局强制居中）。
+1. **表格只留横向发丝线**：`.tbl` 无竖线、无斑马纹，只保留 `border-bottom:1px solid var(--sep-soft)`；
+   列组之间用 `.grp`（极淡竖线）切分，商品组末行用 `.grp-end` 稍重一档收边。
+   表头 11px + `letter-spacing:.03em`，数值列表头与数据必须同侧对齐（`th.r` / `td.right`）。
+   行高分档：商品首行 `.head` 56px、SKU 子行 `.child` 44px、折叠提示行 `.more` 30px。
 2. **列提示用 4.8% 蒙版，不用色块**：系统计算列挂 `.calc`（冷灰 `--tint-calc`）、需人工填写的列（定价）挂
    `.acc`（主色 `--tint-acc`）。蒙版必须写成 `background-image:linear-gradient(--tint,--tint)`，叠在
    `background-color:var(--row)` 之上 —— 写成 `background-color` 会盖掉 `<tr>` 上的行状态变量 `--row`，
@@ -77,29 +88,42 @@ backend/app/
    红绿只表达「支出 / 收益」这一组语义，状态一律交给胶囊。利润与利润率走 `utils/format.ts` 的
    `marginColor` / `marginTone`（<0 红 / <15% 橙 / 其余绿），利润率以 `.mg-pill` 胶囊呈现。
 4. **状态用胶囊**：`.pill`（高 21px / 圆角 999 / 左侧 5px 圆点 / 底色 13%）。
-   antd 的 `<Tag>` 已在 `antd.css` 里整体重皮成胶囊并把预设色映射到规范色板，所以 `StatusTag`/`StockTag`/
-   导入状态直接用 `<Tag color="...">` 即可；需要圆点时加 `className="pill-dot"`。
+   `StatusTag`/`StockTag`/导入状态都直接输出 `<span className="pill {tone}">`；
+   还留在 antd 里的 `<Tag>` 已在 `antd.css` 里重皮成胶囊并把预设色映射到规范色板。
 
-**五个必须知道的坑（都是实测踩出来的，规范里也有对应条目）**：
+**表格三处必须同步**（colgroup 列宽 / 表头冻结偏移 / 表体冻结偏移）：列宽只在页面组件的 `W` 常量里定义，
+`colgroup`、表头 `th`、表体 `td` 都由同一份列定义数组（`Col[]`，含 `width`/`stick`/`align`/`render`）生成，
+所以「表头与表体 `left` 不一致」这类错位不会再出现；左右冻结列一律用 `stick:'left'|'last'|'right'`
+声明，`left` 偏移由前序列宽推导（常量 `LEFT_IMG` / `LEFT_CODE`）。
+
+**七个必须知道的坑（都是实测踩出来的，规范里也有对应条目）**：
 
 1. **`<td>` 上禁止 `display:flex/grid`** —— td 脱离 table-cell 特性后 Chrome 会生成匿名单元格，
-   行高直接翻倍（实测 52px → 104px）。居中请用 `text-align:center` + 子元素 `inline-block`。
-2. **冻结列的表头 z-index 必须写足选择器，并给它不透明底色**：普通表头 `z-index:6`，冻结表头要
-   `.dense-table .ant-table-thead > tr > th.ant-table-cell-fix-left/right`（`z-index:9` + 不透明底）。
-   否则 DOM 靠后的普通表头会画在冻结表头之上，而表头是 74% 半透明，看起来就是
-   「表头冻不住、内容从冻结列里透出来」——这种「表体好、只有表头坏」的现象靠肉眼猜不出来。
-3. **表头冻结靠 antd 的 `scroll.y`（`x` + `y` 同时给）**：设了 `y` 后 antd 把表头拆成独立表头表、表体自己滚，
-   表头因此常驻。**不要试图用 CSS `position:sticky` 给表头加吸附** —— `.ant-table-content` 的 `overflow-y`
-   是 hidden，sticky 会被困在这个不滚动的容器里而完全失效（已实测）。工具栏 `.lib-toolbar` 是外层 sticky，天然不动。
-   抽屉里的 SKU 表同样给了 `y`（当前 `calc(100vh - 330px)`），改抽屉布局时留意这个高度预算。
-4. **`!important` 在 `antd.css` 里是必要的**：antd 5 用 cssinjs 在运行时插 `<style>`，插入位置不受我们控制、
-   属性优先级不可靠；表格皮肤是主线视觉，保持加 `!important` 的写法（与改造前一致）。
-5. **改列宽要同步三处**：`colgroup`（antd 由列 `width` 生成）、冻结表头 `left`、冻结表体 `left`。
-   表头与表体 `left` 不一致会出现十几 px 错位，正文正好从这条缝里漏出来，看起来就是「冻结不住」。
+   行高直接翻倍（实测 52px → 104px）。居中请用 `text-align:center`（`.colsel`）+ 子元素 `inline-block`；
+   行内要横排控件就包一层 `display:inline-flex` 的 div（`.cell-edit`）。
+2. **冻结表头的 `z-index` 要写足并给不透明底色**：普通表头 `z-index:6`，冻结表头 `.tbl thead th.stick` /
+   `.stick-r` 用 `z-index:9` + 实底。否则 DOM 靠后的普通表头会画在冻结表头之上，
+   看起来就是「表头冻不住、内容从冻结列里透出来」——这种「表体好、只有表头坏」的现象靠肉眼猜不出来。
+3. **不要在滚动表格的表头上用 `backdrop-filter`**：表体有近百行、鼠标移动会持续重绘，
+   真机 Chrome 每帧重新合成毛玻璃会闪（本机实测「悬浮一闪一闪」）。表头用实底 `--bg-card`；
+   顶栏那块毛玻璃不参与滚动，保留没问题。
+4. **antd `<App>` 会多包一层 `<div class="ant-app">`**：这层没有高度，会让 `.app{height:100%}` 断链、
+   整页被内容撑高，而 `body` 是 `overflow:hidden` → **页面既不能滚、下半部分也永远看不到**
+   （设置页「下面功能看不到」就是这个原因）。`antd.css` 里用 `.ant-app{height:100%}` 补上这一环。
+   改布局高度时先量 `document.querySelector('.app').clientHeight === window.innerHeight`。
+5. **别让悬浮状态改变元素自身的盒模型**：antd `Image` 的悬浮遮罩（`.ant-image-mask`）会在鼠标划过图库时
+   忽明忽暗，叠加上浮 2px 还会让指针脱离元素造成来回闪。已在 `antd.css` 里关掉遮罩（点击预览仍可用），
+   图片卡片的悬浮只改阴影、不上浮。
+6. **`!important` 在 `antd.css` 里是必要的**：antd 5 用 cssinjs 在运行时插 `<style>`，插入位置不受我们控制、
+   属性优先级不可靠。我们自己的 `.tbl` / `.card` 等（prototype.css）不需要 `!important`。
+7. **列宽总和即表格宽度**：`.tbl` 是 `table-layout:fixed`（原型第二段 style 里的修正），
+   列宽只认 `colgroup`；表格宽度取「各列宽之和」，超出容器才会横向滚动，冻结列的滚动影
+   由 `.tbl-wrap.scrolled` / `.scrolled-x` 两个类驱动（JS 在 `onScroll` 里切换，`.stick.last::after`
+   是左边界投影、`.stick-r.first::before` 是右边界投影）。
 
-**折叠提示行位置**：「展开其余 N 个规格」按钮渲染在**第 4 列（商品标题）**，`withMoreRowColspan` 的
-colSpan 锚点也在 index 3 —— 因为左侧 3 列（选择/图片/货号）是固定列，按钮若留在货号列，
-合并跨列会与固定定位冲突（表现为整行空白）。改列序时这两处必须同步。
+**折叠提示行位置**：「展开其余 N 个规格」渲染成 `.more` 行 —— 左侧三个冻结列留空占位（保持冻结边界不断），
+按钮 `colSpan` 到「商品标题」列，视觉上与标题列左对齐。改列序时留意 `colSpan={columns.length - 4}`
+（首尾各有一个冻结列不参与合并）。
 
 **分类与状态芯片**：分类下拉 `.cat-select` 已按规范**回归中性**（透明底 + 悬停浅底），不再按 id 染色；
 产品状态下拉用 `.st-<状态>`（上架绿 / 未上架灰 / 下架红 / 暂停橙），库存状态只有**低库存、缺货**
@@ -185,12 +209,15 @@ cd backend ; python -m pytest
 
 | 现象 | 排查与处理 |
 |---|---|
-| 改了样式但界面没变 | 三条按顺序查：①`index.html` 被缓存（`main.py` 已输出 `no-cache`，改 `main.py` 需重启后端）；②前端没重新构建（`cd frontend && npm run build`，后端托管的是 `dist/`）；③改动写在 `index.css` 但被 antd 的运行时样式盖掉 —— antd 5 的 cssinjs 插 `<style>` 位置不受控，主线视觉请在 `styles/antd.css` 里加 `!important`（见第 1 节「界面样式约定」的坑 4） |
-| 表格又出现竖网格线 / 彩色列块 / 斑马纹 | 说明 `styles/antd.css` 或 `styles/tokens.css` 没被加载：检查 `main.tsx` 的三行样式 import 顺序是否为 tokens → antd → index.css（顺序错会让 antd 皮肤被覆盖）；另外 `col-price`/`col-cost`/`col-profit`/`col-hint` 这组按含义分区的旧类名已废弃，新口径是 `.calc`（系统计算列）/ `.acc`（人工填写列）蒙版 + `.group-start` 竖线 |
-| 横向滚动时冻结列表头「冻不住」、内容从上面透出来 | 冻结表头没打不透明底或被同排普通表头盖住：确认 `.dense-table .ant-table-thead > tr > th.ant-table-cell-fix-left/right` 规则还在（`z-index:9` + 不透明底，见样式约定坑 2）；同时核对表头与表体冻结列的 `left` 偏移是否一致（坑 5） |
-| 商品列表被截断 / 只显示一个商品 | 商品库表格行由"商品级 rowSpan + SKU 行折叠"构成：**表格禁用了 antd 前端分页**（pagination={false}，改用下方商品级 Pagination，PAGE_SIZE=13）。若见商品被从中间切断，检查是否误恢复了 Table 内置分页或改动 `withMoreRowColspan` 的折叠行 colSpan 逻辑 |
+| 改了样式但界面没变 | 三条按顺序查：①`index.html` 被缓存（`main.py` 已输出 `no-cache`，改 `main.py` 需重启后端）；②前端没重新构建（`cd frontend && npm run build`，后端托管的是 `dist/`）；③改的是 antd 控件的样式却被它的运行时样式盖掉 —— antd 5 的 cssinjs 插 `<style>` 位置不受控，这类改动要写在 `styles/antd.css` 里并加 `!important`（见第 1 节样式约定的坑 6）。改页面骨架（`.tbl`/`.card` 等）没有这个问题 |
+| 页面不能上下滚动、下半部分永远看不到 | 九成是高度链断了：antd `<App>` 会多包一层没有高度的 `<div class="ant-app">`，`.app{height:100%}` 就退化成按内容撑高，而 `body` 是 `overflow:hidden`。量 `document.querySelector('.app').clientHeight` 是否等于 `window.innerHeight`；确认 `styles/antd.css` 里的 `.ant-app{height:100%}` 还在（见样式约定坑 4） |
+| 鼠标划过表格、图库时「一闪一闪」 | 三个已知来源：①滚动表格表头上的 `backdrop-filter`（表体持续重绘会让它每帧重新合成，真机会闪）——表头改成实底；②antd `Image` 的悬浮遮罩 `.ant-image-mask`（已关闭）；③悬浮时改变元素盒模型（上浮位移会让指针脱离元素、来回触发）。定位手段：连拍截图比像素差，或扫动鼠标同时采样 `getComputedStyle(td).backgroundColor`，看是否稳定 |
+| 表格又出现竖网格线 / 彩色列块 / 斑马纹 | 说明 `styles/prototype.css` 没被加载或加载顺序不对：检查 `main.tsx` 的 import 顺序是否为 tokens → prototype → antd → index.css。另外 `col-price`/`col-cost`/`col-profit`/`col-hint`/`group-start`/`product-first-row` 这组旧类名已废弃，新口径是 `.calc`（系统计算列）/ `.acc`（人工填写列）蒙版 + `.grp` 分组竖线 + `.head`/`.child`/`.more` 行型 |
+| 横向滚动时冻结列表头「冻不住」、内容从上面透出来 | 冻结表头没打不透明底或被同排普通表头盖住：确认 `.tbl thead th.stick` / `.tbl thead th.stick-r` 规则还在（`z-index:9` + 实底，见样式约定坑 2）。因为列宽、表头偏移、表体偏移三者现在都由同一份列定义数组生成，`left` 错位类问题已不会出现 |
+| 商品列表被截断 / 只显示一个商品 | 商品库表格行由"商品级 rowSpan + SKU 行折叠"构成：**表格不吃 antd 前端分页**，分页交给下方 `.pager`（PAGE_SIZE=13）。若见商品被从中间切断，检查 `.more` 折叠提示行的 `colSpan={columns.length - 4}`（首尾各有一个冻结列不参与合并）是否被改坏 |
+| 表格新增列后列宽/冻结边界不对 | 列宽只在页面组件的 `W` 常量 + 列定义数组里改；冻结列的 `left` 由 `LEFT_IMG` / `LEFT_CODE` 推导。新增列把 `width` 加进 `W` 并在 `columns` 里给 `stick`/`align`/`render`；表格总宽自动 = 各列宽之和 |
 | 在列表页界面上改了值却“没保存” | 外围表格已改为**只读**（编辑只在详情抽屉），如果看到列表里能编辑，说明改动被回退；另外**改完后端 PATCH/新增字段必须重启服务**才生效（旧进程会忽略新字段并返回 200，看起来像"改了没生效"） |
-| 抽屉里建议价看不到 / 要横向拖动 | 抽屉宽度用 `width="94%"`（跟随屏幕）；若在小屏（<1400px）仍放不下属正常。抽屉 SKU 表列宽合计约 1500（矩阵分组模式约 1600），改动列宽时留意 `scroll={{x}}` 与实际列宽之和的匹配 |
+| 抽屉里建议价看不到 / 要横向拖动 | 抽屉宽度用 `width="94%"`（跟随屏幕）；若在小屏（<1400px）仍放不下属正常。抽屉 SKU 表列宽合计约 1430（矩阵分组模式约 1460），改动列宽时改 `SKU_W` 常量即可，表格宽度会自动跟着变（`tableColumns` 求和） |
 | 抽屉 SKU 表没出现颜色分组条 / 想恢复平铺 | 分组条只在「矩阵型规格」商品出现：全部 SKU **恰好两个规格字段**、第一维度有 ≥2 个取值且存在 ≥2 行的组（ProductDetailDrawer 的 `skuGroups` 检测）。单维度商品（每个规格独立）刻意保持平铺；矩阵商品也可用「分组显示」开关切回平铺 |
 | 外围「已上架 x/y 款」不刷新 | 款式级状态存在 `product_skus.manual_sale_status`（2026-09 加列迁移），抽屉开关改后 invalidate products/product 查询；若列表没更新检查该 invalidate 是否被移除 |
 | SKU / 颜色芯片顺序和 1688 页面不一致 | 顺序来自采集快照 `skuProps`（product_service 的 `sort_skus_by_page_order`，读取时排序、按文件 mtime 缓存）；快照缺失或结构变了会**静默回退数据库原顺序**，不猜排序。A0003 等历史快照记录的路径多写了几层库目录，`_load_snapshot_file` 会回退到 `raw/<库>/<货号>/` 按同名/最新 initial-*.json 兜底 |

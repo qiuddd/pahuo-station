@@ -34,8 +34,6 @@ function BrandMark() {
 function AppInner() {
   const location = useLocation()
   const navigate = useNavigate()
-  // 商品库两个库都是「全出血」布局：工具栏/表头/分页贴边并冻结
-  const fullBleed = location.pathname === '/library' || location.pathname === '/overseas'
 
   return (
     <div className="app">
@@ -63,7 +61,8 @@ function AppInner() {
         </nav>
       </header>
 
-      <main className={fullBleed ? 'workspace tight' : 'workspace'}>
+      {/* 工作区：页面各自决定用 .scroller（居中留白）还是 .scroller.tight（全出血表格） */}
+      <main className="workspace">
         <Routes>
           <Route path="/" element={<Navigate to="/library" replace />} />
           <Route path="/library" element={<ProductLibrary key="domestic" library="domestic" />} />

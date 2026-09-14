@@ -1,12 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  App, Button, Drawer, Descriptions, Empty, Image, Input, InputNumber, Modal,
-  Popconfirm, Select, Slider, Space, Switch, Table, Tabs, Tag, Tooltip, Upload,
+  App, Checkbox, Drawer, Image, Input, InputNumber, Modal, Popconfirm, Select, Slider, Switch, Tooltip, Upload,
 } from 'antd'
-import type { ColumnsType } from 'antd/es/table'
 import {
-  CaretRightOutlined, CheckCircleOutlined, CloudDownloadOutlined, DeleteOutlined,
-  DownloadOutlined, PlusOutlined, StopOutlined, SyncOutlined, ThunderboltOutlined,
+  ArrowLeftOutlined, CaretRightOutlined, DeleteOutlined, PlusOutlined, SyncOutlined,
 } from '@ant-design/icons'
 import {
   useBulkDeleteSkus, useBulkSkuStatus, useBulkStock, useCategories, useCreateSku,
@@ -38,6 +35,11 @@ const skuImgUrl = (s: Sku): string | null => {
   return s.local_sku_image_path ? `/files/${s.local_sku_image_path}` : remote
 }
 
+/** 商品状态 → 胶囊色（未上架灰 / 已上架绿 / 下架红 / 暂停橙） */
+const STATUS_TONE: Record<string, string> = {
+  unlisted: 'gray', listed: 'green', delisted: 'red', paused: 'orange', out_of_stock: 'red',
+}
+
 /** 矩阵型 SKU 的第一维度分组（如 颜色×尺寸 中的一组颜色） */
 interface SkuGroup {
   key: string
@@ -45,6 +47,26 @@ interface SkuGroup {
   image: string | null
   skus: Sku[]
 }
+
+/** 列定义：colgroup / thead / 每行单元格都由这里驱动，保证三处不错位 */
+type Col = {
+  key: string
+  title: React.ReactNode
+  width: number
+  cls?: string
+  align?: 'right' | 'center'
+  stick?: 'left' | 'last' | 'right'
+  render: (s: Sku) => React.ReactNode
+  /** 矩阵模式下该列被替换掉（规格图 / 规格 两列） */
+  matrixHidden?: boolean
+}
+
+const SKU_W = {
+  sel: 36, code: 96, status: 60, img: 64, spec: 220, stock: 116, source: 80, freight: 92,
+  list: 92, landed: 80, discount: 72, cost: 88, costItem: 72, profit: 78, margin: 72,
+  suggest: 112, act: 72, dim1: 170, dim2: 160,
+}
+const SKU_LEFT_CODE = SKU_W.sel
 
 export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const { message } = App.useApp()
@@ -60,6 +82,10 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const { data: settings } = useSettings()
   const { data: categories } = useCategories()
   const suggestPrices = useSuggestPrices()
+
+  const [tab, setTab] = useState<'info' | 'skus' | 'images' | 'rules'>('info')
+  const tabsRef = useRef<HTMLDivElement>(null)
+  const [ink, setInk] = useState({ left: 0, width: 0 })
 
   const [addSkuOpen, setAddSkuOpen] = useState(false)
   /** 新增 SKU 表单（电商后台风格：逐字段填写） */
@@ -167,23 +193,6 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     (p?.skus ?? []).find((s) => s.pricing.cost_items?.length)?.pricing.cost_items ?? []
   ), [p])
 
-  const costDetailColumns: ColumnsType<Sku> = costItems.map((c, i) => ({
-    title: c.name,
-    key: `cost_${i}`,
-    width: 72,
-    align: 'right',
-    className: 'calc',
-    render: (_: unknown, s: Sku) => {
-      const item = s.pricing.cost_items?.[i]
-      return (
-        <span className="num-cell price-hint">
-          {item?.amount_cents != null ? fmt(item.amount_cents) : '-'}
-          {item?.overridden ? <Tag color="purple" style={{ marginLeft: 3 }}>覆</Tag> : null}
-        </span>
-      )
-    },
-  }))
-
   // 建议价成本加成率滑块（null=使用全局默认加成率）
   const defaultMarginPct = settings ? settings.target_margin_bps / 100 : 30
   const [suggestMargin, setSuggestMargin] = useState<number | null>(null)
@@ -192,15 +201,32 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
 
   useEffect(() => () => { if (debounceRef.current) clearTimeout(debounceRef.current) }, [])
 
-  // 抽屉关闭时重置滑块与矩阵筛选
+  // 抽屉关闭时重置滑块、矩阵筛选与页签
   useEffect(() => {
     if (productId === null) {
       setSuggestMargin(null)
       setSuggestCache({})
       setMatrixFilter(null)
       setGroupedView(true)
+      setTab('info')
+      setCostDetailOpen(false)
+      setSelectedSkuIds([])
     }
   }, [productId])
+
+  // 页签下划线跟着当前页签走（原型的 .tabs .ink）
+  useEffect(() => {
+    const btn = tabsRef.current?.querySelector<HTMLButtonElement>('button.on')
+    if (btn) setInk({ left: btn.offsetLeft + 6, width: btn.offsetWidth - 12 })
+  }, [tab, productId, p?.skus.length])
+  useEffect(() => {
+    const onResize = () => {
+      const btn = tabsRef.current?.querySelector<HTMLButtonElement>('button.on')
+      if (btn) setInk({ left: btn.offsetLeft + 6, width: btn.offsetWidth - 12 })
+    }
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   const fetchSuggest = (marginPct: number) => {
     const prices = [...new Set((p?.skus ?? [])
@@ -310,20 +336,42 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     )
   }
 
-  const skuColumns: ColumnsType<Sku> = [
+  // ---------- SKU 表列定义 ----------
+  const skuColumns: Col[] = [
     {
-      title: 'SKU',
-      key: 'code',
-      width: 96,
-      render: (_: unknown, s: Sku) => (
-        <div style={{ fontWeight: 600, fontFamily: 'var(--mono)', fontSize: 12 }}>{s.internal_sku_code}</div>
+      key: 'sel',
+      title: (
+        <Checkbox
+          checked={displaySkus.length > 0 && selectedSkuIds.length === displaySkus.length}
+          indeterminate={selectedSkuIds.length > 0 && selectedSkuIds.length < displaySkus.length}
+          onChange={(e) => setSelectedSkuIds(e.target.checked ? displaySkus.map((s) => s.id) : [])}
+        />
+      ),
+      width: SKU_W.sel,
+      cls: 'colsel',
+      stick: 'left',
+      render: (s) => (
+        <Checkbox
+          checked={selectedSkuIds.includes(s.id)}
+          onChange={(e) => setSelectedSkuIds((prev) => (
+            e.target.checked ? [...prev, s.id] : prev.filter((x) => x !== s.id)
+          ))}
+        />
       ),
     },
     {
-      title: '上架',
+      key: 'code',
+      title: 'SKU',
+      width: SKU_W.code,
+      stick: 'last',
+      render: (s) => <span className="tag mono">{s.internal_sku_code}</span>,
+    },
+    {
       key: 'sku_status',
-      width: 60,
-      render: (_: unknown, s: Sku) => (
+      title: '上架',
+      width: SKU_W.status,
+      cls: 'colsel',
+      render: (s) => (
         <Tooltip title={s.manual_sale_status === 'listed' ? '已上架：点击下架该款式' : '未上架：点击上架该款式'}>
           <Switch
             size="small"
@@ -340,23 +388,25 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       ),
     },
     {
-      title: '规格图',
       key: 'sku_img',
-      width: 64,
-      render: (_: unknown, s: Sku) => {
+      title: '规格图',
+      width: SKU_W.img,
+      cls: 'colsel',
+      matrixHidden: true,
+      render: (s) => {
         const url = skuImgUrl(s)
         return (
-          <div className="img-card" style={{ width: 44, position: 'relative' }}>
+          <div className="img-card" style={{ width: 44, height: 44, display: 'inline-block', position: 'relative' }}>
             {url ? (
               <Image
                 src={url}
                 width={44}
                 height={44}
-                style={{ objectFit: 'cover', borderRadius: 4 }}
+                style={{ objectFit: 'cover' }}
                 fallback="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
               />
             ) : (
-              <div style={{ width: 44, height: 44, background: 'var(--fill-1)', borderRadius: 9, lineHeight: '44px', textAlign: 'center', fontSize: 11, color: 'var(--label-4)' }}>无</div>
+              <div style={{ width: 44, height: 44, background: 'var(--fill-1)', lineHeight: '44px', textAlign: 'center', fontSize: 11, color: 'var(--label-4)' }}>无</div>
             )}
             {/* 本地替换规格图（上传即覆盖） */}
             <Upload
@@ -367,24 +417,23 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                 { onSuccess: () => message.success('规格图已替换'), onError: (e) => message.error(e.message) },
               )}
             >
-              <Button className="img-card-del" size="small" type="text" title="上传本地图片替换">
+              <button type="button" className="img-card-del" title="上传本地图片替换">
                 <SyncOutlined style={{ fontSize: 12 }} />
-              </Button>
+              </button>
             </Upload>
           </div>
         )
       },
     },
     {
-      title: '规格（可编辑）',
       key: 'spec',
-      width: 150,
-      render: (_: unknown, s: Sku) => {
+      title: '规格（可编辑）',
+      width: SKU_W.spec,
+      matrixHidden: true,
+      render: (s) => {
         // 每个规格参数独立一行（颜色/尺码…），名称与值分别可编辑，互不影响
         const specArr = specOf(s)
-        if (!specArr.length) {
-          return <span style={{ color: 'var(--label-4)' }}>-</span>
-        }
+        if (!specArr.length) return <span className="mute">-</span>
         const saveSpec = (idx: number, patch: { name?: string; value?: string }) => {
           const next = specArr.map((it, i) => (i === idx ? { ...it, ...patch } : { ...it }))
           patchSku.mutate(
@@ -415,18 +464,19 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       },
     },
     {
-      title: '库存（可编辑）',
       key: 'stock',
-      width: 120,
-      render: (_: unknown, s: Sku) => (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+      title: '库存（可编辑）',
+      width: SKU_W.stock,
+      align: 'right',
+      render: (s) => (
+        <div className="cell-edit" style={{ justifyContent: 'flex-end' }}>
           <InputNumber
             size="small"
             min={0}
             precision={0}
             value={s.source_stock ?? undefined}
             placeholder="未知"
-            style={{ width: 72 }}
+            style={{ width: 78 }}
             onBlur={(e) => {
               const raw = (e.target as HTMLInputElement).value.trim()
               const n = raw === '' ? null : parseInt(raw, 10)
@@ -443,17 +493,19 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       ),
     },
     {
+      key: 'source_price',
       title: '货源价',
-      dataIndex: 'source_unit_price_cents',
-      width: 80,
+      width: SKU_W.source,
       align: 'right',
-      className: 'group-start',
-      render: (v: number | null) => (v != null ? <span className="num-cell price-source">{fmt(v)}</span> : '-'),
+      cls: 'grp',
+      render: (s) => (s.source_unit_price_cents != null
+        ? <span className="num-cell price-source">{fmt(s.source_unit_price_cents)}</span>
+        : <span className="mute">-</span>),
     },
     {
+      key: 'freight',
       title: '运费',
-      key: 'shipping',
-      width: 95,
+      width: SKU_W.freight,
       align: 'right',
       render: () => {
         const src = p?.source_shipping_fee_cents
@@ -477,12 +529,12 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       },
     },
     {
-      title: '定价',
       key: 'list',
-      width: 95,
+      title: '定价',
+      width: SKU_W.list,
       align: 'right',
-      className: 'acc',
-      render: (_: unknown, s: Sku) => (
+      cls: 'acc',
+      render: (s) => (
         <EditablePrice
           cents={s.list_price_cents}
           onSave={(cents) => patchSku.mutate(
@@ -492,9 +544,26 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
         />
       ),
     },
-    { title: '到手价', dataIndex: ['pricing', 'sale_price_cents'], width: 80, align: 'right', render: (v: number | null) => (v != null ? <span className="num-cell price-final">{fmt(v)}</span> : '-') },
-    { title: '优惠', dataIndex: ['pricing', 'discount_total_cents'], width: 80, align: 'right', render: (v: number) => (v ? <span className="num-cell price-hint">{`-${fmt(v)}`}</span> : <span className="blank-dash" />) },
     {
+      key: 'landed',
+      title: '到手价',
+      width: SKU_W.landed,
+      align: 'right',
+      render: (s) => (s.pricing.sale_price_cents != null
+        ? <span className="num-cell price-final">{fmt(s.pricing.sale_price_cents)}</span>
+        : <span className="mute">-</span>),
+    },
+    {
+      key: 'discount',
+      title: '优惠',
+      width: SKU_W.discount,
+      align: 'right',
+      render: (s) => (s.pricing.discount_total_cents
+        ? <span className="num-cell price-hint">-{fmt(s.pricing.discount_total_cents)}</span>
+        : <span className="blank-dash" />),
+    },
+    {
+      key: 'total_cost',
       title: (
         <span
           className="cost-expand"
@@ -503,47 +572,79 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
         >
           <CaretRightOutlined
             rotate={costDetailOpen ? 90 : 0}
-            style={{ fontSize: 11, color: costDetailOpen ? 'var(--red-ink)' : 'var(--label-4)', marginRight: 3 }}
+            style={{ fontSize: 11, color: costDetailOpen ? 'var(--red-ink)' : 'var(--label-4)' }}
           />
           <span>总成本</span>
         </span>
       ),
-      key: 'total_cost',
-      width: 90,
+      width: SKU_W.cost,
       align: 'right',
-      className: 'calc group-start',
-      render: (_: unknown, s: Sku) => {
-        const v = s.pricing.total_cost_cents
-        return <span className="num-cell price-cost">{v != null ? fmt(v) : '-'}</span>
-      },
+      cls: 'grp calc',
+      render: (s) => (s.pricing.total_cost_cents != null
+        ? <span className="num-cell price-cost">{fmt(s.pricing.total_cost_cents)}</span>
+        : <span className="mute">-</span>),
     },
-    ...(costDetailOpen ? costDetailColumns : []),
-    { title: '利润', dataIndex: ['pricing', 'profit_cents'], width: 80, align: 'right', className: 'calc', render: (v: number | null, s: Sku) => (v != null ? <span className="num-cell price-profit" style={{ color: marginColor(s.pricing.margin) }}>{fmt(v)}</span> : '-') },
-    { title: '利润率', dataIndex: ['pricing', 'margin'], width: 70, align: 'right', className: 'calc', render: (v: number | null) => (v == null ? <span className="price-none">-</span> : <span className={`mg-pill ${marginTone(v)}`}>{fmtMargin(v)}</span>) },
-    {
-      title: () => (
-        <Space size={2}>
-          建议价
-          <Button size="small" type="link" style={{ padding: 0, fontSize: 12 }} onClick={adoptAllSuggested}>
-            全部采纳
-          </Button>
-        </Space>
-      ),
-      key: 'suggested',
-      width: 118,
+    // 成本明细展开列（点表头箭头或顶部「成本明细」展开）
+    ...(costDetailOpen ? costItems.map((c, i): Col => ({
+      key: `cost_${i}`,
+      title: c.name,
+      width: SKU_W.costItem,
       align: 'right',
-      render: (_: unknown, s: Sku) => {
+      cls: 'calc',
+      render: (s: Sku) => {
+        const item = s.pricing.cost_items?.[i]
+        return (
+          <span className="num-cell price-hint">
+            {item?.amount_cents != null ? fmt(item.amount_cents) : '-'}
+            {item?.overridden ? <span className="tag ovr" style={{ marginLeft: 3 }}>覆</span> : null}
+          </span>
+        )
+      },
+    })) : []),
+    {
+      key: 'profit',
+      title: '利润',
+      width: SKU_W.profit,
+      align: 'right',
+      cls: 'calc',
+      render: (s) => (s.pricing.profit_cents != null
+        ? <span className="num-cell price-profit" style={{ color: marginColor(s.pricing.margin) }}>{fmt(s.pricing.profit_cents)}</span>
+        : <span className="mute">-</span>),
+    },
+    {
+      key: 'margin',
+      title: '利润率',
+      width: SKU_W.margin,
+      align: 'right',
+      cls: 'calc',
+      render: (s) => (s.pricing.margin == null
+        ? <span className="price-none">-</span>
+        : <span className={`mg-pill ${marginTone(s.pricing.margin)}`}>{fmtMargin(s.pricing.margin)}</span>),
+    },
+    {
+      key: 'suggest',
+      title: (
+        <span className="th">
+          建议价
+          <button type="button" className="txt" style={{ color: 'var(--accent)', background: 'none', fontSize: 11.5, padding: '0 2px' }} onClick={adoptAllSuggested}>
+            全部采纳
+          </button>
+        </span>
+      ),
+      width: SKU_W.suggest,
+      align: 'right',
+      render: (s) => {
         const v = rowSuggest(s)
-        if (v === undefined) {
-          return <span className="num-cell" style={{ color: 'var(--label-4)' }}>计算中…</span>
-        }
+        if (v === undefined) return <span className="num-cell" style={{ color: 'var(--label-4)' }}>计算中…</span>
         if (suggestMargin != null) {
           return (
-            <Space size={2}>
+            <span className="cell-edit" style={{ justifyContent: 'flex-end' }}>
               <span className="num-cell price-suggest">{v != null ? fmt(v) : '-'}</span>
               {v != null && (
-                <Button
-                  size="small" type="link" style={{ padding: 0 }}
+                <button
+                  type="button"
+                  className="txt"
+                  style={{ color: 'var(--accent)', background: 'var(--accent-soft)', fontSize: 11.5, padding: '2px 7px', borderRadius: 6 }}
                   onClick={() => patchSku.mutate(
                     { id: s.id, productId: productId!, data: { list_price_cents: v } },
                     {
@@ -553,125 +654,133 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                   )}
                 >
                   设价
-                </Button>
+                </button>
               )}
-            </Space>
+            </span>
           )
         }
         return (
-          <Space size={4}>
+          <span className="cell-edit" style={{ justifyContent: 'flex-end' }}>
             <span className="num-cell price-suggest">{v != null ? fmt(v) : '-'}</span>
             {v != null && (
-              <Button size="small" type="link" style={{ padding: 0 }} onClick={() => adoptSuggested(s)}>
+              <button
+                type="button"
+                className="txt"
+                style={{ color: 'var(--accent)', background: 'var(--accent-soft)', fontSize: 11.5, padding: '2px 7px', borderRadius: 6 }}
+                onClick={() => adoptSuggested(s)}
+                title="采纳建议价，填入本行定价"
+              >
                 采纳
-              </Button>
+              </button>
             )}
-          </Space>
+          </span>
         )
       },
     },
     {
-      title: '操作',
       key: 'actions',
-      width: 60,
-      fixed: 'right',
-      render: (_: unknown, s: Sku) => (
-        <Popconfirm
-          title={`删除 SKU ${s.internal_sku_code}？`}
-          onConfirm={() => deleteSku.mutate(
-            { skuId: s.id, productId: productId! },
-            { onSuccess: () => message.success('已删除'), onError: (e) => message.error(e.message) },
-          )}
-        >
-          <Button size="small" type="text" danger icon={<DeleteOutlined />} />
-        </Popconfirm>
+      title: '操作',
+      width: SKU_W.act,
+      stick: 'right',
+      render: (s) => (
+        <div className="row-act">
+          <Popconfirm
+            title={`删除 SKU ${s.internal_sku_code}？`}
+            onConfirm={() => deleteSku.mutate(
+              { skuId: s.id, productId: productId! },
+              { onSuccess: () => message.success('已删除'), onError: (e) => message.error(e.message) },
+            )}
+          >
+            <button type="button" className="del" title="删除此 SKU">
+              <DeleteOutlined style={{ fontSize: 13 }} />
+            </button>
+          </Popconfirm>
+        </div>
       ),
     },
   ]
 
-  // 矩阵模式列：把「规格图 / 规格」两列替换为「颜色（整组合并）+ 第二维度」两列，其余列复用
-  let tableColumns: ColumnsType<Sku> = skuColumns
-  if (matrixMode && p && p.skus.length) {
-    const d1Name = specOf(p.skus[0])[0]?.name || '颜色'
-    const d2Name = specOf(p.skus[0])[1]?.name || '规格'
-    const colorCol: ColumnsType<Sku>[number] = {
-      title: d1Name,
-      key: 'matrix_dim1',
-      width: 170,
-      onCell: (s) => ({ rowSpan: rowSpanMap.get(s.id) ?? 1 }),
-      render: (_: unknown, s: Sku) => {
-        if ((rowSpanMap.get(s.id) ?? 1) === 0) return null
-        const g = skuGroupOf.get(s.id)
-        if (!g) return null
-        return (
-          <div style={{ display: 'flex', gap: 8, alignItems: 'flex-start' }}>
-            {/* 组规格图整组共用；替换上传应用到组内首个 SKU */}
-            <div className="img-card" style={{ width: 44, flex: '0 0 auto', position: 'relative' }}>
-              {g.image ? (
-                <Image
-                  src={g.image}
-                  width={44}
-                  height={44}
-                  style={{ objectFit: 'cover', borderRadius: 4 }}
-                  fallback="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
-                />
-              ) : (
-                <div style={{ width: 44, height: 44, background: 'var(--fill-1)', borderRadius: 9, lineHeight: '44px', textAlign: 'center', fontSize: 11, color: 'var(--label-4)' }}>无</div>
-              )}
-              <Upload
-                showUploadList={false}
-                accept="image/*"
-                customRequest={({ file }) => uploadSkuImg.mutate(
-                  { skuId: g.skus[0].id, file: file as File },
-                  { onSuccess: () => message.success('规格图已替换（整组共用同一图）'), onError: (e) => message.error(e.message) },
-                )}
-              >
-                <Button className="img-card-del" size="small" type="text" title="上传本地图片替换该组规格图">
-                  <SyncOutlined style={{ fontSize: 12 }} />
-                </Button>
-              </Upload>
-            </div>
-            <div style={{ minWidth: 0, flex: '1 1 auto' }}>
-              <EditableText
-                value={g.name}
-                onSave={(v) => saveGroupSpec(g, { value: v })}
-                style={{ fontWeight: 600 }}
-                ellipsis
+  // 矩阵模式列：把「规格图 / 规格」两列换成「颜色（整组合并）+ 第二维度」
+  const d1Name = p?.skus.length ? (specOf(p.skus[0])[0]?.name || '颜色') : '颜色'
+  const d2Name = p?.skus.length ? (specOf(p.skus[0])[1]?.name || '规格') : '规格'
+
+  const dim1Col: Col = {
+    key: 'matrix_dim1',
+    title: d1Name,
+    width: SKU_W.dim1,
+    render: (s) => {
+      const g = skuGroupOf.get(s.id)
+      if (!g) return null
+      return (
+        <div className="cellwrap" style={{ alignItems: 'flex-start' }}>
+          {/* 组规格图整组共用；替换上传应用到组内首个 SKU */}
+          <div className="img-card" style={{ width: 44, height: 44, flex: '0 0 auto', position: 'relative' }}>
+            {g.image ? (
+              <Image
+                src={g.image}
+                width={44}
+                height={44}
+                style={{ objectFit: 'cover' }}
+                fallback="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciLz4="
               />
-              <div style={{ fontSize: 11, color: 'var(--label-3)', marginTop: 2 }}>
-                {g.skus.length} 个{d2Name}
-                {g.skus.some((s) => s.manual_sale_status === 'listed') && (
-                  <span style={{ color: 'var(--green-ink)', marginLeft: 4 }}>
-                    已上架 {g.skus.filter((s) => s.manual_sale_status === 'listed').length}
-                  </span>
-                )}
-              </div>
+            ) : (
+              <div style={{ width: 44, height: 44, background: 'var(--fill-1)', lineHeight: '44px', textAlign: 'center', fontSize: 11, color: 'var(--label-4)' }}>无</div>
+            )}
+            <Upload
+              showUploadList={false}
+              accept="image/*"
+              customRequest={({ file }) => uploadSkuImg.mutate(
+                { skuId: g.skus[0].id, file: file as File },
+                { onSuccess: () => message.success('规格图已替换（整组共用同一图）'), onError: (e) => message.error(e.message) },
+              )}
+            >
+              <button type="button" className="img-card-del" title="上传本地图片替换该组规格图">
+                <SyncOutlined style={{ fontSize: 12 }} />
+              </button>
+            </Upload>
+          </div>
+          <div style={{ minWidth: 0, flex: '1 1 auto' }}>
+            <EditableText
+              value={g.name}
+              onSave={(v) => saveGroupSpec(g, { value: v })}
+              style={{ fontWeight: 600 }}
+              ellipsis
+            />
+            <div style={{ fontSize: 11, color: 'var(--label-3)', marginTop: 2 }}>
+              {g.skus.length} 个{d2Name}
+              {g.skus.some((s) => s.manual_sale_status === 'listed') && (
+                <span style={{ color: 'var(--green-ink)', marginLeft: 4 }}>
+                  已上架 {g.skus.filter((s) => s.manual_sale_status === 'listed').length}
+                </span>
+              )}
             </div>
           </div>
-        )
-      },
-    }
-    const dim2Col: ColumnsType<Sku>[number] = {
-      title: d2Name,
-      key: 'matrix_dim2',
-      width: 150,
-      render: (_: unknown, s: Sku) => {
-        const it = specOf(s)[1]
-        if (!it) return <span style={{ color: 'var(--label-4)' }}>-</span>
-        return (
-          <EditableText value={it.value} onSave={(v) => saveDim2Spec(s, { value: v })} ellipsis />
-        )
-      },
-    }
-    const cols = skuColumns.filter(
-      (c) => (c as { key?: string }).key !== 'sku_img' && (c as { key?: string }).key !== 'spec',
-    )
-    // 颜色/尺寸两列插在「上架」开关之后，保持 编码→开关→维度 的阅读顺序
-    const codeIdx = cols.findIndex((c) => (c as { key?: string }).key === 'code')
-    const statusIdx = cols.findIndex((c) => (c as { key?: string }).key === 'sku_status')
-    cols.splice((statusIdx >= 0 ? statusIdx : codeIdx) + 1, 0, colorCol, dim2Col)
-    tableColumns = cols
+        </div>
+      )
+    },
   }
+
+  const dim2Col: Col = {
+    key: 'matrix_dim2',
+    title: d2Name,
+    width: SKU_W.dim2,
+    render: (s) => {
+      const it = specOf(s)[1]
+      if (!it) return <span className="mute">-</span>
+      return <EditableText value={it.value} onSave={(v) => saveDim2Spec(s, { value: v })} ellipsis />
+    },
+  }
+
+  const tableColumns: Col[] = matrixMode
+    ? [
+      ...skuColumns.filter((c) => !c.matrixHidden).slice(0, 3),
+      dim1Col,
+      dim2Col,
+      ...skuColumns.filter((c) => !c.matrixHidden).slice(3),
+    ]
+    : skuColumns
+
+  const tableWidth = tableColumns.reduce((s, c) => s + c.width, 0)
 
   /** 矩阵分组芯片条上的单个芯片（1688 式：规格图 + 名称 + 已上架/总数） */
   const groupChip = (g: SkuGroup | null) => {
@@ -682,23 +791,16 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       ? g.skus.filter((s) => s.manual_sale_status === 'listed').length
       : (skuGroups?.reduce((n, x) => n + x.skus.filter((s) => s.manual_sale_status === 'listed').length, 0) ?? 0)
     return (
-      <div
+      <button
         key={g?.key ?? '__all'}
+        type="button"
+        className={`chip${selected ? ' on' : ''}`}
+        style={{ padding: '2px 9px 2px 2px', cursor: groupedView ? 'pointer' : 'default', opacity: groupedView ? 1 : 0.55 }}
+        title={`${label}（${count} 个规格，已上架 ${listed}）`}
         onClick={() => {
           if (!groupedView) return
           setMatrixFilter(g ? (matrixFilter === g.key ? null : g.key) : null)
         }}
-        style={{
-          display: 'flex', alignItems: 'center', gap: 6,
-          padding: '2px 9px 2px 2px', borderRadius: 999, maxWidth: 160,
-          cursor: groupedView ? 'pointer' : 'default',
-          border: '1px solid transparent',
-          background: selected ? 'var(--accent-soft)' : 'var(--fill-1)',
-          boxShadow: selected ? '0 0 0 .5px var(--accent)' : 'none',
-          opacity: groupedView ? 1 : 0.55,
-          transition: 'background var(--t-fast)',
-        }}
-        title={`${label}（${count} 个规格，已上架 ${listed}）`}
       >
         {g?.image ? (
           <img
@@ -712,15 +814,10 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
           <div style={{ width: 26, height: 26, background: 'var(--fill-2)', borderRadius: 8, flex: '0 0 auto' }} />
         )}
         <span style={{ fontSize: 12, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{label}</span>
-        <span
-          style={{
-            fontSize: 11, flex: '0 0 auto',
-            color: listed > 0 ? 'var(--green-ink)' : 'var(--label-3)', fontWeight: listed > 0 ? 600 : 400,
-          }}
-        >
+        <span className="cnt-num" style={{ color: listed > 0 ? 'var(--green-ink)' : 'var(--label-3)', fontWeight: listed > 0 ? 600 : 400, fontSize: 11 }}>
           {listed > 0 ? `${listed}/${count}` : count}
         </span>
-      </div>
+      </button>
     )
   }
 
@@ -732,186 +829,260 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const mainImages = (p?.images ?? []).filter((i) => i.image_type === 'main' && i.url)
   const detailImages = (p?.images ?? []).filter((i) => i.image_type === 'detail' && i.url)
 
+  const paneScroll: React.CSSProperties = { padding: '18px 20px 34px' }
+
   return (
     <Drawer
-      title={p ? `${p.product_code} · ${p.work_title || p.source_title || ''}` : '商品详情'}
       width="94%"
       open={productId !== null}
       onClose={onClose}
       loading={isLoading}
+      closable={false}
       destroyOnClose
+      styles={{ body: { padding: 0 } }}
     >
       {p && (
-        <Tabs
-          items={[
-            {
-              key: 'info',
-              label: '基本信息',
-              children: (
-                <div className="panel">
-                <Descriptions size="small" column={2} bordered>
-                  <Descriptions.Item label="标题文案" span={2}>
-                    <EditableText
-                      value={p.work_title}
-                      placeholder="点击编辑标题文案"
-                      onSave={(v) => patchProduct.mutate(
-                        { id: p.id, data: { work_title: v } },
-                        { onSuccess: () => message.success('标题已更新'), onError: (e) => message.error(e.message) },
-                      )}
-                    />
-                  </Descriptions.Item>
-                  <Descriptions.Item label="原始标题" span={2}>
-                    <span style={{ color: 'var(--label-3)' }}>{p.source_title || '-'}</span>
-                  </Descriptions.Item>
-                  <Descriptions.Item label="描述文案" span={2}>
-                    <EditableText
-                      value={p.work_description}
-                      placeholder="点击编辑描述文案"
-                      onSave={(v) => patchProduct.mutate(
-                        { id: p.id, data: { work_description: v } },
-                        { onSuccess: () => message.success('描述已更新'), onError: (e) => message.error(e.message) },
-                      )}
-                    />
-                  </Descriptions.Item>
-                  <Descriptions.Item label="分类">
-                    <Select
-                      size="small"
-                      allowClear
-                      placeholder="未分类"
-                      style={{ width: '100%' }}
-                      value={p.category?.id}
-                      options={(categories ?? []).map((c) => ({ value: c.id, label: c.name }))}
-                      onChange={(v) => patchProduct.mutate(
-                        { id: p.id, data: { category_id: v ?? 0 } },
-                        { onSuccess: () => message.success('分类已更新'), onError: (e) => message.error(e.message) },
-                      )}
-                    />
-                  </Descriptions.Item>
-                  <Descriptions.Item label="供应商">{p.supplier?.shop_name || p.supplier?.company_name || '-'}</Descriptions.Item>
-                  <Descriptions.Item label="状态">
-                    <Select
-                      size="small"
-                      style={{ width: '100%' }}
-                      value={p.manual_sale_status}
-                      options={Object.entries(SALE_STATUS_LABELS)
-                        .filter(([k]) => k !== 'out_of_stock')
-                        .map(([value, label]) => ({ value, label }))}
-                      onChange={(v) => patchProduct.mutate(
-                        { id: p.id, data: { manual_sale_status: v } },
-                        { onSuccess: () => message.success('状态已更新'), onError: (e) => message.error(e.message) },
-                      )}
-                    />
-                  </Descriptions.Item>
-                  <Descriptions.Item label="销量">{p.sales_text || '无'}</Descriptions.Item>
-                  <Descriptions.Item label="SKU 数">
-                    {p.skus.length}
-                    {p.sku_status_summary && (
-                      <span style={{ color: p.sku_status_summary.listed > 0 ? 'var(--green-ink)' : 'var(--label-4)' }}>
-                        （已上架 {p.sku_status_summary.listed}）
-                      </span>
-                    )}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="货源价区间">{p.price_range.source.min != null ? `${fmt(p.price_range.source.min)} ~ ${fmt(p.price_range.source.max)}` : '-'}</Descriptions.Item>
-                  <Descriptions.Item label="运费">
-                    <EditablePrice
-                      cents={p.source_shipping_fee_cents}
-                      placeholder="未设置"
-                      onSave={(cents) => patchProduct.mutate(
-                        { id: p.id, data: { source_shipping_fee_cents: cents ?? 0 } },
-                        { onSuccess: () => message.success('运费已更新'), onError: (e) => message.error(e.message) },
-                      )}
-                    />
-                  </Descriptions.Item>
-                  <Descriptions.Item label="起订量">{p.source_min_order_quantity ?? '-'}</Descriptions.Item>
-                  <Descriptions.Item label="重量">{p.source_weight || '-'}</Descriptions.Item>
-                  <Descriptions.Item label="1688 链接" span={2}>
-                    {p.source_url ? <a href={p.source_url} target="_blank" rel="noreferrer">{p.source_url}</a> : '-'}
-                  </Descriptions.Item>
-                  <Descriptions.Item label="备注" span={2}>
-                    <EditableText
-                      value={p.notes}
-                      placeholder="点击编辑备注"
-                      onSave={(v) => patchProduct.mutate(
-                        { id: p.id, data: { notes: v } },
-                        { onSuccess: () => message.success('备注已更新'), onError: (e) => message.error(e.message) },
-                      )}
-                    />
-                  </Descriptions.Item>
-                  {p.source_attributes && (
-                    <Descriptions.Item label="原始属性" span={2}>
-                      <div style={{ maxHeight: 140, overflow: 'auto' }}>
-                        {Object.entries(p.source_attributes).map(([k, v]) => (
-                          <div key={k}><b>{k}</b>：{v}</div>
-                        ))}
+        <>
+          {/* ── 详情页头（原型 .detail-head） ── */}
+          <div className="detail-head">
+            <button type="button" className="back-btn" title="返回商品库" onClick={onClose}>
+              <ArrowLeftOutlined style={{ fontSize: 13 }} />
+            </button>
+            <span className="code">{p.product_code}</span>
+            <span className="ttl">{p.work_title || p.source_title || '未命名商品'}</span>
+            <div className="sp">
+              <span className={`pill ${STATUS_TONE[p.manual_sale_status] ?? 'gray'}`}>
+                {SALE_STATUS_LABELS[p.manual_sale_status] || p.manual_sale_status}
+              </span>
+              <button
+                type="button"
+                className={`btn sm${costDetailOpen ? ' tinted' : ''}`}
+                onClick={() => { setTab('skus'); setCostDetailOpen((v) => !v) }}
+              >
+                成本明细
+              </button>
+            </div>
+          </div>
+
+          <div className="dmain">
+            {/* ── 页签（原型 .tabs + .ink） ── */}
+            <div className="tabs" ref={tabsRef}>
+              <button type="button" className={tab === 'info' ? 'on' : ''} onClick={() => setTab('info')}>基本信息</button>
+              <button type="button" className={tab === 'skus' ? 'on' : ''} onClick={() => setTab('skus')}>
+                SKU 与定价<span className="cnt">{p.skus.length}</span>
+              </button>
+              <button type="button" className={tab === 'images' ? 'on' : ''} onClick={() => setTab('images')}>
+                图片<span className="cnt">{mainImages.length + detailImages.length}</span>
+              </button>
+              <button type="button" className={tab === 'rules' ? 'on' : ''} onClick={() => setTab('rules')}>参数覆盖</button>
+              <span className="ink" style={{ left: ink.left, width: ink.width }} />
+            </div>
+
+            {/* ── 基本信息（原型 .kv 键值网格） ── */}
+            {tab === 'info' && (
+              <div className="scroller">
+                <div style={{ maxWidth: 1080, margin: '0 auto' }}>
+                  <div className="card">
+                    <div className="card-bd">
+                      <div className="kv">
+                        <div>
+                          <div className="kv-row">
+                            <div className="k">标题文案</div>
+                            <div className="v">
+                              <EditableText
+                                value={p.work_title}
+                                placeholder="点击编辑标题文案"
+                                onSave={(v) => patchProduct.mutate(
+                                  { id: p.id, data: { work_title: v } },
+                                  { onSuccess: () => message.success('标题已更新'), onError: (e) => message.error(e.message) },
+                                )}
+                              />
+                            </div>
+                          </div>
+                          <div className="kv-row">
+                            <div className="k">原始标题</div>
+                            <div className="v"><div className="static" style={{ color: 'var(--label-2)' }}>{p.source_title || '-'}</div></div>
+                          </div>
+                          <div className="kv-row">
+                            <div className="k">描述文案</div>
+                            <div className="v">
+                              <EditableText
+                                value={p.work_description}
+                                placeholder="点击编辑描述文案"
+                                onSave={(v) => patchProduct.mutate(
+                                  { id: p.id, data: { work_description: v } },
+                                  { onSuccess: () => message.success('描述已更新'), onError: (e) => message.error(e.message) },
+                                )}
+                              />
+                            </div>
+                          </div>
+                          <div className="kv-row">
+                            <div className="k">分类</div>
+                            <div className="v">
+                              <Select
+                                size="small"
+                                allowClear
+                                placeholder="未分类"
+                                style={{ width: '100%' }}
+                                value={p.category?.id}
+                                options={(categories ?? []).map((c) => ({ value: c.id, label: c.name }))}
+                                onChange={(v) => patchProduct.mutate(
+                                  { id: p.id, data: { category_id: v ?? 0 } },
+                                  { onSuccess: () => message.success('分类已更新'), onError: (e) => message.error(e.message) },
+                                )}
+                              />
+                            </div>
+                          </div>
+                          <div className="kv-row">
+                            <div className="k">状态</div>
+                            <div className="v">
+                              <Select
+                                size="small"
+                                style={{ width: '100%' }}
+                                value={p.manual_sale_status}
+                                options={Object.entries(SALE_STATUS_LABELS)
+                                  .filter(([k]) => k !== 'out_of_stock')
+                                  .map(([value, label]) => ({ value, label }))}
+                                onChange={(v) => patchProduct.mutate(
+                                  { id: p.id, data: { manual_sale_status: v } },
+                                  { onSuccess: () => message.success('状态已更新'), onError: (e) => message.error(e.message) },
+                                )}
+                              />
+                            </div>
+                          </div>
+                          <div className="kv-row">
+                            <div className="k">SKU 数</div>
+                            <div className="v">
+                              <div className="static num">
+                                {p.skus.length}
+                                {p.sku_status_summary && (
+                                  <span style={{ color: p.sku_status_summary.listed > 0 ? 'var(--green-ink)' : 'var(--label-3)', fontSize: 11.5 }}>
+                                    （已上架 {p.sku_status_summary.listed}）
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="kv-row">
+                            <div className="k">运费</div>
+                            <div className="v">
+                              <div className="static">
+                                <EditablePrice
+                                  cents={p.source_shipping_fee_cents}
+                                  placeholder="未设置"
+                                  onSave={(cents) => patchProduct.mutate(
+                                    { id: p.id, data: { source_shipping_fee_cents: cents ?? 0 } },
+                                    { onSuccess: () => message.success('运费已更新'), onError: (e) => message.error(e.message) },
+                                  )}
+                                />
+                              </div>
+                            </div>
+                          </div>
+                          <div className="kv-row">
+                            <div className="k">重量</div>
+                            <div className="v"><div className="static">{p.source_weight || '-'}</div></div>
+                          </div>
+                          <div className="kv-row">
+                            <div className="k">备注</div>
+                            <div className="v">
+                              <EditableText
+                                value={p.notes}
+                                placeholder="点击编辑备注"
+                                onSave={(v) => patchProduct.mutate(
+                                  { id: p.id, data: { notes: v } },
+                                  { onSuccess: () => message.success('备注已更新'), onError: (e) => message.error(e.message) },
+                                )}
+                              />
+                            </div>
+                          </div>
+                          {p.source_attributes && (
+                            <div className="kv-row" style={{ borderBottom: 0 }}>
+                              <div className="k">原始属性</div>
+                              <div className="v">
+                                <div className="attr">
+                                  {Object.entries(p.source_attributes).map(([k, v]) => (
+                                    <span className="tag" key={k}>{k}：{v}</span>
+                                  ))}
+                                </div>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                        <div>
+                          <div className="kv-row">
+                            <div className="k">供应商</div>
+                            <div className="v"><div className="static">{p.supplier?.shop_name || p.supplier?.company_name || '-'}</div></div>
+                          </div>
+                          <div className="kv-row">
+                            <div className="k">销量</div>
+                            <div className="v"><div className="static num">{p.sales_text || '无'}</div></div>
+                          </div>
+                          <div className="kv-row">
+                            <div className="k">货源价区间</div>
+                            <div className="v">
+                              <div className="static num">
+                                {p.price_range.source.min != null ? `${fmt(p.price_range.source.min)} ~ ${fmt(p.price_range.source.max)}` : '-'}
+                              </div>
+                            </div>
+                          </div>
+                          <div className="kv-row">
+                            <div className="k">起订量</div>
+                            <div className="v"><div className="static num">{p.source_min_order_quantity ?? '-'}</div></div>
+                          </div>
+                          <div className="kv-row" style={{ borderBottom: 0 }}>
+                            <div className="k">1688 链接</div>
+                            <div className="v">
+                              <div className="static">
+                                {p.source_url ? <a href={p.source_url} target="_blank" rel="noreferrer">{p.source_url}</a> : '-'}
+                              </div>
+                            </div>
+                          </div>
+                        </div>
                       </div>
-                    </Descriptions.Item>
-                  )}
-                </Descriptions>
+                    </div>
+                  </div>
                 </div>
-              ),
-            },
-            {
-              key: 'skus',
-              label: `SKU 与定价（${p.skus.length}）`,
-              children: (
-                <>
-                  <Space style={{ marginBottom: 8 }} wrap>
-                    <Button
-                      size="small"
-                      type="primary"
-                      ghost
-                      icon={<PlusOutlined />}
-                      onClick={() => setAddSkuOpen(true)}
-                    >
-                      新增 SKU
-                    </Button>
-                    <Button
-                      size="small"
-                      icon={<ThunderboltOutlined />}
-                      onClick={() => { setBulkStockValue(p.skus[0]?.source_stock ?? null); setBulkStockOpen(true) }}
-                    >
-                      同步库存到所有规格
-                    </Button>
-                    {/* 一键上架/下架：全部走确认框，勾选的部分直接执行 */}
-                    <Popconfirm
-                      title={`把全部 ${p.skus.length} 个款式设为已上架？`}
-                      onConfirm={() => bulkSetStatus('listed')}
-                      disabled={!p.skus.length}
-                    >
-                      <Button size="small" type="primary" ghost icon={<CheckCircleOutlined />} disabled={!p.skus.length}>
-                        全部上架
-                      </Button>
-                    </Popconfirm>
-                    <Popconfirm
-                      title={`把全部 ${p.skus.length} 个款式下架？`}
-                      onConfirm={() => bulkSetStatus('unlisted')}
-                      disabled={!p.skus.length}
-                    >
-                      <Button size="small" icon={<StopOutlined />} disabled={!p.skus.length}>
-                        全部下架
-                      </Button>
-                    </Popconfirm>
-                    {selectedSkuIds.length > 0 && (
-                      <>
-                        <Button
-                          size="small"
-                          type="primary"
-                          ghost
-                          icon={<CheckCircleOutlined />}
-                          onClick={() => bulkSetStatus('listed', selectedSkuIds)}
-                        >
-                          上架选中（{selectedSkuIds.length}）
-                        </Button>
-                        <Button
-                          size="small"
-                          icon={<StopOutlined />}
-                          onClick={() => bulkSetStatus('unlisted', selectedSkuIds)}
-                        >
-                          下架选中（{selectedSkuIds.length}）
-                        </Button>
-                      </>
-                    )}
-                    {selectedSkuIds.length > 0 && (
+              </div>
+            )}
+
+            {/* ── SKU 与定价 ── */}
+            {tab === 'skus' && (
+              <div className="scroller tight">
+                <div className="toolbar">
+                  <button type="button" className="btn sm tinted" onClick={() => setAddSkuOpen(true)}>
+                    <PlusOutlined style={{ fontSize: 11 }} /> 新增 SKU
+                  </button>
+                  <div className="div" />
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => { setBulkStockValue(p.skus[0]?.source_stock ?? null); setBulkStockOpen(true) }}
+                  >
+                    同步库存到所有规格
+                  </button>
+                  <Popconfirm
+                    title={`把全部 ${p.skus.length} 个款式设为已上架？`}
+                    onConfirm={() => bulkSetStatus('listed')}
+                    disabled={!p.skus.length}
+                  >
+                    <button type="button" className="btn sm tinted" disabled={!p.skus.length}>全部上架</button>
+                  </Popconfirm>
+                  <Popconfirm
+                    title={`把全部 ${p.skus.length} 个款式下架？`}
+                    onConfirm={() => bulkSetStatus('unlisted')}
+                    disabled={!p.skus.length}
+                  >
+                    <button type="button" className="btn sm" disabled={!p.skus.length}>全部下架</button>
+                  </Popconfirm>
+                  {selectedSkuIds.length > 0 && (
+                    <>
+                      <div className="div" />
+                      <button type="button" className="btn sm tinted" onClick={() => bulkSetStatus('listed', selectedSkuIds)}>
+                        上架选中（{selectedSkuIds.length}）
+                      </button>
+                      <button type="button" className="btn sm" onClick={() => bulkSetStatus('unlisted', selectedSkuIds)}>
+                        下架选中（{selectedSkuIds.length}）
+                      </button>
                       <Popconfirm
                         title={`删除选中的 ${selectedSkuIds.length} 个 SKU？`}
                         description="删除后不可恢复（货源价/库存等数据将一并清除）"
@@ -926,297 +1097,348 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                           },
                         )}
                       >
-                        <Button size="small" danger icon={<DeleteOutlined />}>
-                          删除选中（{selectedSkuIds.length}）
-                        </Button>
+                        <button type="button" className="btn sm danger-ghost">删除选中（{selectedSkuIds.length}）</button>
                       </Popconfirm>
-                    )}
-                    <Button
-                      size="small"
-                      icon={<CloudDownloadOutlined />}
-                      loading={downloadSkuImages.isPending}
-                      onClick={() => downloadSkuImages.mutate(p.id, {
-                        onSuccess: (r) => message.success(r.downloaded ? `已下载 ${r.downloaded} 张规格图` : '没有需要下载的规格图'),
-                        onError: (e) => message.error(e.message),
-                      })}
-                    >
-                      补下载规格图
-                    </Button>
-                  </Space>
-                  <div style={{
-                    display: 'flex', alignItems: 'center', gap: 12,
-                    padding: '8px 12px', marginBottom: 8,
-                    background: 'var(--bg-card-sunk)', borderRadius: 10,
-                    boxShadow: '0 0 0 .5px var(--sep-soft)',
-                  }}>
-                    <Tooltip title="成本加成率 = 利润 ÷ 总成本。100% 表示利润等于成本（售价约为成本的 2 倍）；300% 表示利润是成本的 3 倍。拖动滑块或在右侧输入 0~10000% 的精确值，整列建议价实时重算。">
-                      <span style={{ fontSize: 12, color: 'var(--label-2)', whiteSpace: 'nowrap' }}>
-                        成本加成率
-                      </span>
-                    </Tooltip>
-                    <Slider
-                      style={{ flex: 1, margin: '0 4px', minWidth: 180 }}
-                      min={0}
-                      max={10000}
-                      step={5}
-                      value={suggestMargin ?? defaultMarginPct}
-                      onChange={onMarginChange}
-                      tooltip={{ formatter: (v) => `${v}%` }}
-                    />
-                    <InputNumber
-                      size="small"
-                      min={0}
-                      max={10000}
-                      step={10}
-                      value={suggestMargin ?? defaultMarginPct}
-                      formatter={(v) => (v == null ? '' : `${v}%`)}
-                      parser={(s) => Number((s ?? '').replace(/%/g, '')) as number}
-                      onChange={(v) => onMarginChange(v ?? 0)}
-                      style={{ width: 96 }}
-                    />
-                    <Button
-                      size="small" type="text"
-                      style={{ padding: '0 6px', fontSize: 12, color: 'var(--label-3)', whiteSpace: 'nowrap' }}
-                      onClick={() => setSuggestMargin(null)}
-                    >
-                      恢复默认{defaultMarginPct}%
-                    </Button>
-                  </div>
-                  {/* 矩阵型规格（颜色×尺寸）分组条：1688 式颜色芯片，点击只看该颜色的规格行 */}
-                  {skuGroups && p && p.skus.length > 0 && (
-                    <div
-                      style={{
-                        display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center',
-                        padding: '8px 10px', marginBottom: 8,
-                        background: 'var(--bg-card-sunk)', borderRadius: 10,
-                        boxShadow: '0 0 0 .5px var(--sep-soft)',
-                      }}
-                    >
-                      <span style={{ fontSize: 12, color: 'var(--label-2)', whiteSpace: 'nowrap' }}>
-                        {specOf(p.skus[0])[0]?.name || '颜色'}
-                      </span>
-                      {groupChip(null)}
-                      {skuGroups.map((g) => groupChip(g))}
-                      <span style={{ flex: 1 }} />
-                      <Switch size="small" checked={groupedView} onChange={setGroupedView} />
-                      <Tooltip title="开启：按颜色分组显示（表格中颜色整组合并，推荐）；关闭：恢复一单一行的平铺表格">
-                        <span style={{ fontSize: 12, color: 'var(--label-3)', whiteSpace: 'nowrap', cursor: 'default' }}>分组显示</span>
-                      </Tooltip>
-                    </div>
+                    </>
                   )}
-                  {/* 选中颜色后的整组批量操作条：一下完成该颜色全部尺寸的上架/下架 */}
-                  {selectedGroup && (
-                    <div
-                      style={{
-                        display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
-                        padding: '8px 12px', marginBottom: 8,
-                        background: 'var(--green-soft)', borderRadius: 10,
-                      }}
-                    >
-                      <span style={{ fontSize: 12, color: 'var(--label)' }}>
-                        已选颜色「<b>{selectedGroup.name}</b>」
-                        （{selectedGroup.skus.length} 款，已上架{' '}
-                        {selectedGroup.skus.filter((s) => s.manual_sale_status === 'listed').length}）
-                      </span>
-                      <Button
-                        size="small"
-                        type="primary"
-                        ghost
-                        icon={<CheckCircleOutlined />}
-                        onClick={() => bulkSetStatus('listed', selectedGroup.skus.map((s) => s.id), selectedGroup.name)}
-                      >
-                        整组上架
-                      </Button>
-                      <Button
-                        size="small"
-                        icon={<StopOutlined />}
-                        onClick={() => bulkSetStatus('unlisted', selectedGroup.skus.map((s) => s.id), selectedGroup.name)}
-                      >
-                        整组下架
-                      </Button>
-                      <Button size="small" type="text" style={{ color: 'var(--label-3)' }} onClick={() => setMatrixFilter(null)}>
-                        取消筛选
-                      </Button>
-                    </div>
-                  )}
-                  <Table
-                    className="dense-table"
-                    size="small"
-                    rowKey="id"
-                    dataSource={displaySkus}
-                    columns={tableColumns}
-                    pagination={false}
-                    scroll={{
-                      x: 1470 + 60 + (costDetailOpen ? costItems.length * 72 : 0) + (matrixMode ? 106 : 0),
-                      // 表体自己滚动 → 抽屉里的 SKU 表头也常驻
-                      y: 'calc(100vh - 330px)',
-                    }}
-                    rowSelection={{
-                      selectedRowKeys: selectedSkuIds,
-                      onChange: (keys) => setSelectedSkuIds(keys as number[]),
-                      columnWidth: 36,
-                    }}
+                  <div className="grow" />
+                  <button
+                    type="button"
+                    className="btn sm"
+                    disabled={downloadSkuImages.isPending}
+                    onClick={() => downloadSkuImages.mutate(p.id, {
+                      onSuccess: (r) => message.success(r.downloaded ? `已下载 ${r.downloaded} 张规格图` : '没有需要下载的规格图'),
+                      onError: (e) => message.error(e.message),
+                    })}
+                  >
+                    {downloadSkuImages.isPending ? '下载中…' : '补下载规格图'}
+                  </button>
+                </div>
+
+                {/* 成本加成率滑块（影响建议价试算） */}
+                <div className="tool-row2">
+                  <Tooltip title="成本加成率 = 利润 ÷ 总成本。100% 表示利润等于成本（售价约为成本的 2 倍）；300% 表示利润是成本的 3 倍。拖动滑块或在右侧输入 0~10000% 的精确值，整列建议价实时重算。">
+                    <span style={{ fontSize: 11.5, color: 'var(--label-3)', whiteSpace: 'nowrap' }}>成本加成率</span>
+                  </Tooltip>
+                  <Slider
+                    style={{ flex: 1, minWidth: 180, margin: '0 4px' }}
+                    min={0}
+                    max={10000}
+                    step={5}
+                    value={suggestMargin ?? defaultMarginPct}
+                    onChange={onMarginChange}
+                    tooltip={{ formatter: (v) => `${v}%` }}
                   />
-                </>
-              ),
-            },
-            {
-              key: 'images',
-              label: `图片（主 ${mainImages.length} / 详情 ${detailImages.length}${p.local_video_url || p.source_video_url ? ' / 含视频' : ''}）`,
-              children: (
-                <div className="panel">
+                  <InputNumber
+                    size="small"
+                    min={0}
+                    max={10000}
+                    step={10}
+                    value={suggestMargin ?? defaultMarginPct}
+                    formatter={(v) => (v == null ? '' : `${v}%`)}
+                    parser={(s) => Number((s ?? '').replace(/%/g, '')) as number}
+                    onChange={(v) => onMarginChange(v ?? 0)}
+                    style={{ width: 96 }}
+                  />
+                  <button
+                    type="button"
+                    className="btn sm ghost"
+                    onClick={() => setSuggestMargin(null)}
+                  >
+                    恢复默认{defaultMarginPct}%
+                  </button>
+                </div>
+
+                {selectedGroup && (
+                  <div className="group-bar" style={{ margin: '10px 16px 0' }}>
+                    <span>
+                      已选颜色「<b>{selectedGroup.name}</b>」（{selectedGroup.skus.length} 款，已上架{' '}
+                      {selectedGroup.skus.filter((s) => s.manual_sale_status === 'listed').length}）
+                    </span>
+                    <button
+                      type="button"
+                      className="btn sm tinted"
+                      onClick={() => bulkSetStatus('listed', selectedGroup.skus.map((s) => s.id), selectedGroup.name)}
+                    >
+                      整组上架
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => bulkSetStatus('unlisted', selectedGroup.skus.map((s) => s.id), selectedGroup.name)}
+                    >
+                      整组下架
+                    </button>
+                    <button type="button" className="btn sm ghost" onClick={() => setMatrixFilter(null)}>取消筛选</button>
+                  </div>
+                )}
+
+                {/* 矩阵型规格（颜色×尺寸）分组条：点击只看该颜色的规格行 */}
+                {skuGroups && p.skus.length > 0 && (
+                  <div className="matrix-bar" style={{ margin: '10px 16px 0' }}>
+                    <span style={{ fontSize: 11.5, color: 'var(--label-3)', whiteSpace: 'nowrap' }}>{d1Name}</span>
+                    {groupChip(null)}
+                    {skuGroups.map((g) => groupChip(g))}
+                    <div className="grow" style={{ flex: 1 }} />
+                    <Switch size="small" checked={groupedView} onChange={setGroupedView} />
+                    <Tooltip title="开启：按颜色分组显示（表格中颜色整组合并，推荐）；关闭：恢复一单一行的平铺表格">
+                      <span style={{ fontSize: 11.5, color: 'var(--label-3)', whiteSpace: 'nowrap', cursor: 'default' }}>分组显示</span>
+                    </Tooltip>
+                  </div>
+                )}
+
+                <div className="tbl-wrap fill">
+                  <table className="tbl" style={{ width: tableWidth }}>
+                    <colgroup>
+                      {tableColumns.map((c) => <col key={c.key} style={{ width: c.width }} />)}
+                    </colgroup>
+                    <thead>
+                      <tr>
+                        {tableColumns.map((c) => {
+                          const cls: string[] = []
+                          const style: React.CSSProperties = {}
+                          if (c.align === 'right') cls.push('r')
+                          if (c.align === 'center') cls.push('c')
+                          if (c.cls) cls.push(...c.cls.split(' '))
+                          if (c.stick === 'left') { cls.push('stick'); style.left = 0 }
+                          else if (c.stick === 'last') { cls.push('stick', 'last'); style.left = SKU_LEFT_CODE }
+                          else if (c.stick === 'right') { cls.push('stick-r', 'first'); style.right = 0 }
+                          return <th key={c.key} className={cls.join(' ') || undefined} style={Object.keys(style).length ? style : undefined}>{c.title}</th>
+                        })}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {displaySkus.map((s) => {
+                        const groupSpan = matrixMode ? (rowSpanMap.get(s.id) ?? 1) : undefined
+                        const isGroupHead = matrixMode ? groupSpan !== 0 : true
+                        return (
+                          <tr key={s.id} className={selectedSkuIds.includes(s.id) ? 'open' : ''}>
+                            {tableColumns.map((c) => {
+                              if (c.key === 'matrix_dim1' && !isGroupHead) return null
+                              const cls: string[] = []
+                              const style: React.CSSProperties = {}
+                              if (c.align === 'right') cls.push('right')
+                              if (c.align === 'center') cls.push('center')
+                              if (c.cls) cls.push(...c.cls.split(' '))
+                              if (c.stick === 'left') { cls.push('stick'); style.left = 0 }
+                              else if (c.stick === 'last') { cls.push('stick', 'last'); style.left = SKU_LEFT_CODE }
+                              else if (c.stick === 'right') { cls.push('stick-r', 'first'); style.right = 0 }
+                              return (
+                                <td
+                                  key={c.key}
+                                  className={cls.join(' ') || undefined}
+                                  style={Object.keys(style).length ? style : undefined}
+                                  rowSpan={c.key === 'matrix_dim1' ? groupSpan : undefined}
+                                >
+                                  {c.render(s)}
+                                </td>
+                              )
+                            })}
+                          </tr>
+                        )
+                      })}
+                      {!displaySkus.length && (
+                        <tr><td colSpan={tableColumns.length}><div className="empty"><b>暂无 SKU</b>点「新增 SKU」逐字段添加</div></td></tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+
+            {/* ── 图片 ── */}
+            {tab === 'images' && (
+              <div className="scroller" style={paneScroll}>
+                <div style={{ maxWidth: 1240, margin: '0 auto' }}>
                   {(p.local_video_url || p.source_video_url) && (
-                    <div style={{ marginBottom: 12 }}>
-                      <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                        商品视频
+                    <div className="card">
+                      <div className="card-hd">
+                        <div>
+                          <h3>商品视频</h3>
+                          <div className="sub">来自 1688 详情页的原视频</div>
+                        </div>
+                        <div className="sp">
+                          <Upload
+                            showUploadList={false}
+                            accept="video/*"
+                            customRequest={({ file }) => replaceVideo.mutate(
+                              { productId: p.id, file: file as File },
+                              { onSuccess: () => message.success('视频已替换为本地文件'), onError: (e) => message.error(e.message) },
+                            )}
+                          >
+                            <button type="button" className="btn sm">
+                              <SyncOutlined style={{ fontSize: 11 }} /> 本地替换视频
+                            </button>
+                          </Upload>
+                        </div>
+                      </div>
+                      <div className="card-bd">
+                        <video
+                          src={p.local_video_url ?? (p.source_video_url ?? undefined)}
+                          controls
+                          style={{ maxWidth: 360, width: '100%', borderRadius: 10, background: '#000', display: 'block' }}
+                        />
+                        {p.source_video_url && (
+                          <div style={{ marginTop: 8 }}>
+                            <a href={p.source_video_url} target="_blank" rel="noreferrer">原始视频链接</a>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="card">
+                    <div className="card-hd">
+                      <div>
+                        <h3>图片</h3>
+                        <div className="sub">主图 {mainImages.length} 张 · 详情图 {detailImages.length} 张</div>
+                      </div>
+                      <div className="sp">
                         <Upload
                           showUploadList={false}
-                          accept="video/*"
-                          style={{ display: 'inline-block', marginLeft: 8 }}
-                          customRequest={({ file }) => replaceVideo.mutate(
-                            { productId: p.id, file: file as File },
-                            { onSuccess: () => message.success('视频已替换为本地文件'), onError: (e) => message.error(e.message) },
+                          accept="image/*"
+                          customRequest={({ file }) => addImage.mutate(
+                            { productId: p.id, file: file as File, imageType: 'main' },
+                            { onSuccess: () => message.success('主图已添加'), onError: (e) => message.error(e.message) },
                           )}
                         >
-                          <Button size="small" type="link" icon={<SyncOutlined />}>
-                            本地替换视频
-                          </Button>
+                          <button type="button" className="btn sm">＋ 添加主图</button>
                         </Upload>
+                        <Upload
+                          showUploadList={false}
+                          accept="image/*"
+                          customRequest={({ file }) => addImage.mutate(
+                            { productId: p.id, file: file as File, imageType: 'detail' },
+                            { onSuccess: () => message.success('详情图已添加'), onError: (e) => message.error(e.message) },
+                          )}
+                        >
+                          <button type="button" className="btn sm tinted">＋ 添加详情图</button>
+                        </Upload>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          disabled={downloadSourceImages.isPending}
+                          onClick={() => downloadSourceImages.mutate(p.id, {
+                            onSuccess: (r) => message.success(r.downloaded ? `已补下载 ${r.downloaded} 张图片` : '没有需要补下载的图片'),
+                            onError: (e) => message.error(e.message),
+                          })}
+                        >
+                          {downloadSourceImages.isPending ? '下载中…' : '补下载缺失图片'}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn sm"
+                          onClick={() => { window.open(`/api/products/${p.id}/images/export`, '_blank') }}
+                        >
+                          全部导出到本地
+                        </button>
                       </div>
-                      <video
-                        src={p.local_video_url ?? (p.source_video_url ?? undefined)}
-                        controls
-                        style={{ maxWidth: 360, width: '100%', borderRadius: 6, background: '#000' }}
-                      />
-                      {p.source_video_url && (
-                        <div>
-                          <a href={p.source_video_url} target="_blank" rel="noreferrer">原始视频链接</a>
-                        </div>
-                      )}
                     </div>
-                  )}
-                  <Space wrap style={{ marginBottom: 12 }}>
-                    <Upload
-                      showUploadList={false}
-                      accept="image/*"
-                      customRequest={({ file }) => addImage.mutate(
-                        { productId: p.id, file: file as File, imageType: 'main' },
-                        { onSuccess: () => message.success('主图已添加'), onError: (e) => message.error(e.message) },
-                      )}
-                    >
-                      <Button size="small" icon={<PlusOutlined />}>添加主图</Button>
-                    </Upload>
-                    <Upload
-                      showUploadList={false}
-                      accept="image/*"
-                      customRequest={({ file }) => addImage.mutate(
-                        { productId: p.id, file: file as File, imageType: 'detail' },
-                        { onSuccess: () => message.success('详情图已添加'), onError: (e) => message.error(e.message) },
-                      )}
-                    >
-                      <Button size="small" icon={<PlusOutlined />}>添加详情图</Button>
-                    </Upload>
-                    <Button
-                      size="small"
-                      icon={<CloudDownloadOutlined />}
-                      loading={downloadSourceImages.isPending}
-                      onClick={() => downloadSourceImages.mutate(p.id, {
-                        onSuccess: (r) => message.success(r.downloaded ? `已补下载 ${r.downloaded} 张图片` : '没有需要补下载的图片'),
-                        onError: (e) => message.error(e.message),
-                      })}
-                    >
-                      补下载缺失图片
-                    </Button>
-                    <Button
-                      size="small"
-                      type="primary"
-                      ghost
-                      icon={<DownloadOutlined />}
-                      onClick={() => { window.open(`/api/products/${p.id}/images/export`, '_blank') }}
-                    >
-                      全部导出到本地
-                    </Button>
-                  </Space>
-                  <h4>主图</h4>
-                  {mainImages.length ? (
-                    <Image.PreviewGroup>
-                      <Space wrap size={8}>
-                        {mainImages.map((img) => (
-                          <div key={img.id} className="img-card">
-                            <Image src={img.url!} width={86} height={86} style={{ objectFit: 'cover' }} />
-                            <Upload
-                              showUploadList={false}
-                              accept="image/*"
-                              customRequest={({ file }) => replaceImage.mutate(
-                                { imageId: img.id, file: file as File },
-                                { onSuccess: () => message.success('主图已替换'), onError: (e) => message.error(e.message) },
-                              )}
-                            >
-                              <Button className="img-card-replace" size="small" type="text" title="本地图片替换">
-                                <SyncOutlined style={{ fontSize: 12 }} />
-                              </Button>
-                            </Upload>
-                            <Button
-                              className="img-card-del"
-                              size="small" type="text" danger
-                              icon={<DeleteOutlined />}
-                              onClick={() => removeImage.mutate(img.id, {
-                                onSuccess: () => message.success('已删除'),
-                                onError: (e) => message.error(e.message),
-                              })}
-                            />
+                    <div className="card-bd">
+                      <div className="sect-t">主图 · {mainImages.length}</div>
+                      {mainImages.length ? (
+                        <Image.PreviewGroup>
+                          <div className="gal">
+                            {mainImages.map((img) => (
+                              <figure className="cell" key={img.id}>
+                                <div className="img-card" style={{ width: '100%', height: 104 }}>
+                                  <Image src={img.url!} width="100%" height={104} style={{ objectFit: 'cover' }} />
+                                  <Upload
+                                    showUploadList={false}
+                                    accept="image/*"
+                                    customRequest={({ file }) => replaceImage.mutate(
+                                      { imageId: img.id, file: file as File },
+                                      { onSuccess: () => message.success('主图已替换'), onError: (e) => message.error(e.message) },
+                                    )}
+                                  >
+                                    <button type="button" className="img-card-replace" title="本地图片替换">
+                                      <SyncOutlined style={{ fontSize: 12 }} />
+                                    </button>
+                                  </Upload>
+                                  <button
+                                    type="button"
+                                    className="img-card-del"
+                                    title="删除"
+                                    onClick={() => removeImage.mutate(img.id, {
+                                      onSuccess: () => message.success('已删除'),
+                                      onError: (e) => message.error(e.message),
+                                    })}
+                                  >
+                                    <DeleteOutlined style={{ fontSize: 12, color: 'var(--red-ink)' }} />
+                                  </button>
+                                </div>
+                                <div className="cap">主图 {img.sort_order}</div>
+                              </figure>
+                            ))}
                           </div>
-                        ))}
-                      </Space>
-                    </Image.PreviewGroup>
-                  ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无主图" />}
-                  <h4 style={{ marginTop: 16 }}>详情图</h4>
-                  {detailImages.length ? (
-                    <Image.PreviewGroup>
-                      <Space wrap size={8}>
-                        {detailImages.map((img) => (
-                          <div key={img.id} className="img-card">
-                            <Image src={img.url!} width={86} height={86} style={{ objectFit: 'cover' }} />
-                            <Upload
-                              showUploadList={false}
-                              accept="image/*"
-                              customRequest={({ file }) => replaceImage.mutate(
-                                { imageId: img.id, file: file as File },
-                                { onSuccess: () => message.success('详情图已替换'), onError: (e) => message.error(e.message) },
-                              )}
-                            >
-                              <Button className="img-card-replace" size="small" type="text" title="本地图片替换">
-                                <SyncOutlined style={{ fontSize: 12 }} />
-                              </Button>
-                            </Upload>
-                            <Button
-                              className="img-card-del"
-                              size="small" type="text" danger
-                              icon={<DeleteOutlined />}
-                              onClick={() => removeImage.mutate(img.id, {
-                                onSuccess: () => message.success('已删除'),
-                                onError: (e) => message.error(e.message),
-                              })}
-                            />
+                        </Image.PreviewGroup>
+                      ) : <div className="empty" style={{ padding: '28px 20px' }}>无主图</div>}
+
+                      <div className="divider" />
+                      <div className="sect-t">详情图 · {detailImages.length}</div>
+                      {detailImages.length ? (
+                        <Image.PreviewGroup>
+                          <div className="gal">
+                            {detailImages.map((img) => (
+                              <figure className="cell" key={img.id}>
+                                <div className="img-card" style={{ width: '100%', height: 104 }}>
+                                  <Image src={img.url!} width="100%" height={104} style={{ objectFit: 'cover' }} />
+                                  <Upload
+                                    showUploadList={false}
+                                    accept="image/*"
+                                    customRequest={({ file }) => replaceImage.mutate(
+                                      { imageId: img.id, file: file as File },
+                                      { onSuccess: () => message.success('详情图已替换'), onError: (e) => message.error(e.message) },
+                                    )}
+                                  >
+                                    <button type="button" className="img-card-replace" title="本地图片替换">
+                                      <SyncOutlined style={{ fontSize: 12 }} />
+                                    </button>
+                                  </Upload>
+                                  <button
+                                    type="button"
+                                    className="img-card-del"
+                                    title="删除"
+                                    onClick={() => removeImage.mutate(img.id, {
+                                      onSuccess: () => message.success('已删除'),
+                                      onError: (e) => message.error(e.message),
+                                    })}
+                                  >
+                                    <DeleteOutlined style={{ fontSize: 12, color: 'var(--red-ink)' }} />
+                                  </button>
+                                </div>
+                                <div className="cap">{String(img.sort_order).padStart(2, '0')}</div>
+                              </figure>
+                            ))}
                           </div>
-                        ))}
-                      </Space>
-                    </Image.PreviewGroup>
-                  ) : <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="无详情图" />}
+                        </Image.PreviewGroup>
+                      ) : <div className="empty" style={{ padding: '28px 20px' }}>无详情图</div>}
+                    </div>
+                  </div>
                 </div>
-              ),
-            },
-            {
-              key: 'rules',
-              label: '参数覆盖',
-              children: p.effective_rules ? (
-                <RuleOverrides productId={p.id} rules={p.effective_rules} />
-              ) : (
-                <Empty description="无规则数据" />
-              ),
-            },
-          ]}
-        />
+              </div>
+            )}
+
+            {/* ── 参数覆盖 ── */}
+            {tab === 'rules' && (
+              <div className="scroller" style={paneScroll}>
+                <div style={{ maxWidth: 1080, margin: '0 auto' }}>
+                  <div className="card">
+                    <div className="card-bd" style={{ padding: '14px 18px' }}>
+                      <div className="rowflex">
+                        <span className="pill blue no-dot">以下为全局规则在当前商品的覆盖值</span>
+                        <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>清除后恢复继承全局设置</span>
+                      </div>
+                    </div>
+                  </div>
+                  {p.effective_rules
+                    ? <RuleOverrides productId={p.id} rules={p.effective_rules} />
+                    : <div className="card"><div className="empty"><b>无规则数据</b></div></div>}
+                </div>
+              </div>
+            )}
+          </div>
+        </>
       )}
 
       {/* 新增 SKU 弹窗（电商后台风格：逐字段填写） */}
@@ -1232,11 +1454,11 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       >
         <div style={{ marginTop: 12 }}>
           {/* 规格维度：名称+值 逐行填写（与表格"规格（可编辑）"列一致） */}
-          <div style={{ marginBottom: 6, fontWeight: 600 }}>
+          <div style={{ marginBottom: 6, fontWeight: 600, fontSize: 12.5 }}>
             规格 <span style={{ color: 'var(--label-3)', fontWeight: 400 }}>（名称：值，可加多行，如 颜色：红 / 尺码：M）</span>
           </div>
           {newSpecFields.map((f, i) => (
-            <Space key={i} style={{ display: 'flex', marginBottom: 6 }} align="center">
+            <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6 }}>
               <Input
                 style={{ width: 130 }}
                 value={f.name}
@@ -1251,20 +1473,30 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                 onChange={(e) => setNewSpecFields((arr) => arr.map((x, j) => (j === i ? { ...x, value: e.target.value } : x)))}
               />
               {newSpecFields.length > 1 && (
-                <Button size="small" type="text" danger icon={<DeleteOutlined />}
-                  onClick={() => setNewSpecFields((arr) => arr.filter((_, j) => j !== i))} />
+                <button
+                  type="button"
+                  className="btn sm ghost"
+                  onClick={() => setNewSpecFields((arr) => arr.filter((_, j) => j !== i))}
+                >
+                  <DeleteOutlined style={{ fontSize: 11 }} />
+                </button>
               )}
-            </Space>
+            </div>
           ))}
-          <Button size="small" type="dashed" icon={<PlusOutlined />}
+          <button
+            type="button"
+            className="btn sm"
+            style={{ marginBottom: 12 }}
             onClick={() => setNewSpecFields((arr) => [...arr, { name: '', value: '' }])}
-            style={{ marginBottom: 12 }}>
-            添加规格行
-          </Button>
+          >
+            <PlusOutlined style={{ fontSize: 11 }} /> 添加规格行
+          </button>
 
           {/* 规格图 */}
           <div style={{ marginBottom: 12 }}>
-            <div style={{ marginBottom: 4, fontWeight: 600 }}>规格图 <span style={{ color: 'var(--label-3)', fontWeight: 400 }}>（可选，与表格"规格图"列对应）</span></div>
+            <div style={{ marginBottom: 4, fontWeight: 600, fontSize: 12.5 }}>
+              规格图 <span style={{ color: 'var(--label-3)', fontWeight: 400 }}>（可选，与表格"规格图"列对应）</span>
+            </div>
             <Upload
               showUploadList={false}
               accept="image/*"
@@ -1273,29 +1505,31 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
               onRemove={() => setNewSpecImage(null)}
               fileList={newSpecImage ? [{ uid: 'x', name: newSpecImage.name, status: 'done' }] : []}
             >
-              <Button size="small" icon={<PlusOutlined />}>选择规格图</Button>
+              <button type="button" className="btn sm">
+                <PlusOutlined style={{ fontSize: 11 }} /> 选择规格图
+              </button>
             </Upload>
           </div>
 
           {/* 库存 / 货源价 / 定价（与表格列一一对应） */}
-          <Space size="large" wrap>
-            <div>
-              <div style={{ marginBottom: 4, fontWeight: 600 }}>库存</div>
-              <InputNumber min={0} precision={0} style={{ width: 130 }} value={newStock ?? undefined}
+          <div className="grid3">
+            <div className="fld">
+              <label>库存</label>
+              <InputNumber min={0} precision={0} style={{ width: '100%' }} value={newStock ?? undefined}
                 onChange={(v) => setNewStock(v ?? null)} placeholder="可留空（未知）" />
             </div>
-            <div>
-              <div style={{ marginBottom: 4, fontWeight: 600 }}>货源价（{symbol}）</div>
-              <InputNumber min={0} step={0.1} precision={2} style={{ width: 130 }} value={newSourcePrice ?? undefined}
-                onChange={(v) => setNewSourcePrice(v ?? null)} prefix={symbol} placeholder="如 5.80" />
+            <div className="fld">
+              <label>货源价（{symbol}）</label>
+              <InputNumber min={0} step={0.1} precision={2} style={{ width: '100%' }} value={newSourcePrice ?? undefined}
+                onChange={(v) => setNewSourcePrice(v ?? null)} placeholder="如 5.80" />
             </div>
-            <div>
-              <div style={{ marginBottom: 4, fontWeight: 600 }}>定价（{symbol}）</div>
-              <InputNumber min={0} step={0.1} precision={2} style={{ width: 130 }} value={newPrice ?? undefined}
-                onChange={(v) => setNewPrice(v ?? null)} prefix={symbol} placeholder="可留空" />
+            <div className="fld">
+              <label>定价（{symbol}）</label>
+              <InputNumber min={0} step={0.1} precision={2} style={{ width: '100%' }} value={newPrice ?? undefined}
+                onChange={(v) => setNewPrice(v ?? null)} placeholder="可留空" />
             </div>
-          </Space>
-          <div style={{ marginTop: 10, color: 'var(--label-3)', fontSize: 12 }}>
+          </div>
+          <div style={{ marginTop: 10, color: 'var(--label-3)', fontSize: 11.5 }}>
             运费使用商品的源运费；到手价/利润由定价与全局成本规则自动计算。
           </div>
         </div>
@@ -1319,7 +1553,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
         cancelText="取消"
         confirmLoading={bulkStock.isPending}
       >
-        <p style={{ color: 'var(--label-3)', marginTop: 8 }}>
+        <p style={{ color: 'var(--label-3)', marginTop: 8, fontSize: 12.5 }}>
           将把本商品全部 {p?.skus.length ?? 0} 个规格的库存统一设为下面的数量（留空 = 全部置为未知）。
         </p>
         <InputNumber

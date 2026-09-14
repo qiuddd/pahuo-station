@@ -4,8 +4,9 @@ import { ConfigProvider, App as AntApp } from 'antd'
 import zhCN from 'antd/locale/zh_CN'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import App from './App'
-// 样式装载顺序：设计令牌 → antd 组件皮肤 → 应用级样式（后者可覆盖前者）
+// 样式装载顺序：设计令牌 → 原型样式表 → antd 桥接 → 本站专属
 import './styles/tokens.css'
+import './styles/prototype.css'
 import './styles/antd.css'
 import './index.css'
 import { macosTheme } from './styles/theme'

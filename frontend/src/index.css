@@ -1,150 +1,23 @@
 /* ══════════════════════════════════════════════════════════════
-   应用级样式 — macOS 视觉规范（设计令牌见 styles/tokens.css）
+   本站专属样式（原型样式表见 styles/prototype.css）
    ══════════════════════════════════════════════════════════════
-   目录
-   01 基础          02 顶栏与分段导航      03 工作区
-   04 状态胶囊      05 工具栏              06 表格辅助类与关键指标配色
-   07 行内编辑      08 图片卡片            09 商品库/状态/分类单元格
-   10 响应式
+   这里只放原型里没有、但本项目表格需要的部分：
+   关键指标配色、状态胶囊的下拉形态、行内编辑、图片卡片、成本明细触发等。
+   命名沿用原型的语义（.cell-in / .row-act / .blank / .thumb）。
    ══════════════════════════════════════════════════════════════ */
 
-/* ══ 01 · 基础 ══ */
-html,body,#root{height:100%;margin:0}
-body{
-  font-family:var(--font);
-  font-size:13px;
-  line-height:1.45;
-  color:var(--label);
-  background:var(--bg-content);
-  overflow:hidden;
-}
-a{color:var(--accent);text-decoration:none}
-a:hover{text-decoration:underline}
+/* ── 表格容器：商品库的表格自己滚动（工具栏与分页常驻） ── */
+.tbl-wrap.fill{flex:1;min-height:0}
+/* 左边界投影（.scrolled，滚出左边才出现）在 prototype.css；这里补右边界：
+   只要右边还有没看到的内容，右侧冻结列就要有投影 */
+.tbl-wrap.scrolled-x .stick-r.first::before{opacity:1}
 
-/* 小标题（抽屉/设置页里的分组标题） */
-h4{
-  font-size:12.5px;font-weight:600;letter-spacing:-.01em;
-  margin:0 0 8px;color:var(--label);
-}
-h4:first-child{margin-top:0}
+/* ── 数字单元格：右对齐 + 等宽数字，方便竖着比大小 ── */
+.num-cell{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 
-/* ══ 02 · 顶栏与分段导航 ══ */
-.app{height:100%;display:flex;flex-direction:column;background:var(--bg-content)}
-
-/* 顶栏：半透明毛玻璃（借网页里成立的层，不借 macOS 的窗口外壳） */
-.topbar{
-  flex:none;height:52px;display:flex;align-items:center;gap:18px;padding:0 16px;z-index:60;
-  background:var(--bg-chrome);
-  backdrop-filter:saturate(180%) blur(24px);
-  -webkit-backdrop-filter:saturate(180%) blur(24px);
-  border-bottom:.5px solid var(--sep);
-}
-.brand{display:flex;align-items:center;gap:9px;flex:none}
-.logo{
-  width:26px;height:26px;border-radius:8px;flex:none;display:grid;place-items:center;color:#fff;
-  background:linear-gradient(150deg,#5AC8FA,#007AFF 55%,#5856D6);
-  box-shadow:0 1px 3px rgba(0,90,200,.35),inset 0 .5px 0 rgba(255,255,255,.5);
-}
-.brand b{font-size:13.5px;font-weight:600;letter-spacing:-.015em;display:block;line-height:1.15}
-.brand small{font-size:10.5px;color:var(--label-3);display:block}
-
-/* 分段控件：用光影而非颜色表达选中（macOS 分段控件的精髓） */
-.seg{
-  display:inline-flex;padding:2px;gap:1px;border-radius:8px;
-  background:var(--fill-1);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.04);
-}
-.seg button{
-  height:26px;padding:0 13px;border:0;border-radius:6px;cursor:pointer;
-  font-family:inherit;font-size:12.5px;font-weight:500;color:var(--label-2);background:none;
-  display:inline-flex;align-items:center;gap:6px;white-space:nowrap;transition:var(--t-fast);
-}
-.seg button:hover{color:var(--label)}
-.seg button .anticon{font-size:13px;opacity:.85}
-.seg button.on{
-  background:var(--bg-card);color:var(--label);font-weight:600;
-  box-shadow:0 1px 3px rgba(0,0,0,.10),0 0 0 .5px rgba(0,0,0,.05);
-}
-.seg .cnt{
-  font-size:10px;font-weight:600;padding:0 5px;height:15px;line-height:15px;
-  border-radius:5px;background:var(--fill-2);color:var(--label-3);
-}
-.seg button.on .cnt{background:var(--accent-soft);color:var(--accent)}
-
-/* ══ 03 · 工作区 ══ */
-/* 商品库是「全出血」布局（工具栏/表头/分页贴边并冻结），其余页面居中留白 */
-.workspace{flex:1;min-height:0;overflow:auto;padding:18px 20px 34px;background:var(--bg-content)}
-.workspace.tight{padding:0}
-
-/* ══ 04 · 状态胶囊 ══ */
-/* 统一：高 21px / 圆角 999px / 左侧 5px 圆点 / 底色 13% / 文字同色系 -ink */
-.pill{
-  display:inline-flex;align-items:center;gap:5px;height:21px;padding:0 9px 0 7px;
-  border-radius:var(--r-pill);font-size:11.5px;font-weight:500;white-space:nowrap;
-}
-.pill::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;flex:none;opacity:.9}
-.pill.no-dot{padding:0 9px}
-.pill.no-dot::before{display:none}
-.pill.gray{background:var(--fill-2);color:var(--label-2)}
-.pill.blue{background:var(--accent-soft);color:var(--accent)}
-.pill.green{background:var(--green-soft);color:var(--green-ink)}
-.pill.orange{background:var(--orange-soft);color:var(--orange-ink)}
-.pill.red{background:var(--red-soft);color:var(--red-ink)}
-.pill.teal{background:var(--teal-soft);color:var(--teal-ink)}
-.pill.purple{background:var(--purple-soft);color:var(--purple-ink)}
-.pill.indigo{background:var(--indigo-soft);color:var(--indigo-ink)}
-
-/* ══ 05 · 工具栏 ══ */
-/* 贴边常驻：滚表格时筛选与批量操作始终可用 */
-.lib-toolbar{
-  position:sticky;top:0;z-index:30;
-  background:var(--bg-card);
-  border-bottom:1px solid var(--hairline);
-  padding:10px 16px 10px;
-}
-.lib-toolbar .ant-space-item{align-self:center}
-/* 工具栏里的检索框/下拉：实底无描边（静止时安静），聚焦才浮出白底与焦点环 */
-.lib-toolbar .ant-input-affix-wrapper,
-.lib-toolbar .ant-input,
-.lib-toolbar .ant-select .ant-select-selector{
-  background:var(--fill-1)!important;
-  box-shadow:none!important;
-}
-.lib-toolbar .ant-input-affix-wrapper:hover,
-.lib-toolbar .ant-select:not(.ant-select-disabled):hover .ant-select-selector{
-  background:var(--fill-2)!important;
-}
-.lib-toolbar .ant-input-affix-wrapper-focused,
-.lib-toolbar .ant-input-affix-wrapper:focus-within,
-.lib-toolbar .ant-select-focused .ant-select-selector{
-  background:var(--bg-card)!important;
-  box-shadow:0 0 0 3.5px var(--accent-soft),0 0 0 .5px var(--accent)!important;
-}
-.lib-toolbar .ant-select-selection-placeholder{color:var(--label-3)!important}
-/* 批量操作栏：第二行，下沉底色，与筛选行分层 */
-.bulk-bar{
-  display:flex;align-items:center;gap:9px;flex-wrap:wrap;
-  margin:8px -16px 0;padding:9px 16px;background:var(--bg-card-sunk);
-  border-top:1px solid var(--hairline);
-}
-.bulk-bar b{color:var(--accent);font-weight:600}
-
-/* 分页条：贴边，与表格用发丝线分层 */
-.pager{
-  display:flex;align-items:center;justify-content:flex-end;gap:10px;
-  padding:10px 16px;border-top:1px solid var(--hairline);background:var(--bg-card);
-}
-
-/* ══ 06 · 表格辅助类与关键指标配色 ══ */
-/* 数字右对齐 + 等宽数字，方便竖着比大小 */
-.num-cell{
-  text-align:right;
-  font-variant-numeric:tabular-nums;
-  white-space:nowrap;
-}
-/* 关键指标配色分工（规范 三·B）：颜色数量控制在 5 个以内
-   橙=物流运费  青=成交口径到手价  红=支出总成本  绿=收益利润  蓝=系统建议价
-   货源价 / 定价 / 优惠 保持中性 —— 不跟上面几个抢注意力 */
-.price-source{color:var(--label);font-weight:500}
+/* ── 关键指标配色分工（规范 三·B：同屏色相 ≤5 个） ──
+   货源价 / 定价 / 优惠 保持中性，不跟下面几个抢注意力 */
+.price-source{color:var(--label)}
 .price-ship{color:var(--orange-ink)}
 .price-list{color:var(--label);font-weight:600}
 .price-final{color:var(--teal-ink);font-weight:600}
@@ -154,7 +27,7 @@ h4:first-child{margin-top:0}
 .price-hint{color:var(--label-3)}
 .price-none{color:var(--label-4)}
 
-/* 利润率：按档位给胶囊（绿/橙/红），颜色靠胶囊承载而不是给整列上色 */
+/* 利润率胶囊：颜色靠胶囊承载，不给整列上色 */
 .mg-pill{
   display:inline-flex;align-items:center;justify-content:center;
   height:21px;min-width:56px;padding:0 9px;border-radius:var(--r-pill);
@@ -165,87 +38,134 @@ h4:first-child{margin-top:0}
 .mg-pill.red{background:var(--red-soft);color:var(--red-ink)}
 .mg-pill.gray{background:var(--fill-2);color:var(--label-2)}
 
-/* 规格多行堆叠 / 单行省略 */
-.line1{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
-.line2{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.42}
-.stack{display:flex;flex-direction:column;gap:3px;min-width:0}
-.cellwrap{display:flex;align-items:center;gap:8px;min-width:0}
-.num{font-variant-numeric:tabular-nums}
-
-/* 空值占位（未定价 / 未计算） */
+/* 未定价 / 未计算：胶囊占位（原型 .blank） */
 .blank{
   display:inline-flex;align-items:center;height:21px;padding:0 9px;border-radius:var(--r-pill);
   background:var(--fill-1);color:var(--label-4);font-size:11.5px;
 }
-.blank-dash{display:inline-block;width:26px;height:14px;border-radius:5px;background:var(--fill-1)}
 
-/* 成本明细展开触发 */
-.cost-expand{cursor:pointer;display:inline-flex;align-items:center;padding:2px 5px;border-radius:5px;transition:background var(--t-fast)}
+/* 库存：有货 / 未知走中性数字，低库存与缺货才用胶囊 */
+.stock-calm{color:var(--label-2)}
+.stock-calm.is-unknown{color:var(--label-4)}
+
+/* 上架款式汇总 */
+.listed-summary{font-size:11px;line-height:16px;margin-top:2px;color:var(--label-4)}
+.listed-summary.on{color:var(--green-ink);font-weight:600}
+
+/* 成本明细展开触发（表头里） */
+.cost-expand{cursor:pointer;display:inline-flex;align-items:center;gap:3px;padding:2px 5px;margin:-2px -5px;border-radius:5px;transition:var(--t-fast)}
 .cost-expand:hover{background:var(--red-soft)}
 
-/* ══ 07 · 行内编辑 ══ */
-/* 静止时完全透明（稠密表格保持安静），悬停浮出浅底，聚焦白底 + 焦点环 */
+/* ── 行内编辑（EditableText / EditablePrice）：原型 .cell-in 的观感 ── */
 .editable-cell{
   cursor:pointer;display:inline-block;
-  padding:2px 5px;margin:-2px 0;border-radius:6px;min-height:22px;min-width:40px;
+  padding:2px 6px;margin:-2px -6px;border-radius:6px;min-height:22px;min-width:36px;
   transition:var(--t-fast);
 }
 .editable-cell:hover{background:var(--fill-1)}
 .editable-cell:focus-visible{outline:0;background:var(--bg-card);box-shadow:0 0 0 3px var(--accent-soft),0 0 0 .5px var(--accent)}
-/* 采纳建议价后的反馈：变色 + 一次扩散脉冲（视线还在右侧按钮，靠脉冲拉回来） */
-.editable-cell.filled{color:var(--accent);font-weight:600}
-@keyframes adoptPulse{
-  0%{box-shadow:0 0 0 4px var(--accent-soft),0 0 0 .5px var(--accent)}
-  100%{box-shadow:none}
-}
-.editable-cell.pulse{animation:adoptPulse .95s var(--ease)}
 
-/* ══ 08 · 图片卡片 ══ */
+/* ── 图片卡片 ── */
 .img-card{
-  position:relative;width:108px;border-radius:10px;overflow:hidden;
+  position:relative;border-radius:10px;overflow:hidden;
   background:var(--bg-card-sunk);
-  box-shadow:0 0 0 .5px rgba(0,0,0,.09),0 1px 3px rgba(0,0,0,.06);
-  transition:box-shadow var(--t),transform var(--t);
+  box-shadow:0 0 0 .5px rgba(0,0,0,.09),0 2px 8px -2px rgba(0,0,0,.13);
+  transition:box-shadow var(--t);
 }
-.img-card:hover{transform:translateY(-2px);box-shadow:0 0 0 .5px rgba(0,0,0,.09),0 8px 20px -6px rgba(0,0,0,.24)}
+.img-card:hover{box-shadow:0 0 0 .5px rgba(0,0,0,.09),0 8px 20px -6px rgba(0,0,0,.24)}
 .img-card.drag-over{box-shadow:0 0 0 2px var(--accent),0 0 0 6px var(--accent-soft)}
-.img-card .ant-image{display:block}
+.img-card .ant-image{display:block;line-height:0}
 .img-card .img-idx{
   position:absolute;top:5px;left:5px;z-index:2;
   height:17px;padding:0 6px;border-radius:5px;display:grid;place-items:center;
   font-size:10px;font-weight:500;color:#fff;background:rgba(0,0,0,.42);
-  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);
 }
-/* 操作按钮默认隐形，悬停才浮现（卡片悬停上浮 2px，按钮同步淡入） */
+/* 卡片右下角的操作按钮：默认隐形，悬停浮现（不改变卡片尺寸，避免指针脱离导致闪烁） */
 .img-card-del,.img-card-replace{
   position:absolute;opacity:0;transition:opacity .15s var(--ease);
-  background:rgba(255,255,255,.88)!important;
+  background:rgba(255,255,255,.9)!important;
   box-shadow:0 1px 3px rgba(0,0,0,.18);
-  backdrop-filter:blur(6px);z-index:3;
+  z-index:3;
 }
-.img-card-del{top:5px;right:5px}
-.img-card-replace{top:5px;left:5px}
+.img-card-del{top:6px;right:6px}
+.img-card-replace{top:6px;left:6px}
 .img-card:hover .img-card-del,.img-card:hover .img-card-replace{opacity:1}
 
-/* ══ 09 · 商品库单元格：分类 / 状态 / 上架汇总 ══ */
-/* 分类：回归中性弹层按钮，不铺色块 */
+/* ── 详情抽屉里的图片网格（走原型的 .gal 语言） ── */
+.gal figure{margin:0}
+.gal .cell .cap{font-size:10px;color:var(--label-3);padding:4px 2px 0;text-align:center}
+
+/* ── 规格矩阵芯片（详情页颜色筛选条） ── */
+.matrix-bar{
+  display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+  padding:8px 12px;margin-bottom:10px;background:var(--bg-card-sunk);border-radius:10px;
+  box-shadow:0 0 0 .5px var(--sep-soft);
+}
+.matrix-bar .chip{cursor:pointer}
+.matrix-bar .chip.matrix-dim{background:transparent;color:var(--label-3);padding:0 9px}
+.matrix-bar .chip:not(.matrix-dim):not(.on) img{opacity:.9}
+.matrix-bar .chip .cnt-num{font-size:11px;color:var(--label-3)}
+.matrix-bar .chip .cnt-num.on{color:var(--green-ink);font-weight:600}
+
+/* 选中颜色后的整组操作条 */
+.group-bar{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:8px 12px;margin-bottom:10px;background:var(--green-soft);border-radius:10px;
+  font-size:12px;
+}
+
+/* ── 商品库工具栏里的下拉：做成原型的 chip 形态 ── */
+.toolbar .ant-select-selector{
+  height:26px!important;min-height:26px!important;
+  padding:0 8px 0 11px!important;
+  border:0!important;border-radius:var(--r-sm)!important;
+  background:var(--fill-1)!important;box-shadow:none!important;
+}
+.toolbar .ant-select-selection-item,
+.toolbar .ant-select-selection-placeholder{
+  font-size:12px!important;line-height:24px!important;color:var(--label-2)!important;
+}
+.toolbar .ant-select-selection-placeholder{color:var(--label-3)!important}
+.toolbar .ant-select:hover .ant-select-selector{background:var(--fill-2)!important}
+.toolbar .ant-select-focused .ant-select-selector{
+  background:var(--bg-card)!important;
+  box-shadow:0 0 0 3.5px var(--accent-soft),0 0 0 .5px var(--accent)!important;
+}
+.toolbar .ant-select-arrow{font-size:9px;inset-inline-end:7px;color:var(--label-3)}
+.toolbar .ant-input-affix-wrapper,.toolbar .ant-input{
+  background:var(--fill-1)!important;box-shadow:none!important;border:0!important;
+  height:28px;border-radius:var(--r-sm)!important;
+}
+.toolbar .ant-input-affix-wrapper:hover{background:var(--fill-2)!important}
+.toolbar .ant-input-affix-wrapper-focused,.toolbar .ant-input-affix-wrapper:focus-within{
+  background:var(--bg-card)!important;
+  box-shadow:0 0 0 3.5px var(--accent-soft),0 0 0 .5px var(--accent)!important;
+}
+/* 工具栏里的普通输入框（批量加成等）保持 .field 观感 */
+.toolbar .ant-input-number,.toolbar .ant-input-number-input{font-size:12px}
+/* 工具栏里的按钮统一走 .btn.sm 尺寸 */
+.toolbar .ant-btn{height:24px;padding:0 9px;font-size:11.5px;border-radius:6px}
+
+/* ── 分类下拉：回归中性的弹层按钮 ── */
 .cat-select .ant-select-selector{
   background:transparent!important;box-shadow:none!important;border:0!important;
   padding-inline:6px!important;margin-inline:-6px;border-radius:6px!important;
 }
 .cat-select .ant-select-selection-item{color:var(--label-2)!important;font-size:12.5px}
 .cat-select:not(.ant-select-disabled):hover .ant-select-selector{background:var(--fill-1)!important}
-.cat-select.ant-select-focused .ant-select-selector{background:var(--bg-card)!important;box-shadow:0 0 0 3.5px var(--accent-soft),0 0 0 .5px var(--accent)!important}
+.cat-select.ant-select-focused .ant-select-selector{
+  background:var(--bg-card)!important;
+  box-shadow:0 0 0 3.5px var(--accent-soft),0 0 0 .5px var(--accent)!important;
+}
 
-/* 产品状态：胶囊形态的下拉（语义色 + 圆角 999） */
+/* ── 产品状态下拉：胶囊形态（上架绿 / 未上架灰 / 下架红 / 暂停橙） ── */
 .status-select .ant-select-selector{
   height:22px!important;min-height:22px!important;border:0!important;
   border-radius:var(--r-pill)!important;padding:0 8px!important;
   box-shadow:none!important;background:var(--fill-2)!important;
 }
 .status-select .ant-select-selection-item{
-  font-size:11.5px!important;font-weight:500!important;line-height:20px!important;
-  color:var(--label-2)!important;
+  font-size:11.5px!important;font-weight:500!important;line-height:20px!important;color:var(--label-2)!important;
 }
 .status-select .ant-select-arrow{inset-inline-end:6px!important;font-size:9px;color:currentColor;opacity:.5}
 .st-listed .ant-select-selector{background:var(--green-soft)!important}
@@ -257,31 +177,32 @@ h4:first-child{margin-top:0}
 .st-paused .ant-select-selector{background:var(--orange-soft)!important}
 .st-paused .ant-select-selection-item{color:var(--orange-ink)!important}
 
-/* 上架款式汇总：只给“有已上架”加色，其余灰 */
-.listed-summary{font-size:11px;line-height:16px;margin-top:1px;color:var(--label-4)}
-.listed-summary.on{color:var(--green-ink);font-weight:600}
+/* ── 表格内嵌控件的行高兜底：不能让 td 变 flex（会让行高翻倍） ── */
+/* 商品级单元格（rowSpan 合并成一组）内容顶端对齐，读起来像「组头」 */
+.tbl tbody td.pspan{vertical-align:top;padding-top:9px}
+.tbl .row-act .txt{white-space:nowrap}
+.tbl .cell-edit{display:inline-flex;align-items:center;gap:6px;max-width:100%}
+.tbl .ant-select-sm .ant-select-selector{height:24px!important;min-height:24px!important}
+.tbl .ant-input-number-sm{width:100%}
+.tbl .ant-input-number-sm .ant-input-number-input{height:24px;padding:0 7px}
+.tbl .ant-input-sm{height:24px;padding:0 7px}
+.tbl .ant-switch{vertical-align:middle}
+.tbl .ant-btn-sm{height:24px;padding:0 8px;font-size:11.5px;border-radius:6px}
+.tbl .ant-btn-link.ant-btn-sm{height:22px;padding:0 7px;border-radius:6px;background:var(--accent-soft)}
+.tbl .ant-btn-link.ant-btn-sm:hover{background:rgba(0,122,255,.19)}
+.tbl .ant-btn-link.ant-btn-dangerous.ant-btn-sm{background:transparent}
+.tbl .ant-btn-link.ant-btn-dangerous.ant-btn-sm:hover{background:var(--red-soft)}
+.tbl .ant-image{vertical-align:middle;border-radius:9px;overflow:hidden;line-height:0}
+.tbl .ant-image-img{display:block}
 
-/* 库存：有货 / 未知保持中性文本（颜色只留给低库存、缺货） */
-.stock-calm{color:var(--label-2)}
-.stock-calm.is-unknown{color:var(--label-4)}
+/* ── 表格内的小标签 ── */
+.tbl .pill,.tbl .tag{flex:none}
+.tbl .tag.ovr{background:var(--purple-soft);color:var(--purple-ink)}
 
-/* 面板：抽屉里承载「基本信息」这类键值网格的白色表面（与卡片同语言） */
-.panel{
-  background:var(--bg-card);
-  border-radius:var(--r-lg);
-  box-shadow:var(--sh-card);
-  padding:18px;
-}
+/* ── 分页器里的页码按钮组（沿用原型 .pager .nums） ── */
+.pager .nums{display:flex;gap:2px;margin-left:auto;align-items:center}
+.pager .nums .ellipsis{padding:0 4px;color:var(--label-3)}
 
-/* ══ 10 · 响应式 ══ */
-@media (max-width:1180px){
-  .workspace{padding:12px}
-}
-@media (max-width:860px){
-  .brand small{display:none}
-  .seg button{padding:0 9px;font-size:12px}
-  .workspace{padding:10px}
-}
-@media (prefers-reduced-motion:reduce){
-  *{transition-duration:.01ms!important;animation-duration:.01ms!important}
-}
+/* ── 详情抽屉：内容区结构（原型的 .dmain + .scroller） ── */
+.drawer-pane{flex:1;min-height:0;display:flex;flex-direction:column}
+.drawer-pane.fill{overflow:hidden}
