@@ -36,7 +36,7 @@
 /* 利润率胶囊：颜色靠胶囊承载，不给整列上色 */
 .mg-pill{
   display:inline-flex;align-items:center;justify-content:center;
-  height:21px;min-width:56px;padding:0 9px;border-radius:var(--r-pill);
+  height:21px;min-width:56px;max-width:100%;padding:0 9px;border-radius:var(--r-pill);
   font-size:11.5px;font-weight:500;font-variant-numeric:tabular-nums;
 }
 .mg-pill.green{background:var(--green-soft);color:var(--green-ink)}
@@ -188,6 +188,11 @@
 .tbl .cell-edit{display:inline-flex;align-items:center;gap:6px;max-width:100%}
 /* 子行里的占位文本（继承 / —）弱化一档 */
 .tbl tbody tr.child td .mute{color:var(--label-3)}
+
+/* ── 溢出内容悬停横向滚动（区间值放不下时用） ──
+   外层裁切、内层只位移：右对齐靠 td 的 text-align，行高与列宽都不受影响 */
+.hscroll{display:inline-block;overflow:hidden;white-space:nowrap;max-width:100%;vertical-align:bottom}
+.hscroll-in{display:inline-block;white-space:nowrap;transition:transform linear;will-change:transform}
 .tbl .ant-select-sm .ant-select-selector{height:24px!important;min-height:24px!important}
 .tbl .ant-input-number-sm{width:100%}
 .tbl .ant-input-number-sm .ant-input-number-input{height:24px;padding:0 7px}

@@ -12,6 +12,7 @@ import {
 } from '../api/hooks'
 import type { Product, Sku } from '../api/types'
 import { SALE_STATUS_LABELS } from '../api/types'
+import HoverScroll from '../components/HoverScroll'
 import { StockTag } from '../components/StatusTag'
 import { fmtMargin, marginColor, marginTone } from '../utils/format'
 import { useCurrency } from '../utils/currency'
@@ -500,7 +501,9 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       render: (row) => {
         if (row.kind === 'parent') {
           const t = rangeText(row.product.skus.map((s) => s.pricing.sale_price_cents), fmt)
-          return t ? <span className="num-cell price-final">{t}</span> : <span className="mute">—</span>
+          return t
+            ? <span className="num-cell price-final"><HoverScroll title={t}>{t}</HoverScroll></span>
+            : <span className="mute">—</span>
         }
         const v = row.sku!.pricing.sale_price_cents
         return v != null ? <span className="num-cell price-final">{fmt(v)}</span> : <span className="mute">-</span>
@@ -514,7 +517,9 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       render: (row) => {
         if (row.kind === 'parent') {
           const t = rangeText(row.product.skus.map((s) => s.pricing.discount_total_cents), fmt)
-          return t ? <span className="num-cell price-hint">-{t}</span> : <span className="blank-dash" />
+          return t
+            ? <span className="num-cell price-hint"><HoverScroll title={`-${t}`}>-{t}</HoverScroll></span>
+            : <span className="blank-dash" />
         }
         const v = row.sku!.pricing.discount_total_cents
         return v ? <span className="num-cell price-hint">-{fmt(v)}</span> : <span className="blank-dash" />
@@ -541,7 +546,9 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       render: (row) => {
         if (row.kind === 'parent') {
           const t = rangeText(row.product.skus.map((s) => s.pricing.total_cost_cents), fmt)
-          return t ? <span className="num-cell price-cost">{t}</span> : <span className="mute">—</span>
+          return t
+            ? <span className="num-cell price-cost"><HoverScroll title={t}>{t}</HoverScroll></span>
+            : <span className="mute">—</span>
         }
         const v = row.sku!.pricing.total_cost_cents
         return v != null ? <span className="num-cell price-cost">{fmt(v)}</span> : <span className="mute">-</span>
@@ -578,7 +585,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           return t
             ? (
               <span className="num-cell price-profit" style={{ color: marginColor(margins.length ? Math.min(...margins) : null) }}>
-                {t}
+                <HoverScroll title={t}>{t}</HoverScroll>
               </span>
             )
             : <span className="mute">—</span>
@@ -601,9 +608,10 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           if (!margins.length) return <span className="mg-pill gray">未计算</span>
           const min = Math.min(...margins)
           const max = Math.max(...margins)
+          const label = min === max ? fmtMargin(min) : `${(min * 100).toFixed(1)}–${(max * 100).toFixed(1)}%`
           return (
             <span className={`mg-pill ${marginTone(min)}`}>
-              {min === max ? fmtMargin(min) : `${(min * 100).toFixed(1)}–${(max * 100).toFixed(1)}%`}
+              <HoverScroll title={label}>{label}</HoverScroll>
             </span>
           )
         }
@@ -621,7 +629,9 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       render: (row) => {
         if (row.kind === 'parent') {
           const t = rangeText(row.product.skus.map((s) => s.pricing.recommended_min_list_price_cents), fmt)
-          return t ? <span className="num-cell price-suggest">{t}</span> : <span className="mute">—</span>
+          return t
+            ? <span className="num-cell price-suggest"><HoverScroll title={t}>{t}</HoverScroll></span>
+            : <span className="mute">—</span>
         }
         const v = row.sku!.pricing.recommended_min_list_price_cents
         return <span className="num-cell price-suggest">{v != null ? fmt(v) : '-'}</span>
