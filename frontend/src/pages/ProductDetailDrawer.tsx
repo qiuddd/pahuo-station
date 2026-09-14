@@ -261,18 +261,6 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     return s.pricing.recommended_min_list_price_cents
   }
 
-  const adoptSuggested = (sku: Sku) => {
-    const v = sku.pricing.recommended_min_list_price_cents
-    if (v == null) {
-      message.warning('该 SKU 暂无建议价（货源价缺失或无法达到目标加成率）')
-      return
-    }
-    patchSku.mutate(
-      { id: sku.id, productId: productId!, data: { list_price_cents: v } },
-      { onSuccess: () => message.success('已采纳建议最低价'), onError: (e) => message.error(e.message) },
-    )
-  }
-
   /** 一键采纳：全部 SKU 应用各自建议价；无建议价的 SKU 沿用首个可用建议价 */
   const adoptAllSuggested = () => {
     const entries = (p?.skus ?? [])
@@ -522,7 +510,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                   { onError: (e) => message.error(e.message) },
                 )}
               />
-              <span style={{ color: 'var(--label-4)' }}> +{(addon / 100).toFixed(2)}</span>
+              <span style={{ color: 'var(--label-3)' }}> +{(addon / 100).toFixed(2)}</span>
             </span>
           </Tooltip>
         )
@@ -626,7 +614,13 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       title: (
         <span className="th">
           建议价
-          <button type="button" className="txt" style={{ color: 'var(--accent)', background: 'none', fontSize: 11.5, padding: '0 2px' }} onClick={adoptAllSuggested}>
+          <button
+            type="button"
+            className="txt"
+            style={{ color: 'var(--accent)', background: 'none', fontSize: 11.5, padding: '0 2px' }}
+            onClick={adoptAllSuggested}
+            title="把每行的建议价批量写入该行定价"
+          >
             全部采纳
           </button>
         </span>
@@ -635,44 +629,23 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       align: 'right',
       render: (s) => {
         const v = rowSuggest(s)
-        if (v === undefined) return <span className="num-cell" style={{ color: 'var(--label-4)' }}>计算中…</span>
-        if (suggestMargin != null) {
-          return (
-            <span className="cell-edit" style={{ justifyContent: 'flex-end' }}>
-              <span className="num-cell price-suggest">{v != null ? fmt(v) : '-'}</span>
-              {v != null && (
-                <button
-                  type="button"
-                  className="txt"
-                  style={{ color: 'var(--accent)', background: 'var(--accent-soft)', fontSize: 11.5, padding: '2px 7px', borderRadius: 6 }}
-                  onClick={() => patchSku.mutate(
-                    { id: s.id, productId: productId!, data: { list_price_cents: v } },
-                    {
-                      onSuccess: () => message.success(`已设为定价 ${fmt(v!)}`),
-                      onError: (e) => message.error(e.message),
-                    },
-                  )}
-                >
-                  设价
-                </button>
-              )}
-            </span>
-          )
+        // 建议价 = 成本加成率算出的默认值，可直接点开改：改完写入本 SKU 的定价
+        if (v === undefined) {
+          return <span className="num-cell" style={{ color: 'var(--label-4)' }}>计算中…</span>
         }
         return (
-          <span className="cell-edit" style={{ justifyContent: 'flex-end' }}>
-            <span className="num-cell price-suggest">{v != null ? fmt(v) : '-'}</span>
-            {v != null && (
-              <button
-                type="button"
-                className="txt"
-                style={{ color: 'var(--accent)', background: 'var(--accent-soft)', fontSize: 11.5, padding: '2px 7px', borderRadius: 6 }}
-                onClick={() => adoptSuggested(s)}
-                title="采纳建议价，填入本行定价"
-              >
-                采纳
-              </button>
-            )}
+          <span className="price-suggest">
+            <EditablePrice
+              cents={v}
+              placeholder="自定义"
+              onSave={(cents) => patchSku.mutate(
+                { id: s.id, productId: productId!, data: { list_price_cents: cents } },
+                {
+                  onSuccess: () => message.success(cents != null ? `已设定价 ${fmt(cents)}` : '已清空定价'),
+                  onError: (e) => message.error(e.message),
+                },
+              )}
+            />
           </span>
         )
       },

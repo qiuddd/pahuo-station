@@ -409,15 +409,6 @@ tr.open .caret-btn svg{transform:rotate(90deg)}
    鼠标移动会持续重绘，真机上每帧重新合成毛玻璃会闪。用等色实底替代，
    观感一致（白卡上的极浅冷灰）且不参与重绘。 */
 .tbl thead th{background:var(--bg-card)}
-/* 「展开其余 N 个规格」提示行：用原型的 .sect 语言 */
-.tbl tbody tr.more td{height:30px;background:var(--bg-card-sunk);border-bottom:1px solid var(--sep-soft)}
-.tbl tbody tr.more td .more-btn{
-  display:inline-flex;align-items:center;gap:6px;height:22px;padding:0 9px;border-radius:6px;
-  font-size:11.5px;font-weight:500;color:var(--accent);background:var(--accent-soft);transition:var(--t-fast);
-}
-.tbl tbody tr.more td .more-btn:hover{background:rgba(0,122,255,.19)}
-/* 表格内的缩略图（本地图片 30~44px） */
+/* 表格内的缩略图（本地图片 26~38px） */
 .tbl .thumb.thumb-img{overflow:hidden}
 .tbl .thumb.thumb-img img{width:100%;height:100%;object-fit:cover;display:block}
-/* 表格里的输入控件（antd Input/InputNumber/Select）贴合 .cell-in 的观感 */
-.cell-in-wrap{display:flex;align-items:center;gap:6px;min-width:0}

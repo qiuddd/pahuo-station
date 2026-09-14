@@ -15,17 +15,23 @@
 /* ── 数字单元格：右对齐 + 等宽数字，方便竖着比大小 ── */
 .num-cell{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 
-/* ── 关键指标配色分工（规范 三·B：同屏色相 ≤5 个） ──
-   货源价 / 定价 / 优惠 保持中性，不跟下面几个抢注意力 */
+/* ── 关键指标配色分工（规范 三·B 的色相 ≤5 个 + 用户口径微调） ──
+   运费用黑色（不再用橙色）：物流金额是常规支出，不需要抢注意力
+   定价用主色蓝（自己标的价，一眼能认出）
+   货源价 / 优惠 保持中性 */
 .price-source{color:var(--label)}
-.price-ship{color:var(--orange-ink)}
-.price-list{color:var(--label);font-weight:600}
+.price-ship{color:var(--label)}
+.price-list{color:var(--accent)}
 .price-final{color:var(--teal-ink);font-weight:600}
 .price-cost{color:var(--red-ink);font-weight:600}
 .price-profit{font-weight:600}
 .price-suggest{color:var(--accent);font-weight:600}
 .price-hint{color:var(--label-3)}
 .price-none{color:var(--label-4)}
+
+/* 定价列（.acc）整列用主色，未定价的占位胶囊仍是灰的 */
+.tbl tbody td.acc{color:var(--accent)}
+.tbl tbody td.acc .blank,.tbl tbody td.acc .price-none{color:var(--label-4)}
 
 /* 利润率胶囊：颜色靠胶囊承载，不给整列上色 */
 .mg-pill{
