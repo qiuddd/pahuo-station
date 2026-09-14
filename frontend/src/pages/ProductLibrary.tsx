@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  App, Button, Checkbox, Image, Modal, Popconfirm, Select, Tooltip,
+  App, Button, Checkbox, Modal, Popconfirm, Select, Tooltip,
 } from 'antd'
 import {
-  CaretRightOutlined, DeleteOutlined, DownOutlined, SearchOutlined, UpOutlined,
+  CaretRightOutlined, DeleteOutlined, DownOutlined, DownloadOutlined,
+  SearchOutlined, TableOutlined, UpOutlined,
 } from '@ant-design/icons'
 import {
   useAutoPrice, useBulkUpdate, useCategories, useDeleteProduct, usePatchProduct,
@@ -16,16 +17,15 @@ import { fmtMargin, marginColor, marginTone } from '../utils/format'
 import { useCurrency } from '../utils/currency'
 import ProductDetailDrawer from './ProductDetailDrawer'
 
+/** 行：父行（商品汇总）+ 子行（每个 SKU）+ 折叠提示行 */
 interface Row {
   key: string
+  kind: 'parent' | 'child' | 'more'
   product: Product
   sku: Sku | null
-  isFirst: boolean
-  rowCount: number
-  /** 该商品最后一行（组末，加分隔线） */
-  isLast?: boolean
-  /** 折叠提示行：点击展开该商品其余 SKU */
-  moreRow?: boolean
+  /** 该商品最后一个子行（组末，收边更重一档） */
+  isLastChild?: boolean
+  /** 折叠提示行：还剩几个规格没显示（0 = 已全部展开） */
   hiddenCount?: number
 }
 
@@ -46,16 +46,17 @@ const SORT_OPTIONS = [
 
 const PAGE_SIZE = 13
 
-/** 每个商品默认显示的 SKU 行数，超出折叠为「展开其余 N 个规格」一行 */
+/** 每个商品默认展开的 SKU 子行数，其余折叠为「展开其余 N 个规格」一行 */
 const SKU_PREVIEW_COUNT = 5
 
-/** 列宽（px）：前 3 列冻结在左、操作列冻结在右，宽度和即表格宽度 */
+/** 列宽（px）：前 3 列冻结在左、操作列冻结在右，宽度和即表格宽度。
+ *  取值对齐原型（34 / 52 / 98 / 184…），本项目多出的列按内容给最小可用宽度。 */
 const W = {
-  sel: 34, img: 52, code: 98, title: 176, cat: 104, status: 118, supplier: 112, src: 64,
-  sku: 230, stock: 66, sales: 70, source: 80, freight: 84, list: 84, landed: 80, discount: 72,
-  cost: 84, costItem: 72, profit: 80, margin: 76, suggest: 88, below: 70, act: 96,
+  sel: 34, img: 52, code: 108, title: 176, cat: 100, status: 116, supplier: 112, src: 64,
+  sku: 190, stock: 74, sales: 74, source: 84, freight: 78, list: 84, landed: 80, discount: 72,
+  cost: 84, costItem: 72, profit: 84, margin: 78, suggest: 88, below: 70, act: 92,
 }
-/** 冻结列的 left 偏移 = 前面所有列宽之和（规范坑 #5：表头表体必须一致） */
+/** 冻结列的 left 偏移 = 前面所有列宽之和（规范坑 #5：表头与表体必须一致） */
 const LEFT_IMG = W.sel
 const LEFT_CODE = W.sel + W.img
 
@@ -63,12 +64,20 @@ type Col = {
   key: string
   title: React.ReactNode
   width: number
+  /** 列组语义：grp=分组竖线，calc=系统计算列蒙版，acc=需人工填写列蒙版 */
   cls?: string
   align?: 'right' | 'center'
-  /** product：商品级列（rowSpan 合并到商品首行） */
-  span?: 'product'
   stick?: 'left' | 'last' | 'right'
-  render?: (row: Row) => React.ReactNode
+  render: (row: Row) => React.ReactNode
+}
+
+/** 一组金额的范围文案：全相等就只显示一个值 */
+function rangeText(vals: (number | null)[], fmtFn: (c: number) => string): string | null {
+  const list = vals.filter((v): v is number => v != null)
+  if (!list.length) return null
+  const min = Math.min(...list)
+  const max = Math.max(...list)
+  return min === max ? fmtFn(min) : `${fmtFn(min)} – ${fmtFn(max)}`
 }
 
 interface Props {
@@ -87,7 +96,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const [autoPriceOpen, setAutoPriceOpen] = useState(false)
   const [autoMargin, setAutoMargin] = useState<number | null>(null)
   const [costDetailOpen, setCostDetailOpen] = useState(false)
-  /** 已展开全部 SKU 的商品 id（规格多的商品默认折叠，防止把其他商品挤出屏幕） */
+  /** 已展开全部 SKU 的商品 id（规格多的商品默认只展开前几行，免得把别的商品挤出屏幕） */
   const [expandedProducts, setExpandedProducts] = useState<Set<number>>(new Set())
   const wrapRef = useRef<HTMLDivElement>(null)
 
@@ -98,49 +107,49 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const bulkUpdate = useBulkUpdate()
   const autoPrice = useAutoPrice()
 
+  // ---------- 行数据：父行 + 子行（原型的「父行汇总 + 子行规格」两段式） ----------
   const rows: Row[] = useMemo(() => {
     const out: Row[] = []
     for (const p of data?.items ?? []) {
-      const skuList = p.skus.length ? p.skus : [null]
+      const skuList = p.skus
       const expanded = expandedProducts.has(p.id)
-      // 规格多的商品默认只显示前 SKU_PREVIEW_COUNT 行，其余折叠为一行提示
-      const visible = expanded || skuList.length <= SKU_PREVIEW_COUNT
-        ? skuList
-        : skuList.slice(0, SKU_PREVIEW_COUNT)
+      const visible = (!expanded && skuList.length > SKU_PREVIEW_COUNT)
+        ? skuList.slice(0, SKU_PREVIEW_COUNT)
+        : skuList
+      out.push({ key: `product-${p.id}`, kind: 'parent', product: p, sku: null })
       visible.forEach((sku, i) => {
         out.push({
-          key: sku ? `sku-${sku.id}` : `product-${p.id}`,
+          key: `sku-${sku.id}`,
+          kind: 'child',
           product: p,
           sku,
-          isFirst: i === 0,
-          rowCount: visible.length,
-          isLast: i === visible.length - 1,
+          isLastChild: i === visible.length - 1 && visible.length === skuList.length,
         })
       })
-      if (!expanded && skuList.length > SKU_PREVIEW_COUNT) {
+      if (skuList.length > SKU_PREVIEW_COUNT) {
         out.push({
           key: `more-${p.id}`,
+          kind: 'more',
           product: p,
           sku: null,
-          isFirst: false,
-          rowCount: 0,
-          moreRow: true,
-          hiddenCount: skuList.length - SKU_PREVIEW_COUNT,
-        })
-      } else if (expanded && skuList.length > SKU_PREVIEW_COUNT) {
-        out.push({
-          key: `more-${p.id}`,
-          product: p,
-          sku: null,
-          isFirst: false,
-          rowCount: 0,
-          moreRow: true,
-          hiddenCount: 0,
+          hiddenCount: expanded ? 0 : skuList.length - SKU_PREVIEW_COUNT,
         })
       }
     }
     return out
   }, [data, expandedProducts])
+
+  /** 每个商品当前显示的行（选择框按商品打勾） */
+  const rowsOfProduct = useMemo(() => {
+    const m = new Map<number, Row[]>()
+    rows.forEach((r) => {
+      if (r.kind === 'more') return
+      const list = m.get(r.product.id) ?? []
+      list.push(r)
+      m.set(r.product.id, list)
+    })
+    return m
+  }, [rows])
 
   const toggleExpand = (productId: number) => {
     setExpandedProducts((prev) => {
@@ -165,9 +174,9 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
     return []
   }, [rows])
 
-  /** 商品级选择框切换：一个商品一个框，勾选=该商品全部 SKU 行选中（不含折叠提示行） */
+  /** 选择框：一个商品一个框，勾选 = 该商品当前全部行选中 */
   const toggleProductRow = (row: Row, checked: boolean) => {
-    const keys = rows.filter((r) => r.product.id === row.product.id && !r.moreRow).map((r) => r.key)
+    const keys = (rowsOfProduct.get(row.product.id) ?? []).map((r) => r.key)
     setSelectedRowKeys((prev) => {
       const set = new Set(prev.map(String))
       keys.forEach((k) => (checked ? set.add(k) : set.delete(k)))
@@ -178,33 +187,57 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const doSearch = () => setFilters((f) => ({ ...f, q: searchText, page: 1 }))
   const setFilter = (patch: Partial<ProductFilters>) => setFilters((f) => ({ ...f, ...patch, page: 1 }))
 
+  /** 运费：源运费 +（叠加）两行竖排 —— 原型里也是竖排 */
+  const freightCell = (p: Product) => {
+    const src = p.source_shipping_fee_cents
+    const addon = p.shipping_addon_cents ?? 0
+    return (
+      <Tooltip title={`源运费 ${src != null ? (src / 100).toFixed(2) : '?'} + 运费叠加 ${(addon / 100).toFixed(2)}；点「详情」可编辑源运费`}>
+        <span className="num-cell price-ship" style={{ display: 'inline-block', lineHeight: '17px' }}>
+          {src != null ? fmt(src) : '?'}
+          <div style={{ opacity: .7 }}>+{(addon / 100).toFixed(2)}</div>
+        </span>
+      </Tooltip>
+    )
+  }
+
+  /** 父行定价：整组都没定价才显示「未定价」，有则给最低价「起」 */
+  const parentPrice = (p: Product) => {
+    const priced = p.skus.map((s) => s.list_price_cents).filter((v): v is number => v != null)
+    if (!priced.length) return <span className="blank">未定价</span>
+    return (
+      <span className="num-cell price-list">
+        {fmt(Math.min(...priced))}<span style={{ color: 'var(--label-4)' }}> 起</span>
+      </span>
+    )
+  }
+
   // ---------- 列定义（colgroup / thead / 每行单元格都由这里驱动，保证三处不错位） ----------
   const columns: Col[] = [
     {
       key: 'sel',
       title: (() => {
-        const firstRows = rows.filter((r) => r.isFirst)
-        const checkedCount = firstRows.filter((r) => selectedRowKeys.includes(r.key)).length
-        const all = firstRows.length > 0 && checkedCount === firstRows.length
+        const parents = rows.filter((r) => r.kind === 'parent')
+        const checkedCount = parents.filter((r) => selectedRowKeys.includes(r.key)).length
+        const all = parents.length > 0 && checkedCount === parents.length
         const some = checkedCount > 0 && !all
         return (
           <Checkbox
             checked={all}
             indeterminate={some}
-            onChange={(e) => firstRows.forEach((r) => toggleProductRow(r, e.target.checked))}
+            onChange={(e) => parents.forEach((r) => toggleProductRow(r, e.target.checked))}
           />
         )
       })(),
       width: W.sel,
       cls: 'colsel',
       stick: 'left',
-      span: 'product',
-      render: (row) => (
+      render: (row) => (row.kind !== 'parent' ? null : (
         <Checkbox
           checked={selectedRowKeys.includes(row.key)}
           onChange={(e) => toggleProductRow(row, e.target.checked)}
         />
-      ),
+      )),
     },
     {
       key: 'img',
@@ -212,13 +245,23 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       width: W.img,
       cls: 'colsel',
       stick: 'left',
-      span: 'product',
       render: (row) => {
+        if (row.kind === 'more') return null
         const p = row.product
-        if (!p.main_image_url) return <div className="thumb" style={{ background: 'var(--fill-1)', color: 'var(--label-4)', fontSize: 10 }}>无图</div>
+        const skuImg = row.sku
+          ? (row.sku.local_sku_image_path ? `/files/${row.sku.local_sku_image_path}` : row.sku.source_sku_image_url)
+          : null
+        // 父行 38px 主图，子行 26px 规格图（原型 .thumb / .thumb.sm）
+        const url = skuImg || p.main_image_url
+        const cls = `thumb${row.kind === 'parent' ? '' : ' sm'}`
+        if (!url) return <div className={cls} style={{ background: 'var(--fill-1)' }} />
         return (
-          <div className="thumb" style={{ cursor: 'pointer' }} onClick={() => setDrawerId(p.id)}>
-            <img src={p.main_image_url} alt="" loading="lazy" />
+          <div
+            className={cls}
+            style={row.kind === 'parent' ? { cursor: 'pointer' } : undefined}
+            onClick={row.kind === 'parent' ? () => setDrawerId(p.id) : undefined}
+          >
+            <img src={url} alt="" loading="lazy" />
           </div>
         )
       },
@@ -228,53 +271,90 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       title: '货号',
       width: W.code,
       stick: 'last',
-      span: 'product',
-      render: (row) => (
-        <a className="tag mono" style={{ cursor: 'pointer' }} onClick={() => setDrawerId(row.product.id)}>
-          {row.product.product_code}
-        </a>
-      ),
+      render: (row) => {
+        if (row.kind === 'more') return null
+        if (row.kind === 'parent') {
+          const expanded = expandedProducts.has(row.product.id)
+          const hasChildren = row.product.skus.length > 0
+          return (
+            <div className="cellwrap">
+              {hasChildren && (
+                <button
+                  type="button"
+                  className="caret-btn"
+                  title={expanded ? '收起规格明细' : '展开规格明细'}
+                  onClick={() => toggleExpand(row.product.id)}
+                >
+                  <CaretRightOutlined style={{ fontSize: 10 }} />
+                </button>
+              )}
+              <a className="tag mono" style={{ cursor: 'pointer' }} onClick={() => setDrawerId(row.product.id)}>
+                {row.product.product_code}
+              </a>
+            </div>
+          )
+        }
+        return <span className="tag mono">{row.sku!.internal_sku_code}</span>
+      },
     },
     {
       key: 'title',
       title: '商品标题',
       width: W.title,
-      span: 'product',
-      render: (row) => (
-        row.product.work_title
+      render: (row) => {
+        if (row.kind === 'more') return null
+        if (row.kind === 'child') {
+          // 子行显示第一个规格值（颜色名），与原型「● 粉丝色」同一位置
+          const spec = row.sku!.work_spec?.length ? row.sku!.work_spec : (row.sku!.source_spec ?? [])
+          return (
+            <div className="cellwrap">
+              <span className="dot" style={{ background: 'var(--fill-3)' }} />
+              <span className="line1" style={{ color: 'var(--label-2)' }}>{spec[0]?.value || '-'}</span>
+            </div>
+          )
+        }
+        return row.product.work_title
           ? <span className="line2">{row.product.work_title}</span>
           : <span className="line2" style={{ color: 'var(--label-4)' }}><i>未填写</i></span>
-      ),
+      },
     },
     {
       key: 'cat',
       title: '分类',
       width: W.cat,
-      span: 'product',
-      render: (row) => (
-        <Select
-          size="small"
-          allowClear
-          placeholder="未分类"
-          className="cat-select"
-          style={{ width: '100%' }}
-          value={row.product.category?.id}
-          options={(categories ?? []).map((c) => ({ value: c.id, label: `${c.name}(${c.product_count})` }))}
-          onClick={(e) => e.stopPropagation()}
-          onChange={(v) => patchProduct.mutate(
-            { id: row.product.id, data: { category_id: v ?? 0 } },
-            { onError: (e) => message.error(e.message) },
-          )}
-        />
-      ),
+      render: (row) => {
+        if (row.kind === 'more') return null
+        if (row.kind === 'child') return <span className="mute" style={{ fontSize: 11.5 }}>继承</span>
+        return (
+          <Select
+            size="small"
+            allowClear
+            placeholder="未分类"
+            className="cat-select"
+            style={{ width: '100%' }}
+            value={row.product.category?.id}
+            options={(categories ?? []).map((c) => ({ value: c.id, label: `${c.name}(${c.product_count})` }))}
+            onClick={(e) => e.stopPropagation()}
+            onChange={(v) => patchProduct.mutate(
+              { id: row.product.id, data: { category_id: v ?? 0 } },
+              { onError: (e) => message.error(e.message) },
+            )}
+          />
+        )
+      },
     },
     {
       key: 'status',
       title: '状态',
       width: W.status,
-      span: 'product',
       render: (row) => {
-        // 款式上架汇总（SKU 级状态在详情抽屉里逐款设置）
+        if (row.kind === 'more') return null
+        if (row.kind === 'child') {
+          // 子行是款式自己的上架状态（商品级状态在父行）
+          const s = row.sku!.manual_sale_status
+          const tone = s === 'listed' ? 'green' : s === 'delisted' ? 'red' : s === 'paused' ? 'orange' : 'gray'
+          return <span className={`pill ${tone}`}>{SALE_STATUS_LABELS[s] || s}</span>
+        }
         const summary = row.product.sku_status_summary
         return (
           <div>
@@ -307,19 +387,23 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'supplier',
       title: '供应商',
       width: W.supplier,
-      span: 'product',
-      render: (row) => (
-        <span className="line1" style={{ color: 'var(--label-2)' }}>
-          {row.product.supplier?.shop_name || row.product.supplier?.company_name || '-'}
-        </span>
-      ),
+      render: (row) => {
+        if (row.kind === 'more') return null
+        if (row.kind === 'child') return <span className="mute">—</span>
+        return (
+          <span className="line1" style={{ color: 'var(--label-2)' }}>
+            {row.product.supplier?.shop_name || row.product.supplier?.company_name || '-'}
+          </span>
+        )
+      },
     },
     {
       key: 'src',
       title: '来源',
       width: W.src,
-      span: 'product',
       render: (row) => {
+        if (row.kind === 'more') return null
+        if (row.kind === 'child') return <span className="mute">—</span>
         const u = row.product.source_url
         if (!u) return <span className="mute">-</span>
         const PLATFORM_LABELS: Record<string, string> = {
@@ -339,37 +423,29 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       width: W.sku,
       cls: 'grp',
       render: (row) => {
-        if (!row.sku) return <span className="tag">无 SKU</span>
-        // 规格图（本地落盘优先，无本地用源图），点击可放大
-        const imgUrl = row.sku.local_sku_image_path
-          ? `/files/${row.sku.local_sku_image_path}`
-          : row.sku.source_sku_image_url
-        // 规格逐项换行显示，最多 4 项（超出在 Tooltip 看全部）
-        const specArr = (row.sku.work_spec?.length ? row.sku.work_spec : row.sku.source_spec) ?? []
-        const items = specArr.slice(0, 4)
+        if (row.kind === 'more') return null
+        if (row.kind === 'parent') {
+          // 父行：规格数 + 货源价区间（原型「共 13 个规格 / ¥26.91 – ¥29.50」）
+          const r = row.product.price_range.source
+          const rng = r.min != null ? `${fmt(r.min)} – ${fmt(r.max ?? r.min)}` : '-'
+          return (
+            <div className="stack">
+              <span className="num" style={{ fontSize: 12, color: 'var(--label-2)' }}>
+                共 <b style={{ color: 'var(--label)' }}>{row.product.skus.length}</b> 个规格
+              </span>
+              <span className="num" style={{ fontSize: 11.5, color: 'var(--label-3)' }}>{rng}</span>
+            </div>
+          )
+        }
+        // 子行：规格逐字段分行（与详情页编辑口径一致），最多 4 项
+        const specArr = row.sku!.work_spec?.length ? row.sku!.work_spec : (row.sku!.source_spec ?? [])
         return (
-          <Tooltip title={row.sku.spec_display}>
-            <div className="cellwrap">
-              {imgUrl && (
-                <Image
-                  src={imgUrl}
-                  width={30}
-                  height={30}
-                  style={{ borderRadius: 8, objectFit: 'cover', flexShrink: 0 }}
-                  preview={{ src: imgUrl }}
-                />
-              )}
-              <div style={{ minWidth: 0 }}>
-                <div className="tag mono" style={{ height: 17, lineHeight: '17px', padding: '0 5px', marginBottom: 3 }}>
-                  {row.sku.internal_sku_code}
-                </div>
-                {items.length ? (
-                  <div style={{ lineHeight: '17px', color: 'var(--label-2)' }}>
-                    {items.map((it, i) => <div key={i}>{it.name}：{it.value}</div>)}
-                    {specArr.length > 4 && <div style={{ color: 'var(--label-4)' }}>+{specArr.length - 4} 项…</div>}
-                  </div>
-                ) : <span className="mute">-</span>}
-              </div>
+          <Tooltip title={row.sku!.spec_display}>
+            <div style={{ lineHeight: '17px', color: 'var(--label-2)' }}>
+              {specArr.length
+                ? specArr.slice(0, 4).map((it, i) => <div key={i}>{it.value}</div>)
+                : <span className="mute">-</span>}
+              {specArr.length > 4 && <div style={{ color: 'var(--label-4)' }}>+{specArr.length - 4} 项…</div>}
             </div>
           </Tooltip>
         )
@@ -380,15 +456,19 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       title: '库存',
       width: W.stock,
       align: 'right',
-      render: (row) => (row.sku ? <StockTag status={row.sku.stock_status} stock={row.sku.source_stock} /> : <span className="mute">-</span>),
+      render: (row) => {
+        if (row.kind === 'more' || row.kind === 'parent') return <span className="mute">—</span>
+        return <StockTag status={row.sku!.stock_status} stock={row.sku!.source_stock} />
+      },
     },
     {
       key: 'sales',
       title: '销量',
       width: W.sales,
       align: 'right',
-      span: 'product',
       render: (row) => {
+        if (row.kind === 'more') return null
+        if (row.kind === 'child') return <span className="mute">—</span>
         const t = row.product.sales_text
         return t ? (
           <Tooltip title={row.product.sales_count != null ? `约 ${row.product.sales_count.toLocaleString()} 件` : t}>
@@ -403,30 +483,27 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       width: W.source,
       align: 'right',
       cls: 'grp',
-      render: (row) => (row.sku
-        ? <span className="num-cell price-source">{row.sku.source_unit_price_cents != null ? fmt(row.sku.source_unit_price_cents) : '-'}</span>
-        : <span className="mute">-</span>),
+      render: (row) => {
+        if (row.kind === 'more') return null
+        if (row.kind === 'parent') {
+          const r = row.product.price_range.source
+          if (r.min == null) return <span className="mute">—</span>
+          return (
+            <span className="num-cell price-source">
+              {fmt(r.min)}<span style={{ color: 'var(--label-4)' }}> 起</span>
+            </span>
+          )
+        }
+        const v = row.sku!.source_unit_price_cents
+        return v != null ? <span className="num-cell price-source">{fmt(v)}</span> : <span className="mute">-</span>
+      },
     },
     {
       key: 'shipping',
       title: '运费',
       width: W.freight,
       align: 'right',
-      span: 'product',
-      render: (row) => {
-        const p = row.product
-        const src = p.source_shipping_fee_cents
-        const addon = p.shipping_addon_cents ?? 0
-        // 只读展示：源运费+运费叠加（源运费在详情抽屉编辑）
-        return (
-          <Tooltip title={`源运费 ${src != null ? (src / 100).toFixed(2) : '?'} + 运费叠加 ${(addon / 100).toFixed(2)}；点「详情」可编辑源运费`}>
-            <span className="num-cell price-ship">
-              {src != null ? fmt(src) : '?'}
-              <span style={{ color: 'var(--label-4)' }}> +{(addon / 100).toFixed(2)}</span>
-            </span>
-          </Tooltip>
-        )
-      },
+      render: (row) => (row.kind === 'more' ? null : freightCell(row.product)),
     },
     {
       key: 'list',
@@ -435,9 +512,11 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       align: 'right',
       cls: 'acc',
       render: (row) => {
-        if (!row.sku) return <span className="mute">-</span>
-        return row.sku.list_price_cents != null
-          ? <span className="num-cell price-list">{fmt(row.sku.list_price_cents)}</span>
+        if (row.kind === 'more') return null
+        if (row.kind === 'parent') return parentPrice(row.product)
+        const v = row.sku!.list_price_cents
+        return v != null
+          ? <span className="num-cell price-list">{fmt(v)}</span>
           : <span className="blank">未定价</span>
       },
     },
@@ -447,8 +526,13 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       width: W.landed,
       align: 'right',
       render: (row) => {
-        const v = row.sku?.pricing.sale_price_cents
-        return <span className="num-cell price-final">{v != null ? fmt(v) : '-'}</span>
+        if (row.kind === 'more') return null
+        if (row.kind === 'parent') {
+          const t = rangeText(row.product.skus.map((s) => s.pricing.sale_price_cents), fmt)
+          return t ? <span className="num-cell price-final">{t}</span> : <span className="mute">—</span>
+        }
+        const v = row.sku!.pricing.sale_price_cents
+        return v != null ? <span className="num-cell price-final">{fmt(v)}</span> : <span className="mute">-</span>
       },
     },
     {
@@ -457,7 +541,12 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       width: W.discount,
       align: 'right',
       render: (row) => {
-        const v = row.sku?.pricing.discount_total_cents
+        if (row.kind === 'more') return null
+        if (row.kind === 'parent') {
+          const t = rangeText(row.product.skus.map((s) => s.pricing.discount_total_cents), fmt)
+          return t ? <span className="num-cell price-hint">-{t}</span> : <span className="blank-dash" />
+        }
+        const v = row.sku!.pricing.discount_total_cents
         return v ? <span className="num-cell price-hint">-{fmt(v)}</span> : <span className="blank-dash" />
       },
     },
@@ -480,8 +569,13 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       align: 'right',
       cls: 'grp calc',
       render: (row) => {
-        const v = row.sku?.pricing.total_cost_cents
-        return <span className="num-cell price-cost">{v != null ? fmt(v) : '-'}</span>
+        if (row.kind === 'more') return null
+        if (row.kind === 'parent') {
+          const t = rangeText(row.product.skus.map((s) => s.pricing.total_cost_cents), fmt)
+          return t ? <span className="num-cell price-cost">{t}</span> : <span className="mute">—</span>
+        }
+        const v = row.sku!.pricing.total_cost_cents
+        return v != null ? <span className="num-cell price-cost">{fmt(v)}</span> : <span className="mute">-</span>
       },
     },
     // 成本明细展开列（规则有几项展几列，点表头或工具栏展开）
@@ -492,7 +586,9 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       align: 'right',
       cls: 'calc',
       render: (row: Row) => {
-        const item = row.sku?.pricing.cost_items?.[i]
+        if (row.kind === 'more') return null
+        const s = row.kind === 'parent' ? row.product.skus[0] : row.sku!
+        const item = s?.pricing.cost_items?.[i]
         return (
           <span className="num-cell price-hint">
             {item?.amount_cents != null ? fmt(item.amount_cents) : '-'}
@@ -508,12 +604,22 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       align: 'right',
       cls: 'calc',
       render: (row) => {
-        const v = row.sku?.pricing.profit_cents
-        return (
-          <span className="num-cell price-profit" style={{ color: v != null ? marginColor(row.sku?.pricing.margin) : undefined }}>
-            {v != null ? fmt(v) : '-'}
-          </span>
-        )
+        if (row.kind === 'more') return null
+        if (row.kind === 'parent') {
+          const margins = row.product.skus.map((s) => s.pricing.margin).filter((m): m is number => m != null)
+          const t = rangeText(row.product.skus.map((s) => s.pricing.profit_cents), fmt)
+          return t
+            ? (
+              <span className="num-cell price-profit" style={{ color: marginColor(margins.length ? Math.min(...margins) : null) }}>
+                {t}
+              </span>
+            )
+            : <span className="mute">—</span>
+        }
+        const v = row.sku!.pricing.profit_cents
+        return v != null
+          ? <span className="num-cell price-profit" style={{ color: marginColor(row.sku!.pricing.margin) }}>{fmt(v)}</span>
+          : <span className="mute">-</span>
       },
     },
     {
@@ -523,7 +629,19 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       align: 'right',
       cls: 'calc',
       render: (row) => {
-        const v = row.sku?.pricing.margin
+        if (row.kind === 'more') return null
+        if (row.kind === 'parent') {
+          const margins = row.product.skus.map((s) => s.pricing.margin).filter((m): m is number => m != null)
+          if (!margins.length) return <span className="mg-pill gray">未计算</span>
+          const min = Math.min(...margins)
+          const max = Math.max(...margins)
+          return (
+            <span className={`mg-pill ${marginTone(min)}`}>
+              {min === max ? fmtMargin(min) : `${(min * 100).toFixed(1)}–${(max * 100).toFixed(1)}%`}
+            </span>
+          )
+        }
+        const v = row.sku!.pricing.margin
         return v == null
           ? <span className="price-none">-</span>
           : <span className={`mg-pill ${marginTone(v)}`}>{fmtMargin(v)}</span>
@@ -535,7 +653,12 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       width: W.suggest,
       align: 'right',
       render: (row) => {
-        const v = row.sku?.pricing.recommended_min_list_price_cents
+        if (row.kind === 'more') return null
+        if (row.kind === 'parent') {
+          const t = rangeText(row.product.skus.map((s) => s.pricing.recommended_min_list_price_cents), fmt)
+          return t ? <span className="num-cell price-suggest">{t}</span> : <span className="mute">—</span>
+        }
+        const v = row.sku!.pricing.recommended_min_list_price_cents
         return <span className="num-cell price-suggest">{v != null ? fmt(v) : '-'}</span>
       },
     },
@@ -543,31 +666,37 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       key: 'below',
       title: '低于建议',
       width: W.below,
-      render: (row) => (row.sku?.pricing.below_min ? <span className="pill red no-dot">偏低</span> : null),
+      render: (row) => {
+        if (row.kind === 'more') return null
+        if (row.kind === 'parent') return <span className="mute">—</span>
+        return row.sku!.pricing.below_min ? <span className="pill red no-dot">偏低</span> : null
+      },
     },
     {
       key: 'actions',
       title: '操作',
       width: W.act,
       stick: 'right',
-      span: 'product',
-      render: (row) => (
-        <div className="row-act">
-          <button type="button" className="txt" onClick={() => setDrawerId(row.product.id)}>详情</button>
-          <Popconfirm
-            title={`删除商品 ${row.product.product_code}？`}
-            description="商品数据与图片将移入回收目录"
-            onConfirm={() => deleteProduct.mutate(row.product.id, {
-              onSuccess: () => message.success('已删除'),
-              onError: (e) => message.error(e.message),
-            })}
-          >
-            <button type="button" className="del" title="删除">
-              <DeleteOutlined style={{ fontSize: 13 }} />
-            </button>
-          </Popconfirm>
-        </div>
-      ),
+      render: (row) => {
+        if (row.kind !== 'parent') return null
+        return (
+          <div className="row-act">
+            <button type="button" className="txt" onClick={() => setDrawerId(row.product.id)}>详情</button>
+            <Popconfirm
+              title={`删除商品 ${row.product.product_code}？`}
+              description="商品数据与图片将移入回收目录"
+              onConfirm={() => deleteProduct.mutate(row.product.id, {
+                onSuccess: () => message.success('已删除'),
+                onError: (e) => message.error(e.message),
+              })}
+            >
+              <button type="button" className="del" title="删除">
+                <DeleteOutlined style={{ fontSize: 13 }} />
+              </button>
+            </Popconfirm>
+          </div>
+        )
+      },
     },
   ]
 
@@ -575,7 +704,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const tableWidth = columns.reduce((s, c) => s + c.width, 0)
 
   /** 单元格的冻结样式与类名 */
-  const cellProps = (col: Col, row: Row) => {
+  const cellProps = (col: Col) => {
     const cls: string[] = []
     const style: React.CSSProperties = {}
     if (col.align === 'right') cls.push('right')
@@ -584,8 +713,6 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
     if (col.stick === 'left') { cls.push('stick'); style.left = col.key === 'img' ? LEFT_IMG : 0 }
     else if (col.stick === 'last') { cls.push('stick', 'last'); style.left = LEFT_CODE }
     else if (col.stick === 'right') { cls.push('stick-r', 'first'); style.right = 0 }
-    // 商品级单元格被 rowSpan 合并成一组，内容顶端对齐才像是「组头」
-    if (col.span === 'product') cls.push('pspan')
     return { className: cls.join(' ') || undefined, style: Object.keys(style).length ? style : undefined }
   }
 
@@ -681,8 +808,17 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const total = data?.total ?? 0
   const pageNum = filters.page ?? 1
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  const firstRows = rows.filter((r) => r.isFirst)
-  const allSelected = firstRows.length > 0 && firstRows.every((r) => selectedRowKeys.includes(r.key))
+  const parents = rows.filter((r) => r.kind === 'parent')
+  const allSelected = parents.length > 0 && parents.every((r) => selectedRowKeys.includes(r.key))
+
+  /** 本页货源价区间（原型工具栏第二行右侧的区间标签） */
+  const sourceRange = useMemo(() => {
+    const vals = (data?.items ?? []).flatMap((p) => p.skus
+      .map((s) => s.source_unit_price_cents)
+      .filter((v): v is number => v != null))
+    if (!vals.length) return null
+    return `${fmt(Math.min(...vals))} – ${fmt(Math.max(...vals))}`
+  }, [data, fmt])
 
   /** 冻结列滚动影：左侧在有横向滚动时浮现，右侧在还没滚到底时浮现 */
   const syncScrollShadow = () => {
@@ -705,12 +841,12 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
 
   return (
     <div className="scroller tight">
-      {/* ── 筛选工具栏 ── */}
+      {/* ── 筛选工具栏（原型 .toolbar） ── */}
       <div className="toolbar">
         <label className="search">
           <SearchOutlined style={{ fontSize: 13 }} />
           <input
-            placeholder="搜索货号 / 商品标题 / SKU / 供应商"
+            placeholder="搜索货号 / SKU / 商品标题 / 供应商"
             value={searchText}
             onChange={(e) => setSearchText(e.target.value)}
             onKeyDown={(e) => e.key === 'Enter' && doSearch()}
@@ -721,7 +857,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           <Select
             allowClear
             placeholder="分类"
-            style={{ width: 118 }}
+            style={{ width: 116 }}
             value={filters.category_id}
             options={(categories ?? []).map((c) => ({ value: c.id, label: `${c.name}(${c.product_count})` }))}
             onChange={(v) => setFilter({ category_id: v ?? undefined })}
@@ -745,7 +881,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           <Select
             allowClear
             placeholder="更多筛选"
-            style={{ width: 132 }}
+            style={{ width: 128 }}
             mode="multiple"
             maxTagCount={0}
             options={[
@@ -787,24 +923,24 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           className="btn sm"
           onClick={() => window.open(`/api/products/export?library=${library}`, '_blank')}
         >
-          导出表格
+          <DownloadOutlined style={{ fontSize: 12 }} /> 导出表格
         </button>
         <button
           type="button"
           className="btn sm"
           onClick={() => {
             if (allSelected) setSelectedRowKeys([])
-            else setSelectedRowKeys(firstRows.map((r) => r.key))
+            else setSelectedRowKeys(parents.map((r) => r.key))
           }}
         >
-          {allSelected ? '取消全选' : '全选本页'}
+          <TableOutlined style={{ fontSize: 12 }} /> {allSelected ? '取消全选' : '全选本页'}
         </button>
         <button
           type="button"
           className={`btn sm${costDetailOpen ? ' tinted' : ''}`}
           onClick={() => setCostDetailOpen((v) => !v)}
         >
-          成本明细
+          <CaretRightOutlined rotate={costDetailOpen ? 90 : 0} style={{ fontSize: 11 }} /> 成本明细
         </button>
         <div className="div" />
         <Select
@@ -819,9 +955,11 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         />
       </div>
 
-      {/* ── 统计 + 批量操作 ── */}
+      {/* ── 统计 + 批量操作（原型 .tool-row2） ── */}
       <div className="tool-row2">
-        <span className="pill gray no-dot">{total} 个商品 · {rows.filter((r) => !r.moreRow && r.sku).length} 个 SKU（本页）</span>
+        <span className="pill gray no-dot">
+          {total} 个商品 · {parents.reduce((n, r) => n + r.product.skus.length, 0)} 个 SKU（本页）
+        </span>
         <span className={`pill no-dot ${selectedProductIds.length ? 'blue' : 'gray'}`}>
           已选 {selectedProductIds.length}
         </span>
@@ -844,6 +982,12 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           </>
         )}
         <div className="grow" />
+        {sourceRange && (
+          <>
+            <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>货源价区间</span>
+            <span className="tag mono">{sourceRange}</span>
+          </>
+        )}
         <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>关键指标</span>
         <span className="legend" title="关键指标配色：运费=橙 · 到手价=青 · 总成本=红 · 利润=绿 · 建议价=蓝">
           <i style={{ background: 'var(--orange)' }} />
@@ -853,7 +997,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         </span>
       </div>
 
-      {/* ── 数据表（原型 .tbl：无竖线、无斑马纹，只留发丝线；前 3 列与操作列冻结） ── */}
+      {/* ── 数据表（原型 .tbl：父行汇总 + 子行规格，无竖线、无斑马纹，全部垂直居中） ── */}
       <div
         className="tbl-wrap fill"
         ref={wrapRef}
@@ -888,8 +1032,8 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           </thead>
           <tbody>
             {rows.map((row) => {
-              // 折叠提示行：左侧固定列留空占位，按钮对齐到「商品标题」列
-              if (row.moreRow) {
+              // 折叠提示行：左侧固定列留空占位，按钮对齐到「SKU / 规格」列
+              if (row.kind === 'more') {
                 return (
                   <tr key={row.key} className="more">
                     <td className="stick colsel" style={{ left: 0 }} />
@@ -912,19 +1056,21 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
                   </tr>
                 )
               }
+              const expanded = row.kind === 'parent' && expandedProducts.has(row.product.id)
               return (
                 <tr
                   key={row.key}
-                  className={`${row.isFirst ? 'head' : 'child'}${row.isLast ? ' grp-end' : ''}`}
+                  className={[
+                    row.kind === 'parent' ? 'head' : 'child',
+                    row.kind === 'child' && row.isLastChild ? 'grp-end' : '',
+                    expanded ? 'open' : '',
+                  ].filter(Boolean).join(' ')}
                 >
                   {columns.map((c) => {
-                    // 商品级列已被 rowSpan 合并到首行，子行不渲染该单元格
-                    if (c.span === 'product' && !row.isFirst) return null
-                    const props = cellProps(c, row)
-                    const rowSpan = c.span === 'product' && row.isFirst ? row.rowCount : undefined
+                    const props = cellProps(c)
                     return (
-                      <td key={c.key} rowSpan={rowSpan} {...props}>
-                        {c.render ? c.render(row) : null}
+                      <td key={c.key} {...props}>
+                        {c.render(row)}
                       </td>
                     )
                   })}
@@ -945,7 +1091,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         </table>
       </div>
 
-      {/* ── 分页 ── */}
+      {/* ── 分页（原型 .pager） ── */}
       <div className="pager">
         <span>共 <b className="num">{total}</b> 个商品</span>
         <span className="tag mono">每页 {PAGE_SIZE} 条</span>

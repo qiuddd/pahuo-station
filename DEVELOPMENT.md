@@ -91,10 +91,20 @@ Modal/Drawer/Popconfirm/Tooltip/message）。**新增界面元素时优先照原
    `StatusTag`/`StockTag`/导入状态都直接输出 `<span className="pill {tone}">`；
    还留在 antd 里的 `<Tag>` 已在 `antd.css` 里重皮成胶囊并把预设色映射到规范色板。
 
-**表格三处必须同步**（colgroup 列宽 / 表头冻结偏移 / 表体冻结偏移）：列宽只在页面组件的 `W` 常量里定义，
-`colgroup`、表头 `th`、表体 `td` 都由同一份列定义数组（`Col[]`，含 `width`/`stick`/`align`/`render`）生成，
-所以「表头与表体 `left` 不一致」这类错位不会再出现；左右冻结列一律用 `stick:'left'|'last'|'right'`
-声明，`left` 偏移由前序列宽推导（常量 `LEFT_IMG` / `LEFT_CODE`）。
+**行结构（父行 + 子行，别再用 rowSpan 合并）**：商品库表格按原型的「两段式」渲染 ——
+每个商品一行 `.head` 父行（`kind:'parent'`，放商品汇总与可编辑的下拉）+ 每个 SKU 一行 `.child` 子行
+（`kind:'child'`，产品级信息写「继承」、没有的写「—」）+ 规格多时一行 `.more` 折叠提示行。
+**父/子行里每个单元格都要渲染**（不像早期用 rowSpan 合并商品级列）—— 合并单元格会留下大片空白，
+内容只能靠垂直居中悬在中间，还会出现「运费飘在组顶」这类观感问题；每格填满后 `.tbl tbody td`
+的 `vertical-align:middle` 就能让整表对齐一致。子行用 `.child{--row:var(--row-child)}` 的极浅底色
+与父行区分，商品最后一个子行加 `.grp-end` 收边；展开整组时父行加 `.open`（主色 4% 底 + 三角旋转）。
+
+**列定义是三处唯一来源**：列宽与冻结说明只在页面组件的 `W` / `SKU_W` 常量 + `columns` 数组里写，
+`colgroup`、表头 `th`、表体 `td` 都由这份数组生成（含 `width`/`stick`/`align`/`cls`/`render`），
+所以不会出现「表头与表体 `left` 不一致」的错位；左右冻结列用 `stick:'left'|'last'|'right'` 声明，
+`left` 偏移由前序列宽推导（常量 `LEFT_IMG` / `LEFT_CODE`）。表格总宽 = 各列宽之和，超出容器才横向滚动，
+冻结列投影由 `.tbl-wrap.scrolled`（左边界，滚出左边才出现）/ `.scrolled-x`（右边界，右边还有内容就出现）
+两个类驱动，JS 在 `onScroll` 里切换。
 
 **七个必须知道的坑（都是实测踩出来的，规范里也有对应条目）**：
 
@@ -214,7 +224,7 @@ cd backend ; python -m pytest
 | 鼠标划过表格、图库时「一闪一闪」 | 三个已知来源：①滚动表格表头上的 `backdrop-filter`（表体持续重绘会让它每帧重新合成，真机会闪）——表头改成实底；②antd `Image` 的悬浮遮罩 `.ant-image-mask`（已关闭）；③悬浮时改变元素盒模型（上浮位移会让指针脱离元素、来回触发）。定位手段：连拍截图比像素差，或扫动鼠标同时采样 `getComputedStyle(td).backgroundColor`，看是否稳定 |
 | 表格又出现竖网格线 / 彩色列块 / 斑马纹 | 说明 `styles/prototype.css` 没被加载或加载顺序不对：检查 `main.tsx` 的 import 顺序是否为 tokens → prototype → antd → index.css。另外 `col-price`/`col-cost`/`col-profit`/`col-hint`/`group-start`/`product-first-row` 这组旧类名已废弃，新口径是 `.calc`（系统计算列）/ `.acc`（人工填写列）蒙版 + `.grp` 分组竖线 + `.head`/`.child`/`.more` 行型 |
 | 横向滚动时冻结列表头「冻不住」、内容从上面透出来 | 冻结表头没打不透明底或被同排普通表头盖住：确认 `.tbl thead th.stick` / `.tbl thead th.stick-r` 规则还在（`z-index:9` + 实底，见样式约定坑 2）。因为列宽、表头偏移、表体偏移三者现在都由同一份列定义数组生成，`left` 错位类问题已不会出现 |
-| 商品列表被截断 / 只显示一个商品 | 商品库表格行由"商品级 rowSpan + SKU 行折叠"构成：**表格不吃 antd 前端分页**，分页交给下方 `.pager`（PAGE_SIZE=13）。若见商品被从中间切断，检查 `.more` 折叠提示行的 `colSpan={columns.length - 4}`（首尾各有一个冻结列不参与合并）是否被改坏 |
+| 商品列表被截断 / 只显示一个商品 | 商品库表格是「父行 + 子行 + 折叠提示行」三段：`pagination={false}`，分页交给下方 `.pager`（PAGE_SIZE=13，按商品计）。若见商品被从中间切断，检查 `.more` 折叠提示行的 `colSpan={columns.length - 4}`（首尾各一个冻结列不参与合并）与 `rows` 的生成顺序（父行 → 子行 → more 行，必须连贯） |
 | 表格新增列后列宽/冻结边界不对 | 列宽只在页面组件的 `W` 常量 + 列定义数组里改；冻结列的 `left` 由 `LEFT_IMG` / `LEFT_CODE` 推导。新增列把 `width` 加进 `W` 并在 `columns` 里给 `stick`/`align`/`render`；表格总宽自动 = 各列宽之和 |
 | 在列表页界面上改了值却“没保存” | 外围表格已改为**只读**（编辑只在详情抽屉），如果看到列表里能编辑，说明改动被回退；另外**改完后端 PATCH/新增字段必须重启服务**才生效（旧进程会忽略新字段并返回 200，看起来像"改了没生效"） |
 | 抽屉里建议价看不到 / 要横向拖动 | 抽屉宽度用 `width="94%"`（跟随屏幕）；若在小屏（<1400px）仍放不下属正常。抽屉 SKU 表列宽合计约 1430（矩阵分组模式约 1460），改动列宽时改 `SKU_W` 常量即可，表格宽度会自动跟着变（`tableColumns` 求和） |

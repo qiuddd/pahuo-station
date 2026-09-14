@@ -178,10 +178,10 @@
 .st-paused .ant-select-selection-item{color:var(--orange-ink)!important}
 
 /* ── 表格内嵌控件的行高兜底：不能让 td 变 flex（会让行高翻倍） ── */
-/* 商品级单元格（rowSpan 合并成一组）内容顶端对齐，读起来像「组头」 */
-.tbl tbody td.pspan{vertical-align:top;padding-top:9px}
 .tbl .row-act .txt{white-space:nowrap}
 .tbl .cell-edit{display:inline-flex;align-items:center;gap:6px;max-width:100%}
+/* 子行里的占位文本（继承 / —）弱化一档 */
+.tbl tbody tr.child td .mute{color:var(--label-3)}
 .tbl .ant-select-sm .ant-select-selector{height:24px!important;min-height:24px!important}
 .tbl .ant-input-number-sm{width:100%}
 .tbl .ant-input-number-sm .ant-input-number-input{height:24px;padding:0 7px}

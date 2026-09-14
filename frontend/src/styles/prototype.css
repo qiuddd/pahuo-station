@@ -215,10 +215,11 @@ textarea.field{height:auto;padding:9px 11px;resize:vertical;line-height:1.62}
 .tbl tbody tr:last-child td{border-bottom:0}
 .tbl tbody tr.grp-end td{border-bottom:1px solid var(--sep-strong)}
 .tbl tbody td.grp{border-left:1px solid var(--sep-soft)}
+/* 列蒙版：系统计算列（成本/利润）= 冷灰 4.8%；需人工填写列（定价）= 主色 4.8%
+   悬停时不加深蒙版 —— 各列同时加深才会显得整行深浅不一（"陷进去"），
+   悬停反馈只靠 --row 变色，全行一致 */
 .tbl tbody td.calc{background-image:linear-gradient(var(--tint-calc),var(--tint-calc))}
-.tbl tbody tr:hover td.calc{background-image:linear-gradient(var(--tint-calc-hi),var(--tint-calc-hi))}
 .tbl tbody td.acc{background-image:linear-gradient(var(--tint-acc),var(--tint-acc))}
-.tbl tbody tr:hover td.acc{background-image:linear-gradient(var(--tint-acc-hi),var(--tint-acc-hi))}
 .tbl tbody td.mute{color:var(--label-3)}
 .tbl tbody td.strong{font-weight:600}
 .tbl tbody td.right{text-align:right}
