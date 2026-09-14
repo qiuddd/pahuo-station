@@ -7,9 +7,12 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from app.scrapers.alibaba1688 import parsers
 from app.scrapers.alibaba1688.reliable import check_completeness
-from app.scrapers.alibaba1688.parsers import extract_offer_id, parse_product
+from app.scrapers.alibaba1688.parsers import (ScrapeError, extract_offer_id,
+                                              parse_product)
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures" / "1688" /
                       "product_2026_09.json").read_text(encoding="utf-8"))
@@ -89,3 +92,54 @@ def test_check_completeness():
 def test_normalize_url_protocol_relative():
     assert parsers.normalize_url("//cbu01.alicdn.com/img/x.jpg") == \
         "https://cbu01.alicdn.com/img/x.jpg"
+
+
+# ---------- 风控「全球版英文页」回归（2026-09-13 事故） ----------
+# 背景：1688 命中风控时返回全球版英文页（标题/规格机翻成英文、夹带 x5sec 标记），
+# 采集器照常解析会把英文标题入库（A0005~A0007、A0009~A0013 共 8 条脏数据）。
+
+GLOBAL_EN_FIXTURE = json.loads(
+    (Path(__file__).parent / "fixtures" / "1688" /
+     "global_english_2026_09.json").read_text(encoding="utf-8"))
+
+
+def test_risk_markers_detected_on_global_page():
+    """风控页应被识别出 x5sec 标记（用于采集时转人工验证）。"""
+    assert parsers.find_risk_markers(GLOBAL_EN_FIXTURE["html"])
+
+
+def test_risk_markers_empty_on_normal_page():
+    """正常商品页不得误判为风控页（否则每次采集都要人工过验证）。"""
+    assert parsers.find_risk_markers(FIXTURE["html"]) == []
+
+
+def test_english_only_detection():
+    f = parsers.is_english_only
+    assert f("Amazon's best-selling car backseat pet mat, sofa cushion")
+    assert not f("跨境diy宠物爪印泥相框猫狗掌印纪念留存框宠物礼品套装")
+    # 中英混排（国内商品常见的型号/品牌夹英文）不算纯英文
+    assert not f("iPhone 15 手机壳 全包防摔保护套")
+    assert not f("硅胶")
+
+    assert parsers.has_cjk("加厚车载宠物坐垫")
+    assert not parsers.has_cjk("Car Trunk Mat")
+
+
+def test_global_english_page_rejected():
+    """风控英文页必须在解析阶段被拒绝，绝不能把英文标题当商品数据入库。"""
+    with pytest.raises(ScrapeError) as exc:
+        parse_product(GLOBAL_EN_FIXTURE, URL)
+    assert exc.value.code == "global_english_page"
+    assert "风控" in exc.value.message
+    # 失败快照要带上，便于离线复核页面结构
+    assert exc.value.raw is GLOBAL_EN_FIXTURE
+
+
+def test_english_title_without_risk_marker_rejected():
+    """无风控标记但标题纯英文（跨境卖家英文标题）：同样拒绝，文案要中文。"""
+    raw = {"responses": [], "globals": {}, "dom": {},
+           "document_title": "New Pet Products Toy Plush Voice Dog Toy",
+           "html": "<title>New Pet Products Toy Plush Voice Dog Toy</title>"}
+    with pytest.raises(ScrapeError) as exc:
+        parse_product(raw, URL)
+    assert exc.value.code == "english_title"

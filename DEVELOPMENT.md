@@ -1,7 +1,7 @@
 # 爬货小站 — 开发与维护手册（DEVELOPMENT.md）
 
 > 本文件是开发与维护问题的**唯一权威**；使用说明见 [README.md](README.md)，需求唯一标准见根目录 PRD 文档。
-> 文档版本：2026-09-12（采集稳定性改造 + eBay + 销量/导出/备份目录）
+> 文档版本：2026-09-14（1688 风控英文页拦截 + 表格统一样式 + starlette 版本上限）
 
 ---
 
@@ -35,7 +35,8 @@ backend/app/
   pricing/engine.py 定价引擎（核心口径见 README §4.4，改动必须跑 pytest）
   scrapers/
     alibaba1688/    browser.py(Playwright 持久化 profile+有头接管) scraper.py(就绪等待+PC detailUrl)
-                    parsers.py(解析：XHR blob+内嵌 script JSON；标题/规格图/销量/阶梯去重)
+                    parsers.py(解析：XHR blob+内嵌 script JSON；标题/规格图/销量/阶梯去重
+                               + 风控英文页闸门 is_english_only/find_risk_markers)
                     reliable.py(可靠采集入口：重试+Firecrawl兜底+check_completeness完整性校验)
                     selectors.py models.py
     amazon/         browser.py scraper.py（Firecrawl 优先+本地回退；销量=月售/评分人数）
@@ -48,6 +49,14 @@ backend/app/
 ```
 
 **分层原则**：API 层只做参数校验与调用 service；解析逻辑只在 `scrapers/*/parsers.py`；金额一律 CNY 分（int cents），展示层再换算币种。
+
+**界面样式约定（2026-09-14）**：所有表格统一加 `className="dense-table"`，样式集中在 `src/index.css`——
+表头浅灰底（#f2f3f5）+ 加粗居中、数据格细网格线（1px #eef0f3）、行高紧凑、商品分组首行加分隔线、
+悬停整行高亮，观感对齐导出的 Excel/WPS 表格。新增表格务必复用该 class，不要再写行内 padding。
+数字列沿用 `.num-cell`（右对齐 + 等宽数字）；固定列（`fixed: 'left'/'right'`）务必保留不透明底色，
+否则横向滚动会透出下层内容（index.css 已按分组行/折叠行/悬停态分别处理）。
+注意：商品库表格的横向滚动容器（`.ant-table-content`）`overflow-y: hidden`，**表头无法做 sticky**，
+如需冻结表头要先改回用 antd `scroll={{y}}` + `sticky` 的方案。
 
 ---
 
@@ -95,7 +104,7 @@ cd backend ; python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reloa
 # 前端热更新模式（另开终端；API/图片自动代理到 8000）
 cd frontend ; npm run dev        # http://localhost:5173
 
-# 后端单元测试（engine / parsers / services，38 例）
+# 后端单元测试（engine / parsers / services / API）
 cd backend ; python -m pytest
 
 # API 自文档
@@ -132,6 +141,8 @@ cd backend ; python -m pytest
 | eBay 导入没详情图 | 多数 eBay 描述是纯文本，无图属正常（完整性检查已按平台适配，不标缺失） |
 | Firecrawl 剩余次数变橙 | 免费档 1000 次/月已接近用完；等下月刷新或在 firecrawl.dev 升级；未配置 key 时检查 `data/firecrawl_key.txt`（一行纯 key） |
 | 1688 解析全失败 / 标题乱 | 大概率页面结构又变了：跑 `diag_1688_sample.py <链接>` 采样，对照 `data/raw/failed-*/` 更新 parsers 与测试 fixture |
+| **国内商品标题/规格变成英文** | 命中 1688 风控：1688 把访客按「海外」对待，返回**全球版英文页**（页面里有 `Automatically switched to Global and English` 提示，标题/规格被机翻、币种变 USD，并夹带 x5sec 滑块）。判定特征：页面 HTML 含 `x5secdata` / `_____tmd_____/punish`（正常商品页为 0，已采样核对）。已有两道防线：`scraper._check_human` 命中即转人工验证；`parsers.parse_product` 加了语言闸门（1688 来源标题无中文 → 抛 `global_english_page` / `english_title`，拒绝入库）。存量脏数据处理：**删除该商品后重新导入**（采集时会弹窗要求过验证）。回归测试：`tests/test_parsers_2026_09.py`（fixture `fixtures/1688/global_english_2026_09.json` 为真实风控页截取） |
+| 服务起不来 / pytest 收集就报 `Router.__init__() got an unexpected keyword argument 'on_startup'` | starlette 被升到 1.x，与 fastapi 0.115 不兼容（应用无法导入）。修：`python -m pip install "starlette>=0.40,<0.47"`，requirements.txt 已加该上限防再犯。注意：**正在运行的服务内存里是旧版**，所以会出现「旧进程正常、重启就崩」，排查时别被迷惑 |
 | 滑块怎么拖都提示「验证失败」 | 浏览器环境已被 1688 风控拉黑（拖对了也失败）。在设置页打开「跳过 1688 人工验证」，采集改走 Firecrawl 云端通道 |
 | 1688 云端采集缺主图/规格图 | 页面版本差异：SKU 容器外壳可能是 `skuModel`（非 `skuSelectorBizModel`），主图/运费在同级节点。解析器已兼容（`extract_sku_container_from_html` + `parse_selector_fields_from_html`）；若又出现，用快照复现并更新 parser |
 | 导入任务一直「采集中」不动 | 重启服务会杀掉正在跑的采集任务（数据库仍记 running 但无进程执行）。对卡住的条目点「重试」即可重新拉起 |

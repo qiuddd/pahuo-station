@@ -148,6 +148,38 @@ def extract_html_title(html: str) -> Optional[str]:
     return best
 
 
+# ---------- 风控页 / 全球版英文页识别（2026-09 实测根因） ----------
+#
+# 背景：1688 命中风控时会把访客按「海外」对待，返回全球版页面（页面提示
+# "Automatically switched to Global and English"），标题与规格被机翻成英文、
+# 币种变 USD，同时夹带 x5sec 滑块验证。采集器若照常解析，英文标题会当正常
+# 数据入库（历史事故：A0005~A0007、A0009~A0013 共 8 条）。
+CJK_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff]")
+_LETTER_RE = re.compile(r"[A-Za-z]")
+RISK_MARKERS = ("x5secdata", "_____tmd_____/punish")
+
+
+def has_cjk(text: Optional[str]) -> bool:
+    """是否含中文（中日韩统一表意文字，含扩展 A）。"""
+    return bool(CJK_RE.search(text or ""))
+
+
+def is_english_only(text: Optional[str], min_letters: int = 8) -> bool:
+    """是否「纯英文」：无任何中文且字母数达标。
+
+    国内 1688 商品标题必含中文，纯英文标题即异常页面（风控机翻页 /
+    跨境卖家自己写的英文标题），两者都不适合直接作为中文文案。
+    """
+    if has_cjk(text):
+        return False
+    return len(_LETTER_RE.findall(text or "")) >= min_letters
+
+
+def find_risk_markers(html: str) -> list[str]:
+    """页面中的风控痕迹（x5sec 验证）。正常商品页不含这些标记（已采样核对）。"""
+    return [m for m in RISK_MARKERS if html and m in html]
+
+
 _HTML_DETAIL_URL_RE = re.compile(r'"detailUrl":"(https?://[^"]+)"')
 
 
@@ -884,6 +916,22 @@ def parse_product(raw: dict, url: str) -> ScrapedProduct:
         or _first_str(blobs, SUBJECT_KEYS)
     if not title:
         raise ScrapeError("parse_failed", "无法解析商品标题，页面结构可能已变化")
+
+    # 入库闸门：1688 商品标题不该是纯英文（风控全球版机翻页 / 跨境英文标题）
+    if "1688.com" in (url or "") and is_english_only(title):
+        risk = find_risk_markers(html)
+        if risk:
+            raise ScrapeError(
+                "global_english_page",
+                "1688 命中风控，返回的是机翻英文全球版页面"
+                f"（标题：{title[:40]}…），已拒绝入库。"
+                "请在采集浏览器弹出的窗口中完成人机验证后重新采集",
+                raw=raw)
+        raise ScrapeError(
+            "english_title",
+            f"该 1688 商品标题是纯英文（{title[:40]}…），国内商品文案需要中文，"
+            "已拒绝入库；如需铺货请在商品库手动填写中文标题",
+            raw=raw)
 
     # 主图：结构化 mainImageList > DOM > 深度搜索（保持原始顺序，PRD #18）
     main_images: list[str] = list(sel.get("main_images") or [])

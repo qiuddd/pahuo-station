@@ -1,0 +1,8 @@
+{
+  "_note": "2026-09-13 真实快照（1688 offer 1076505741812）原文片段摘录，用于「风控全球版英文页」回归测试。命中风控时 1688 返回该页面：标题/规格被机翻成英文、页面夹带 x5sec 验证标记，币种变 USD。片段按解析器实际消费的形态拼接，未改写任何原文（仅去掉与解析无关的 HTML 外壳）。",
+  "responses": [],
+  "globals": {},
+  "dom": {},
+  "document_title": "Amazon's best-selling car backseat pet mat, sofa cushion, waterproof plush non-slip sofa seat cushion pet mat",
+  "html": "<title>Amazon's best-selling car backseat pet mat, sofa cushion, waterproof plush non-slip sofa seat cushion pet mat - 阿里巴巴</title>\n\"subject\":\"Amazon's best-selling car backseat pet mat, sofa cushion, waterproof plush non-slip sofa seat cushion pet mat\",\n\"offerTitle\":\"Amazon's best-selling car backseat pet mat, sofa cushion, waterproof plush non-slip sofa seat cushion pet mat\",\n\"url\":\"/h5/mtop.1688.ipregionqueryservice.queryipinfo/1.0/_____tmd_____/punish?x5secdata=xg30eae893009f65c7ja45d6cbb6511ac2caa21714a947e5b4f01789238192a-717315356a-967869295abaac3eakcapslidev233bfb9f254c56b8445c66153729d7120c60__bx__h5api.m.1688.com:443/h5/mtop.1688.ipregionqueryservice.queryipinfo/1.0\",\n{\"fid\":1234,\"prop\":\"Color\",\"value\":[{\"name\":\"Dark gray\"}]},\n{\"prop\":\"Specifications\",\"value\":[{\"name\":\"127*62*2cm (Amazon size)\"}],\"specAttrs\":\"Dark gray&gt;127*62*2cm (Amazon size)\",\"specId\":\"41c6914b1c2a0d79\"},\n<div class=\"remind-content\">Automatically switched to Global and English. You can click here to modify.</div>"
+}

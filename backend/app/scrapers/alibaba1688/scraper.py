@@ -9,7 +9,7 @@ from app.scrapers.alibaba1688.models import ScrapedProduct
 from app.scrapers.alibaba1688.parsers import (ScrapeError, extract_offer_id,
                                               find_detail_url,
                                               find_detail_url_from_html,
-                                              parse_product)
+                                              find_risk_markers, parse_product)
 
 logger = init_logging()
 
@@ -55,6 +55,13 @@ async def _check_human(page) -> None:
         content = await page.content()
     except Exception:
         content = ""
+    # 风控痕迹优先判定：命中后 1688 会返回「全球版英文页」（标题/规格被机翻成
+    # 英文），照常解析会把英文当商品数据入库（2026-09 事故根因）
+    risk = find_risk_markers(content)
+    if risk:
+        raise HumanVerificationRequired(
+            f"1688 命中风控（{risk[0]} 验证拦截），页面内容不可信，"
+            "请在弹出的浏览器中完成验证后点「继续」")
     if any(t in content for t in S.CAPTCHA_TEXTS):
         # 文本匹配容易误伤商品文案，要求同时存在验证类组件特征或 URL 特征
         if "验证" in content and ("slider" in content.lower() or "captcha" in content.lower()
