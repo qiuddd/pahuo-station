@@ -78,7 +78,7 @@ const SKU_LEFT_CODE = SKU_W.sel
 
 export default function ProductDetailDrawer({ productId, platform = 'base', onClose }: Props) {
   const { message, modal } = App.useApp()
-  const { fmt, currency, rate, symbol, setCurrency } = useCurrency()
+  const { fmt, currency, rate, symbol } = useCurrency()
   const { data: p, isLoading } = useProduct(productId)
   const patchSku = usePatchSku()
   const createSku = useCreateSku()
@@ -211,14 +211,9 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
     return uploadSkuImg.mutate({ skuId, file }, opts)
   }
 
-  // 切到某个方案时，金额按该方案的币种显示（存储仍是 CNY 分）
-  useEffect(() => {
-    const cur = activeDraft?.currency
-    if (cur && (cur === 'CNY' || cur === 'AUD' || cur === 'USD') && cur !== currency) {
-      setCurrency(cur)
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeDraft?.id, activeDraft?.currency])
+  // 金额显示一律跟随右上角手动选择的币种（v0.2.4 用户口径：外围切的币种要对详情页 SKU 生效）。
+  // 不再按方案币种自动切换——那会顶掉用户手动选的币种（存储仍是 CNY 分，方案币种只用于
+  // 「方案默认售价」这类方案级设置的标注）。
 
   const [tab, setTab] = useState<
     'info' | 'skus' | 'images' | 'assets' | 'audit' | 'offers' | 'rules'>('info')
