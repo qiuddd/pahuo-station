@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>爬货小站 · 需求规格说明书 V2.1（定稿）</title>
+<style>
+  :root{
+    --bg:#0E1015; --card:#161A21; --card2:#1C212A; --raised:#232A35;
+    --line:rgba(255,255,255,.09); --line2:rgba(255,255,255,.16);
+    --t1:#E9EAEE; --t2:#A6ABB6; --t3:#767B87;
+    --acc:#5B8DEF; --acc-bg:rgba(91,141,239,.13);
+    --red:#F0716F; --red-bg:rgba(240,113,111,.12);
+    --amber:#E9A94A; --amber-bg:rgba(233,169,74,.12);
+    --green:#5FBF7F; --green-bg:rgba(95,191,127,.12);
+    --purple:#9B8CF0; --purple-bg:rgba(155,140,240,.12);
+    --radius:14px;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--t1);line-height:1.75;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;font-size:14.5px;padding:0 0 80px}
+  .wrap{max-width:1080px;margin:0 auto;padding:0 28px}
+  header.hero{border-bottom:1px solid var(--line);background:linear-gradient(180deg,#12161D 0%,var(--bg) 100%);padding:52px 0 40px;margin-bottom:44px}
+  .kicker{display:inline-block;font-size:12px;letter-spacing:.12em;color:var(--acc);background:var(--acc-bg);border:1px solid rgba(91,141,239,.28);padding:4px 12px;border-radius:999px;margin-bottom:20px}
+  h1{font-size:30px;font-weight:600;line-height:1.35;letter-spacing:-.01em}
+  h1 small{display:block;font-size:15px;font-weight:400;color:var(--t2);margin-top:12px;letter-spacing:0}
+  .meta{display:flex;gap:24px;flex-wrap:wrap;margin-top:26px;font-size:13px;color:var(--t3)}
+  .meta b{color:var(--t2);font-weight:500}
+
+  h2{font-size:19px;font-weight:600;margin:52px 0 20px;display:flex;align-items:center;gap:11px}
+  h2 .num{width:26px;height:26px;flex:none;border-radius:8px;display:grid;place-items:center;background:var(--acc-bg);color:var(--acc);font-size:13px;font-weight:600}
+  h3{font-size:15.5px;font-weight:600;margin:30px 0 12px;color:var(--t1)}
+  h3:first-child{margin-top:0}
+  h4{font-size:14px;font-weight:600;margin:22px 0 8px;color:var(--t2)}
+  p{margin:10px 0;color:var(--t2)}
+  p.lead{color:var(--t1);font-size:15px}
+  strong{color:var(--t1);font-weight:600}
+  ul,ol{margin:10px 0 10px 4px;padding-left:20px;color:var(--t2)}
+  li{margin:7px 0}
+  li::marker{color:var(--t3)}
+  code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;background:var(--raised);border:1px solid var(--line);border-radius:5px;padding:1.5px 6px;color:#B9C7E8;white-space:nowrap}
+  a{color:var(--acc);text-decoration:none;border-bottom:1px solid rgba(91,141,239,.35)}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);padding:24px 26px;margin:18px 0}
+  .card.flat{background:var(--card2)}
+  .card h3{margin-top:0}
+
+  .verdict{background:var(--card);border:1px solid var(--line2);border-left:3px solid var(--acc);border-radius:var(--radius);padding:24px 26px;margin:24px 0}
+  .verdict .vt{font-size:12px;letter-spacing:.1em;color:var(--acc);margin-bottom:12px;font-weight:600}
+  .verdict p{margin:8px 0;color:var(--t1);font-size:15px}
+
+  .tbl{width:100%;border-collapse:collapse;margin:14px 0;font-size:13.5px}
+  .tbl th{text-align:left;font-weight:600;font-size:12px;letter-spacing:.05em;color:var(--t3);padding:11px 12px;border-bottom:1px solid var(--line2);white-space:nowrap}
+  .tbl td{padding:12px;border-bottom:1px solid var(--line);color:var(--t2);vertical-align:top}
+  .tbl tr:last-child td{border-bottom:none}
+  .tbl td strong{color:var(--t1)}
+  .tbl td.c,.tbl th.c{text-align:center}
+  .tbl tbody tr:hover td{background:rgba(255,255,255,.022)}
+  .tbl-wrap{overflow-x:auto;margin:14px 0;border:1px solid var(--line);border-radius:var(--radius);background:var(--card)}
+  .tbl-wrap .tbl{margin:0;min-width:640px}
+  .tbl-wrap .tbl th:first-child,.tbl-wrap .tbl td:first-child{padding-left:20px}
+  .tbl-wrap .tbl th:last-child,.tbl-wrap .tbl td:last-child{padding-right:20px}
+
+  .pill{display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:500;padding:2.5px 10px;border-radius:999px;white-space:nowrap}
+  .pill::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;flex:none}
+  .pill.ok{color:var(--green);background:var(--green-bg)}
+  .pill.warn{color:var(--amber);background:var(--amber-bg)}
+  .pill.bad{color:var(--red);background:var(--red-bg)}
+  .pill.info{color:var(--acc);background:var(--acc-bg)}
+  .pill.none{color:var(--t3);background:rgba(255,255,255,.06)}
+  .pill.cut{color:var(--t3);background:rgba(255,255,255,.05);text-decoration:line-through}
+
+  .lights{display:grid;gap:14px;margin-top:8px}
+  .light{border-radius:var(--radius);padding:20px 22px;border:1px solid var(--line);background:var(--card);display:grid;grid-template-columns:52px 1fr;gap:18px}
+  .light .dot{width:38px;height:38px;border-radius:50%;display:grid;place-items:center;font-size:15px;font-weight:600;margin-top:3px}
+  .light.red{border-color:rgba(240,113,111,.32);background:linear-gradient(180deg,rgba(240,113,111,.07),var(--card))}
+  .light.amber{border-color:rgba(233,169,74,.3);background:linear-gradient(180deg,rgba(233,169,74,.06),var(--card))}
+  .light.green{border-color:rgba(95,191,127,.28);background:linear-gradient(180deg,rgba(95,191,127,.055),var(--card))}
+  .light.red .dot{background:var(--red-bg);color:var(--red);border:1px solid rgba(240,113,111,.4)}
+  .light.amber .dot{background:var(--amber-bg);color:var(--amber);border:1px solid rgba(233,169,74,.38)}
+  .light.green .dot{background:var(--green-bg);color:var(--green);border:1px solid rgba(95,191,127,.36)}
+  .light .lt{font-size:15px;font-weight:600;margin-bottom:6px}
+  .light .lb{font-size:13.5px;color:var(--t2);margin-bottom:12px}
+  .light .items{display:flex;flex-wrap:wrap;gap:7px}
+  .tag{font-size:12.5px;padding:4px 11px;border-radius:8px;background:var(--raised);border:1px solid var(--line);color:var(--t2)}
+  .light.red .tag{border-color:rgba(240,113,111,.24);color:#F0A5A4}
+  .light.amber .tag{border-color:rgba(233,169,74,.24);color:#EFC388}
+
+  .score-row{display:grid;grid-template-columns:130px 1fr 58px;gap:16px;align-items:center;padding:11px 0;border-bottom:1px solid var(--line)}
+  .score-row:last-of-type{border-bottom:none}
+  .score-row .sn{font-size:13.5px;color:var(--t1)}
+  .score-row .sv{font-size:13.5px;font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+  .bar{height:7px;border-radius:999px;background:rgba(255,255,255,.07);overflow:hidden}
+  .bar i{display:block;height:100%;border-radius:999px}
+  .bar i.ok{background:linear-gradient(90deg,#3E8F5E,#5FBF7F)}
+  .bar i.warn{background:linear-gradient(90deg,#B87F2C,#E9A94A)}
+  .bar i.bad{background:linear-gradient(90deg,#A84745,#F0716F)}
+  .legend{display:flex;gap:20px;flex-wrap:wrap;font-size:12.5px;color:var(--t3);margin-top:16px;padding-top:14px;border-top:1px solid var(--line)}
+  .legend span{display:flex;align-items:center;gap:7px}
+  .legend i{width:9px;height:9px;border-radius:3px;display:block}
+
+  .mod{background:var(--card);border:1px solid var(--line);border-radius:var(--radius);margin:16px 0;overflow:hidden}
+  .mod-h{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:17px 24px;border-bottom:1px solid var(--line);background:var(--card2)}
+  .mod-h .mt{font-size:15px;font-weight:600;flex:1;min-width:200px}
+  .mod-b{padding:22px 24px}
+  .mod-b > h4:first-child{margin-top:0}
+  .mod.new{border-color:rgba(91,141,239,.34)}
+  .mod.new .mod-h{background:rgba(91,141,239,.07)}
+
+  .note{font-size:13px;color:var(--t3);background:var(--card2);border:1px dashed var(--line2);border-radius:10px;padding:14px 18px;margin:16px 0}
+  .note b{color:var(--t2)}
+  .note.acc{border-color:rgba(91,141,239,.32);background:rgba(91,141,239,.06);color:#A8BEE6}
+  .note.red{border-color:rgba(240,113,111,.3);background:rgba(240,113,111,.06);color:#E8A8A7}
+  .note.green{border-color:rgba(95,191,127,.3);background:rgba(95,191,127,.06);color:#A3D8B6}
+
+  .q{background:var(--card);border:1px solid var(--line);border-left:3px solid var(--purple);border-radius:var(--radius);padding:20px 24px;margin:14px 0}
+  .q .qn{font-size:12px;letter-spacing:.08em;color:var(--purple);font-weight:600;margin-bottom:8px}
+  .q .qt{font-size:15px;font-weight:600;margin-bottom:10px}
+  .q .qa{font-size:13.5px;color:var(--t2)}
+  .q .qa b{color:var(--t1)}
+
+  pre{background:#0B0D12;border:1px solid var(--line);border-radius:10px;padding:16px 18px;overflow-x:auto;margin:14px 0;font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-size:12.5px;line-height:1.7;color:#9FB3D9}
+  pre b{color:#E9A94A;font-weight:500}
+
+  footer{margin-top:64px;padding-top:28px;border-top:1px solid var(--line);font-size:13px;color:var(--t3)}
+  footer .cta{display:inline-block;margin-top:14px;padding:11px 20px;border-radius:10px;background:var(--acc-bg);border:1px solid rgba(91,141,239,.32);color:var(--acc);font-size:13.5px}
+</style>
+</head>
+<body>
+
+<header class="hero">
+  <div class="wrap">
+    <div class="kicker">需求规格说明书 · V2.1 · 定稿，可直接交付开发</div>
+    <h1>爬货小站 · 上架前准备工作台
+      <small>一套货源 → 多平台差异化素材与文案。本版新增<strong>「平台方案级规格上架子集」</strong>——你提出的那个「上架 6 个还是 8 个规格」的问题，是这一版最重要的补充。</small>
+    </h1>
+    <div class="meta">
+      <span><b>商家类型</b> 1688 一件代发 → 小红书 / 闲鱼 / eBay</span>
+      <span><b>规模上限</b> 约 100 个商品</span>
+      <span><b>本版新增</b> 规格上架子集 · 归位规则修正 · 备选货源</span>
+    </div>
+  </div>
+</header>
+
+<div class="wrap">
+
+  <!-- ============ 1 ============ -->
+  <h2><span class="num">1</span>本版的三处变动</h2>
+
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th style="width:210px">你说的</th><th style="width:250px">我的理解</th><th>本版处理</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><strong>目前基本走一家货源，但程序做好一点是该有 2~3 家管理的</strong></td>
+          <td>备选货源是「完善项」不是「燃眉之急」</td>
+          <td><span class="pill info">确认 P1</span> 建 <code>supplier_offers</code> 表 + 设「主货源」标记；换主货源时提示重算定价</td>
+        </tr>
+        <tr>
+          <td><strong>三个平台的图肯定不一样，国内中文、国外英文</strong></td>
+          <td>每个平台方案必须独立一套图</td>
+          <td><span class="pill ok">确认</span> 维持 V2.0 设计：平台方案各自独立图片清单，文件共享、记录独立</td>
+        </tr>
+        <tr>
+          <td><strong>规格图数量不会变（10 个还是 10 个）；主图和详情图数量会不一致</strong></td>
+          <td>不同类型图的归位规则必须分开处理</td>
+          <td><span class="pill warn">修正</span> 素材包归位规则按类型区分：规格图<strong>按规格值一一对应且必须齐</strong>；主图/详情图自由增减</td>
+        </tr>
+        <tr>
+          <td><strong>一个商品十几个规格，但我只上架五六个；闲鱼 6 个、另一个 7 个、eBay 8 个，剩下的怎么处理？</strong></td>
+          <td>需要「平台方案级的规格上架子集」——这是全新的一块</td>
+          <td><span class="pill bad">新增核心</span> 新增 <code>draft_skus</code> 表 + 方案级勾选交互（见第 6 节）</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="verdict">
+    <div class="vt">先直接回答你那个问题</div>
+    <p><strong>既不要隐藏，也不要删除——正确答案是「在平台方案里做勾选标记」。</strong></p>
+    <p><strong>为什么不能删除：</strong>删了基础 SKU 就没了，其他平台方案跟着遭殃；上游补货或你改主意时又得重新采集；数据链路断在上游。<strong>规格是货源给的客观事实，不该被你的一次上架决策抹掉。</strong></p>
+    <p><strong>为什么不能用「隐藏」：</strong>因为各平台要的规格不一样——闲鱼不要的可能 eBay 要。<strong>一个全局的「隐藏」开关表达不了「这个平台不上、那个平台上」这件事。</strong>你现在系统里那个全局的款式上下架状态（<code>manual_sale_status</code>）就是全局的，它做不到这件事。</p>
+    <p style="color:var(--acc)"><strong>正确做法：</strong>12 个规格永远完整躺在「基础 SKU 池」里，每个平台方案各自维护一份「我要上架哪几个」的勾选清单。<strong>基础池是全量事实，平台方案是你的经营决策，两者分开存。</strong></p>
+  </div>
+
+  <!-- ============ 2 ============ -->
+  <h2><span class="num">2</span>风险红黄绿灯</h2>
+
+  <div class="lights">
+    <div class="light red">
+      <div class="dot">红</div>
+      <div>
+        <div class="lt">红灯 · 不解决的话，「同一货多平台」这件事就没法做</div>
+        <div class="items">
+          <span class="tag">各平台规格数不同，无处表达</span>
+          <span class="tag">同一商品三套文案，靠脑子记进度</span>
+          <span class="tag">改图一张张点，铺 100 个货上千次操作</span>
+          <span class="tag">规图/主图混在一起改，传回后对不上号</span>
+          <span class="tag">不知道哪个货的哪个平台准备好了</span>
+        </div>
+      </div>
+    </div>
+    <div class="light amber">
+      <div class="dot">黄</div>
+      <div>
+        <div class="lt">黄灯 · 影响效率，第二批做</div>
+        <div class="items">
+          <span class="tag">上游涨价了不知道，定价按老的算</span>
+          <span class="tag">换货源时价格没重算</span>
+          <span class="tag">海外图含中文，上架前要一张张查</span>
+          <span class="tag">无素材库，水印/Logo 每次重新找</span>
+          <span class="tag">同款导两次，价格打架</span>
+        </div>
+      </div>
+    </div>
+    <div class="light green">
+      <div class="dot">绿</div>
+      <div>
+        <div class="lt">绿灯 · 守住别动</div>
+        <div class="items">
+          <span class="tag">三平台采集 + 风控识别 + 完整性校验</span>
+          <span class="tag">加成率口径统一、建议价可解释</span>
+          <span class="tag">汇率方向正确、三币种无损换算</span>
+          <span class="tag">矩阵规格分组 + 整组上下架交互</span>
+          <span class="tag">每日备份 + 一键还原 + 回收站</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ 3 ============ -->
+  <h2><span class="num">3</span>功能成熟度评分卡</h2>
+
+  <div class="card">
+    <div class="score-row"><div class="sn">采集入库</div><div class="bar"><i class="ok" style="width:90%"></i></div><div class="sv" style="color:var(--green)">90</div></div>
+    <div class="score-row"><div class="sn">数据安全与备份</div><div class="bar"><i class="ok" style="width:85%"></i></div><div class="sv" style="color:var(--green)">85</div></div>
+    <div class="score-row"><div class="sn">成本核算</div><div class="bar"><i class="warn" style="width:55%"></i></div><div class="sv" style="color:var(--amber)">55</div></div>
+    <div class="score-row"><div class="sn">定价能力</div><div class="bar"><i class="warn" style="width:45%"></i></div><div class="sv" style="color:var(--amber)">45</div></div>
+    <div class="score-row"><div class="sn">素材加工</div><div class="bar"><i class="warn" style="width:28%"></i></div><div class="sv" style="color:var(--amber)">28</div></div>
+    <div class="score-row"><div class="sn">素材包导入导出</div><div class="bar"><i class="bad" style="width:15%"></i></div><div class="sv" style="color:var(--red)">15</div></div>
+    <div class="score-row"><div class="sn">货源监看</div><div class="bar"><i class="bad" style="width:8%"></i></div><div class="sv" style="color:var(--red)">8</div></div>
+    <div class="score-row"><div class="sn">上架就绪度体检</div><div class="bar"><i class="bad" style="width:8%"></i></div><div class="sv" style="color:var(--red)">8</div></div>
+    <div class="score-row"><div class="sn">多平台方案管理</div><div class="bar"><i class="bad" style="width:0%"></i></div><div class="sv" style="color:var(--red)">0</div></div>
+    <div class="score-row"><div class="sn">规格上架子集</div><div class="bar"><i class="bad" style="width:0%"></i></div><div class="sv" style="color:var(--red)">0</div></div>
+    <div class="legend">
+      <span><i style="background:var(--green)"></i>成熟（≥80）</span>
+      <span><i style="background:var(--amber)"></i>半成品（30~79）</span>
+      <span><i style="background:var(--red)"></i>缺失（&lt;30）</span>
+    </div>
+  </div>
+
+  <div class="note"><b>一句话：</b>从「存下来」到「能上架」这一段——也就是你每天真正要做的准备工夫——目前是 0~15 分。本期就是补这一段。</div>
+
+  <!-- ============ 4 ============ -->
+  <h2><span class="num">4</span>核心链路</h2>
+
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th class="c" style="width:44px">步</th><th style="width:150px">环节</th><th class="c" style="width:84px">状态</th><th>做什么</th></tr></thead>
+      <tbody>
+        <tr><td class="c">①</td><td><strong>采集入库</strong></td><td class="c"><span class="pill ok">已有</span></td><td>1688 / 亚马逊 / eBay。本期不动，只加「同款重复提示」</td></tr>
+        <tr><td class="c">②</td><td><strong>货源监看</strong></td><td class="c"><span class="pill warn">新建</span></td><td>低频手动刷新，看货源价/运费/库存变了没有。纯展示</td></tr>
+        <tr><td class="c">③</td><td><strong>导出素材包</strong></td><td class="c"><span class="pill warn">新建</span></td><td>图/视频/文案打包导出，按类型命名，便于改完自动归位</td></tr>
+        <tr><td class="c">④</td><td><strong>本地改图</strong></td><td class="c"><span class="pill none">程序外</span></td><td>你在电脑上重做主图与详情图（中文版 / 英文版）；规格图只换样式</td></tr>
+        <tr><td class="c">⑤</td><td><strong>批量传回</strong></td><td class="c"><span class="pill warn">新建</span></td><td>整批传回，按文件名归位。<strong>规格图必须齐，主图/详情图自由增减</strong></td></tr>
+        <tr><td class="c">⑥</td><td><strong>按平台做方案</strong></td><td class="c"><span class="pill bad">核心新建</span></td><td>建小红书/闲鱼/eBay 方案：独立文案、规格写法、图片组、<strong>规格上架子集</strong>、定价</td></tr>
+        <tr><td class="c">⑦</td><td><strong>就绪度体检</strong></td><td class="c"><span class="pill warn">新建</span></td><td>每个平台方案单独打分，可一键筛「哪个方案没准备好」</td></tr>
+        <tr><td class="c">⑧</td><td><strong>导出上架包</strong></td><td class="c"><span class="pill warn">新建</span></td><td>导出该平台的上架素材（含文案），手工发布。自动化接口预留、本期不实现</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ============ 5 ============ -->
+  <h2><span class="num">5</span>平台方案（核心）</h2>
+
+  <div class="mod">
+    <div class="mod-h">
+      <span class="mt">界面：详情抽屉顶部的平台切换器</span>
+      <span class="pill info">核心</span>
+    </div>
+    <div class="mod-b">
+      <pre>[ <b>基础素材</b> ] [ <b>小红书</b> ] [ <b>闲鱼</b> ] [ <b>eBay</b> ]        ← 芯片切换</pre>
+      <ul>
+        <li>点「基础素材」= <strong>现在这个界面</strong>（采集原始数据 + 通用素材），行为完全不变</li>
+        <li>点「小红书」= 整个抽屉切到小红书方案：标题、副标题、描述、规格文案、图片组、<strong>上架规格</strong>、定价全部跟着切</li>
+        <li>点「+ 闲鱼」= 新建方案，默认从基础素材复制一份，然后你在这个副本上改</li>
+      </ul>
+      <p class="note"><b>为什么用抽屉内切换、不新开页面：</b>一个商品的资料只应有一个入口。分开成页面你就得来回跳、还得自己对上号。切换器让你始终在「同一个商品」的上下文里，只是换一套视图。</p>
+
+      <h4>每个平台方案独立维护的字段</h4>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th style="width:150px">字段</th><th>说明</th></tr></thead>
+          <tbody>
+            <tr><td><strong>标题</strong></td><td>该平台标题（国内中文 / eBay 英文）</td></tr>
+            <tr><td><strong>副标题 / 卖点</strong></td><td>卖点短语（国内「包邮现货」/ 海外 Subtitle）</td></tr>
+            <tr><td><strong>详情描述</strong></td><td>小红书笔记正文（带话题标签）/ 闲鱼描述 / eBay HTML 描述</td></tr>
+            <tr><td><strong>规格文案映射</strong></td><td>「黑色 → Black」「加大码 → XL」，这是你说「针对不同平台优化规格」的落点</td></tr>
+            <tr><td><strong>图片组</strong></td><td>该平台用哪些主图/详情图/规格图/视频及顺序（独立清单）</td></tr>
+            <tr><td><strong>上架规格子集</strong></td><td>本平台上架哪几个规格（见第 6 节，本版新增）</td></tr>
+            <tr><td><strong>定价</strong></td><td>该平台售价 + 币种（支持按规格单独定价）</td></tr>
+            <tr><td><strong>库存</strong></td><td>该平台要挂的库存</td></tr>
+            <tr><td><strong>状态 / 就绪度 / 备注</strong></td><td>草稿 → 已就绪 → 已导出 → 已上架</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h4>图片怎么存</h4>
+      <ul>
+        <li><strong>文件共用</strong>：新方案从基础素材复制时只复制「记录」，指向同一图片文件，不占额外磁盘</li>
+        <li><strong>改动即独立</strong>：只有在某方案里替换/新上传的图，才落到 <code>data/products/{库}/{货号}/platform/{平台}/</code></li>
+        <li><strong>删图只删记录</strong>：在某方案里删图不影响基础素材和其他平台</li>
+      </ul>
+      <p class="note green"><b>这样两种用法都顺畅：</b>三个平台图一样时只在基础素材改一次；某平台要单独换封面时也只影响那一个平台。</p>
+    </div>
+  </div>
+
+  <!-- ============ 6 ============ -->
+  <h2><span class="num">6</span>平台方案级「规格上架子集」（本版新增）</h2>
+
+  <div class="mod new">
+    <div class="mod-h">
+      <span class="mt">你的问题：12 个规格只上 6 个，剩下 6 个怎么办</span>
+      <span class="pill bad">新增核心</span>
+    </div>
+    <div class="mod-b">
+      <h4>三层状态并存，互不干扰（这是设计的关键）</h4>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th style="width:190px">层级</th><th style="width:200px">存在哪</th><th>含义与作用</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><strong>商品级状态</strong><br><span style="font-size:12px;color:var(--t3)">已有，不动</span></td>
+              <td><code>Product.manual_sale_status</code></td>
+              <td>这个货整体在不在卖（上架/未上架/下架/暂停）</td>
+            </tr>
+            <tr>
+              <td><strong>款式级状态</strong><br><span style="font-size:12px;color:var(--t3)">已有，不动</span></td>
+              <td><code>ProductSku.manual_sale_status</code></td>
+              <td>全局兜底：这个规格整体要不要做</td>
+            </tr>
+            <tr>
+              <td><strong>方案级上架标记</strong><br><span style="font-size:12px;color:var(--acc)">本版新增</span></td>
+              <td><code>draft_skus.is_listed</code></td>
+              <td><strong>本平台要不要上这个规格</strong>。三个平台各自独立，互不影响</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <p><strong>生效规则：</strong>全局款式状态是兜底（全局下架 → 所有平台都不上）；全局允许时，由各平台方案自己的勾选决定。</p>
+
+      <h4>界面怎么做（复用你熟悉的交互，学习成本为零）</h4>
+      <p>位置：详情抽屉 → 平台方案（如 eBay）→ SKU 表</p>
+      <ul>
+        <li>SKU 表最左加一列勾选框 ——「本平台上架」</li>
+        <li>表头显示 <strong>「本平台已上架 8 / 12 个规格」</strong>，旁边是全选 / 反选</li>
+        <li>顶部三个视图切换：<code>[ 全部 12 ] [ 已上架 8 ] [ 未上架 4 ]</code></li>
+        <li><strong>未勾选的行灰显 + 标「本平台未上架」，不是删掉</strong>，随时能勾回来</li>
+        <li><strong>整组勾选</strong>：复用你现有的「颜色芯片」交互——点芯片弹出「整组上架 / 整组下架」，一下处理该颜色全部尺码</li>
+      </ul>
+
+      <h4>三个批量勾选快捷方式（这个场景最常用）</h4>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th style="width:180px">快捷操作</th><th>做什么</th><th style="width:230px">典型场景</th></tr></thead>
+          <tbody>
+            <tr><td><strong>按尺码批量</strong></td><td>「所有 XXL 全部不上架」——跨颜色一次性取消</td><td>大码在海外不好卖，eBay 不挂</td></tr>
+            <tr><td><strong>按颜色批量</strong></td><td>「军绿色整个颜色不上架」（复用现有芯片交互）</td><td>某颜色国内有货海外不发货</td></tr>
+            <tr><td><strong>排除断货规格</strong></td><td>一键取消勾选所有「货源库存为 0」的规格</td><td>上游某几个规格断货了，快速避开</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h4>三个必须联动的点（写进 PRD）</h4>
+      <ol>
+        <li><strong>货源断货提醒</strong>：上游某规格库存为 0 时，该规格在所有平台方案里标红 <span class="pill bad">货源断货</span>，并提供「一键取消勾选（全部平台）」。</li>
+        <li><strong>规格图缺失检查</strong>：勾选了要上架、但没有规格图的规格 → 在就绪度里扣分并提示。<strong>规格图是买家选规格时看的，缺了体验很差。</strong></li>
+        <li><strong>导出时重新连续编号</strong>：上架素材包里只用「已勾选」的规格，并按顺序重新编号（<code>A0001-001</code>、<code>A0001-002</code>…），<strong>避免出现 001、003、007 这种断号</strong>，看着不专业。内部仍保留原 SKU 编码做追溯。</li>
+      </ol>
+
+      <div class="note acc"><b>一个连带好处：</b>有了方案级勾选，你还能顺便表达「这个平台卖贵一点」——因为定价是按规格存的（<code>draft_skus.price_cents</code>），同一个规格在闲鱼卖 ¥29.9、eBay 卖 A$19.99，互不干扰。</div>
+    </div>
+  </div>
+
+  <!-- ============ 7 ============ -->
+  <h2><span class="num">7</span>素材包导出 / 批量传回（归位规则已按你的说明修正）</h2>
+
+  <div class="mod">
+    <div class="mod-h">
+      <span class="mt">导出：按类型命名，这样传回才能自动归位</span>
+      <span class="pill info">P0</span>
+    </div>
+    <div class="mod-b">
+      <pre>A0001-宠物毛绒玩具/
+├─ <b>01-主图</b>/
+│   └─ main-01.jpg  main-02.jpg  ...        ← 数量自由增减
+├─ <b>02-详情图</b>/
+│   └─ detail-01.jpg  detail-02.jpg  ...    ← 数量自由增减
+├─ <b>03-规格图</b>/
+│   └─ spec-黑色.jpg  spec-白色.jpg  ...     ← <b>按规格值命名，必须齐</b>
+├─ <b>04-视频</b>/
+│   └─ video-01.mp4
+└─ <b>商品信息.txt</b>      标题、规格清单、SKU、货源价、运费、来源链接
+</pre>
+
+      <h4>归位规则（按类型区分——这是本版修正的核心）</h4>
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th style="width:110px">类型</th><th style="width:170px">命名</th><th class="c" style="width:120px">数量约束</th><th>传回行为</th></tr></thead>
+          <tbody>
+            <tr>
+              <td><strong>主图</strong></td>
+              <td><code>main-NN.jpg</code></td>
+              <td class="c"><span class="pill ok">自由增减</span></td>
+              <td>按文件名自然排序重建顺序；少了<strong>不提示</strong>（预期行为）</td>
+            </tr>
+            <tr>
+              <td><strong>详情图</strong></td>
+              <td><code>detail-NN.jpg</code></td>
+              <td class="c"><span class="pill ok">自由增减</span></td>
+              <td>同上。你重新设计后剩 5 张也完全正常</td>
+            </tr>
+            <tr>
+              <td><strong>规格图</strong></td>
+              <td><code>spec-{规格值}.jpg</code></td>
+              <td class="c"><span class="pill warn">必须一致</span></td>
+              <td>按<strong>规格值</strong>匹配到对应 SKU；<strong>缺哪个规格图要警告并列出规格名</strong>（警告不阻断，允许先传其他图）</td>
+            </tr>
+            <tr>
+              <td><strong>视频</strong></td>
+              <td><code>video-NN.mp4</code></td>
+              <td class="c"><span class="pill ok">0~1 个</span></td>
+              <td>直接替换</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h4>规格图命名的实现细节（容易踩坑，写清楚）</h4>
+      <ul>
+        <li>规格值可能含 Windows 非法字符（<code>/ \ : * ? " &lt; &gt; |</code>），导出时要净化，例如「黑色/带帽」→ <code>spec-黑色_带帽.jpg</code></li>
+        <li><strong>导出与传回必须用同一套净化规则</strong>，否则对不上</li>
+        <li>规格值超长时截断（建议上限 50 字符），并在 <code>商品信息.txt</code> 里保留完整映射表供人工核对</li>
+      </ul>
+
+      <h4>批量传回：多个商品一次搞定</h4>
+      <pre>我的素材包/                ← 选这个总目录
+├─ A0001-宠物毛绒玩具/     → 匹配货号 A0001
+├─ A0002-收纳盒/           → 匹配货号 A0002
+└─ B0003-手机支架/         → 匹配货号 B0003
+</pre>
+      <p>程序自动扫描子目录，按货号匹配商品，一次性全部归位，并出一份结果清单（每个商品归位了多少张）。</p>
+
+      <h4>安全机制</h4>
+      <ul>
+        <li>传回前<strong>自动备份原有图片清单</strong>，传回后提供「撤销本次导入」（保留最近一次）</li>
+        <li>传回前弹确认框：影响 N 个商品 / 主图 M1 / 详情图 M2 / 规格图 M3 / 视频 M4，并列出规格图缺失项</li>
+        <li>原图不物理删除，移到 <code>data/trash/assets/</code></li>
+        <li>明确选择传回目标：基础素材 / 某个平台方案</li>
+      </ul>
+
+      <div class="note acc"><b>给你的操作建议：</b>改图时<strong>只改图片内容，别改文件名</strong>（除删除外）。要调顺序就改文件名前面的数字。规格图尤其要保留 <code>spec-规格值</code> 这个命名，否则传回无法自动归位。</div>
+    </div>
+  </div>
+
+  <!-- ============ 8 ============ -->
+  <h2><span class="num">8</span>备选货源管理（本版确认 P1）</h2>
+
+  <div class="mod">
+    <div class="mod-h">
+      <span class="mt">同一个商品挂 2~3 家货源</span>
+      <span class="pill warn">P1</span>
+    </div>
+    <div class="mod-b">
+      <p>你说现在基本走一家，但程序做好一点该有。我按「先把表建好、界面简单可用」来设计，不搞复杂。</p>
+
+      <h4>设计</h4>
+      <ul>
+        <li>详情抽屉里加一个「货源」页签：列出这个商品的所有货源（店铺、链接、当前价、运费、库存、上次采集时间）</li>
+        <li>其中一个标记为 <strong>「主货源」</strong>，是定价与成本的依据</li>
+        <li>可以「切换主货源」——切换后<strong>必须提示「成本变了，建议重算定价」</strong>，并给一个一键重算的入口</li>
+        <li>每个货源可单独「重新采集」（走限速队列）</li>
+      </ul>
+
+      <h4>顺带的好处</h4>
+      <p>有了多货源，「货源监看」页就能顺带回答一个很实用的问题：<strong>同一个货，哪家更便宜？</strong>——按货源横向对比，一眼看出来。这也是你说的「程序做好一点」该有的样子。</p>
+
+      <h4>供应商管理页（一并做，投入很小）</h4>
+      <p>你数据库里 <code>Supplier</code> 表早建好了、字段也齐，但没有页面，等于白建。建议加一个简单列表：</p>
+      <ul>
+        <li>供应商列表 + 名下商品数 + 累计采集次数</li>
+        <li>健康度：<strong>近 30 天涨价次数</strong>、断货次数</li>
+        <li>备注可编辑（记「这家发货快」「这家包装差」这类只有在脑子里才有的经验）</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ============ 9 ============ -->
+  <h2><span class="num">9</span>货源监看（轻量版）</h2>
+
+  <div class="mod">
+    <div class="mod-h">
+      <span class="mt">低频手动，纯展示，不算利润</span>
+      <span class="pill warn">P0 · 轻量</span>
+    </div>
+    <div class="mod-b">
+      <h4>页面列</h4>
+      <ul>
+        <li>货号 / 标题 · 上游店铺 · 货源价（+ 与上次对比，涨红降绿）· 运费（+ 对比）· 上游库存 · 上游状态 · 上次采集时间 · 操作</li>
+        <li>「变更记录」页签按时间倒序：<span class="pill bad">重要</span> A0007 货源价 ¥12.80 → ¥15.60（+21.9%）；<span class="pill bad">重要</span> A0003 上游已下架；<span class="pill warn">注意</span> B0002 运费 ¥3.00 → ¥5.00；<span class="pill ok">利好</span> A0001 降价 14.6%</li>
+      </ul>
+
+      <h4>刷新机制（守既有红线）</h4>
+      <ul>
+        <li><strong>只做手动</strong>：单个「重新采集」+ 批量「刷新选中」；<strong>不做定时任务、不做弹窗推送</strong></li>
+        <li>批量走<strong>现有 10 秒限速队列</strong>，绝不秒抓</li>
+        <li>刷新前提示：将刷新 N 条 / 预计 X 分钟 / 可能消耗 Firecrawl 额度 M 次</li>
+        <li><strong>绝不覆盖 <code>work_*</code> 工作数据</strong></li>
+      </ul>
+
+      <h4>唯一的提醒：数据陈旧标记</h4>
+      <p>设置页配「超过 N 天未刷新」（默认 15 天，贴合你的节奏），命中就在货源监看页和商品库标 <span class="pill warn">数据陈旧</span>。<strong>不需要弹窗，不需要推送，这就是你要的全部提醒。</strong></p>
+    </div>
+  </div>
+
+  <!-- ============ 10 ============ -->
+  <h2><span class="num">10</span>就绪度体检（挂在平台方案上）</h2>
+
+  <div class="mod">
+    <div class="mod-h">
+      <span class="mt">同一个商品，各平台分数不同</span>
+      <span class="pill warn">P0</span>
+    </div>
+    <div class="mod-b">
+      <p>闲鱼方案可能 100 分，eBay 方案可能 40 分（英文标题还没写、规格没翻）。所以分数必须按方案算。</p>
+
+      <div class="tbl-wrap">
+        <table class="tbl">
+          <thead><tr><th style="width:180px">检查项</th><th>通过标准</th><th class="c" style="width:70px">分值</th></tr></thead>
+          <tbody>
+            <tr><td>有标题</td><td>该方案标题已填且不超平台字数上限</td><td class="c">15</td></tr>
+            <tr><td>有详情描述</td><td>该方案描述已填</td><td class="c">10</td></tr>
+            <tr><td>规格文案已平台化</td><td>海外方案：规格值已是英文；国内：已填</td><td class="c">10</td></tr>
+            <tr><td>有上架规格</td><td>至少勾选了 1 个规格要上架</td><td class="c">5</td></tr>
+            <tr><td>上架规格都有规格图</td><td>已勾选的规格全部有规格图</td><td class="c">10</td></tr>
+            <tr><td>有定价</td><td>该方案定价已填（按规格或方案默认价）</td><td class="c">15</td></tr>
+            <tr><td>定价不低于建议价</td><td>不低于建议最低价</td><td class="c">10</td></tr>
+            <tr><td>主图数量达标</td><td>≥ 平台要求张数，全部本地图无破图</td><td class="c">15</td></tr>
+            <tr><td>详情图已替换</td><td>≥ N 张且不含源站原图</td><td class="c">10</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p><strong>分值怎么定请你直接给答案</strong>——这就是你每天的待办清单。你告诉我哪些是必须项、哪些是加分项，我改成你的标准。</p>
+
+      <h4>用起来</h4>
+      <ul>
+        <li>商品库加一列「就绪度」，显示<strong>当前选中平台</strong>的分数</li>
+        <li>工具栏筛「只看 &lt; 80 分（当前平台）」</li>
+        <li>点分数展开，看到差哪一项、直接跳过去改</li>
+      </ul>
+    </div>
+  </div>
+
+  <!-- ============ 11 ============ -->
+  <h2><span class="num">11</span>成本参数：全部加上，默认关闭</h2>
+
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th style="width:170px">成本项</th><th style="width:110px">计算方式</th><th style="width:110px">建议默认</th><th>用途</th></tr></thead>
+      <tbody>
+        <tr><td><strong>支付 / 提现手续费</strong></td><td>按百分比</td><td>3%</td><td>PayPal、收款平台提现费率</td></tr>
+        <tr><td><strong>跨境物流费</strong></td><td>按重量分段</td><td>空</td><td>集运 / 直邮，按重量档位</td></tr>
+        <tr><td><strong>关税 / 增值税</strong></td><td>按市场 × 百分比</td><td>0%</td><td>澳洲 GST、欧盟 VAT、美国州税</td></tr>
+        <tr><td><strong>平台佣金（平台化）</strong></td><td>按平台 × 百分比</td><td>0%</td><td>现有「平台佣金」升级为可按平台分别配</td></tr>
+        <tr><td><strong>包装耗材</strong></td><td>固定金额</td><td>¥0</td><td>纸箱 / 气泡袋</td></tr>
+        <tr><td><strong>汇率缓冲</strong></td><td>按百分比</td><td>2%</td><td>结汇汇率波动预留</td></tr>
+        <tr><td><strong>仅退款 / 售后损耗</strong></td><td>按百分比</td><td>0%</td><td>海外平台仅退款比例不低</td></tr>
+        <tr><td><strong>海外仓储费</strong></td><td>固定金额 / 月</td><td>¥0</td><td>若用海外仓</td></tr>
+      </tbody>
+    </table>
+  </div>
+  <ul>
+    <li><strong>默认全部 <code>enabled = false</code></strong>：关闭时完全不参与计算，也不显示在成本明细列。<strong>你现在看到的利润数字一分钱都不会变。</strong></li>
+    <li><strong>新增三种计算基准</strong>：现有引擎只有「固定金额」「按百分比」，新参数需要「按重量」「按市场」「按平台」。这是本模块唯一的架构小改动。</li>
+    <li>设置页里这些项放进可折叠的「跨境成本（未启用）」分组，默认收起，不干扰你。</li>
+  </ul>
+
+  <!-- ============ 12 ============ -->
+  <h2><span class="num">12</span>需求清单（可直接当排期表）</h2>
+
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th class="c" style="width:52px">编号</th><th style="width:200px">需求</th><th class="c" style="width:64px">优先级</th><th>验收标准</th></tr></thead>
+      <tbody>
+        <tr><td class="c">F1</td><td><strong>平台方案</strong></td><td class="c"><span class="pill bad">P0</span></td><td>抽屉顶部平台切换器；可新建/删除方案；每方案独立维护标题/副标题/描述/规格文案映射/图片组/定价/库存/状态/备注；「基础素材」行为完全不变</td></tr>
+        <tr><td class="c">F2</td><td><strong>方案级规格上架子集</strong></td><td class="c"><span class="pill bad">P0</span></td><td><code>draft_skus.is_listed</code> 勾选；表头显示「已上架 x/y」；全部/已上架/未上架三视图；未勾选行灰显不删除；支持按尺码批量、按颜色整组、一键排除断货规格</td></tr>
+        <tr><td class="c">F3</td><td><strong>平台方案图片组</strong></td><td class="c"><span class="pill bad">P0</span></td><td>新方案从基础素材复制清单（共享文件）；方案内增删改只影响本方案；替换的图落到 <code>platform/{平台}/</code></td></tr>
+        <tr><td class="c">F4</td><td><strong>导出素材包</strong></td><td class="c"><span class="pill bad">P0</span></td><td>按「序号-类型」目录结构；文件名带类型前缀；规格图按规格值命名（含非法字符净化）；同时导出商品信息.txt；支持批量导出</td></tr>
+        <tr><td class="c">F5</td><td><strong>批量传回素材</strong></td><td class="c"><span class="pill bad">P0</span></td><td>选总目录批量扫描多商品；按货号匹配；主图/详情图数量自由增减不报错；<strong>规格图按规格值匹配且缺失要警告</strong>；可撤销一次；原图移回收站</td></tr>
+        <tr><td class="c">F6</td><td><strong>全部清空 + 批量上传</strong></td><td class="c"><span class="pill bad">P0</span></td><td>商品级与方案级都支持；支持按主图/详情图/规格图/视频分类上传</td></tr>
+        <tr><td class="c">F7</td><td><strong>货源监看页</strong></td><td class="c"><span class="pill bad">P0</span></td><td>新增 Tab；一行一个货源；展示货源价/运费/库存/上游状态/上次采集时间 + 涨跌配色；单个「重新采集」</td></tr>
+        <tr><td class="c">F8</td><td><strong>货源变更留痕</strong></td><td class="c"><span class="pill bad">P0</span></td><td>每次刷新写历史；「变更记录」页签倒序展示；能区分涨价/降价/运费变动/断货/下架/规格增删</td></tr>
+        <tr><td class="c">F9</td><td><strong>已入库商品重新采集</strong></td><td class="c"><span class="pill bad">P0</span></td><td>单个 + 批量（10 秒限速队列）；提示条数/时长/额度；<strong>绝不覆盖 work_* 数据</strong></td></tr>
+        <tr><td class="c">F10</td><td><strong>就绪度体检（按方案）</strong></td><td class="c"><span class="pill bad">P0</span></td><td>每方案 0~100 分；商品库加列 + 「只看未就绪」筛选；点分数可见差哪一项</td></tr>
+        <tr><td class="c">F11</td><td><strong>跨境成本参数</strong></td><td class="c"><span class="pill bad">P0</span></td><td>新增 8 项，默认全关；新增「按重量/按市场/按平台」基准；关闭时不参与计算也不显示</td></tr>
+        <tr><td class="c">F12</td><td>备选货源管理</td><td class="c"><span class="pill warn">P1</span></td><td>详情抽屉「货源」页签；主货源标记与切换；切换后提示重算定价；每货源单独重新采集；多货源横比</td></tr>
+        <tr><td class="c">F13</td><td>供应商管理页</td><td class="c"><span class="pill warn">P1</span></td><td>列表 + 详情；名下商品数、涨价次数、断货次数；备注可编辑</td></tr>
+        <tr><td class="c">F14</td><td>导出上架素材包</td><td class="c"><span class="pill warn">P1</span></td><td>导出该方案的完整发布素材：标题/副标题/描述/规格文案/已上架规格的图/定价；SKU 重新连续编号</td></tr>
+        <tr><td class="c">F15</td><td>心理价位取整</td><td class="c"><span class="pill warn">P1</span></td><td>支持 .99 / .9 / 整数 / 货币档位四种；设置页可选</td></tr>
+        <tr><td class="c">F16</td><td>图片体检</td><td class="c"><span class="pill warn">P1</span></td><td>筛出含中文/尺寸不足/重复/缺失；海外方案自动标注</td></tr>
+        <tr><td class="c">F17</td><td>标题与文案合规检查</td><td class="c"><span class="pill warn">P1</span></td><td>极限词/违禁词检测；海外方案检测残留中文</td></tr>
+        <tr><td class="c">F18</td><td>同款重复检测</td><td class="c"><span class="pill warn">P1</span></td><td>导入时提示「疑似已导入」；商品库可筛重复项</td></tr>
+        <tr><td class="c">F19</td><td>商品库顶部概览条</td><td class="c"><span class="pill warn">P1</span></td><td>未就绪数/数据陈旧数/亏损数/缺图数，点击跳筛选结果。不单独做首页</td></tr>
+        <tr><td class="c">F20</td><td>自动化上架（eBay）</td><td class="c"><span class="pill none">P2 预留</span></td><td>只建 <code>product_listings</code> 表，不实现发布逻辑</td></tr>
+        <tr><td class="c">—</td><td>订单流水与真实利润</td><td class="c"><span class="pill cut">砍掉</span></td><td>后台能看到真实数据，本地不重复录入</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- ============ 13 ============ -->
+  <h2><span class="num">13</span>数据模型</h2>
+  <p>除末尾标明的一处外，<strong>全部是新增表</strong>，不动现有表结构。</p>
+
+  <div class="tbl-wrap">
+    <table class="tbl">
+      <thead><tr><th style="width:190px">表名</th><th>关键字段</th><th style="width:170px">服务于</th></tr></thead>
+      <tbody>
+        <tr>
+          <td><code>platform_drafts</code><br><span style="font-size:12px;color:var(--t3)">平台铺货方案</span></td>
+          <td>product_id / platform / title / subtitle / description / spec_text_json / default_price_cents / currency / default_stock / status / ready_score / note</td>
+          <td>F1 平台方案</td>
+        </tr>
+        <tr>
+          <td><code>draft_skus</code><br><span style="font-size:12px;color:var(--acc)">本版新增</span></td>
+          <td>draft_id / product_sku_id / <strong>is_listed</strong> / price_cents（可空=用方案默认价）/ stock（可空=用方案默认库存）/ spec_text_override（黑色→Black）/ platform_sku_code / sort_order / note</td>
+          <td>F2 规格上架子集（核心）</td>
+        </tr>
+        <tr>
+          <td><code>draft_images</code></td>
+          <td>draft_id / image_type（main/detail/spec/video）/ image_id（引用基础素材，可空）/ local_path（方案专属图）/ sort_order</td>
+          <td>F3 方案图片组</td>
+        </tr>
+        <tr>
+          <td><code>asset_backups</code></td>
+          <td>batch_id / product_id / draft_id / image_type / original_local_path / replaced_at</td>
+          <td>F5 撤销</td>
+        </tr>
+        <tr>
+          <td><code>source_price_history</code></td>
+          <td>product_id / sku_id / offer_id / captured_at / source_price_cents / shipping_fee_cents / stock / upstream_status</td>
+          <td>F8 变更留痕</td>
+        </tr>
+        <tr>
+          <td><code>source_change_log</code></td>
+          <td>product_id / changed_at / change_type / before / after / severity</td>
+          <td>F8 变更记录页签</td>
+        </tr>
+        <tr>
+          <td><code>supplier_offers</code></td>
+          <td>product_id / supplier_id / source_url / source_price_cents / shipping_fee_cents / stock / <strong>is_primary</strong> / note</td>
+          <td>F12 备选货源</td>
+        </tr>
+        <tr>
+          <td><code>product_listings</code></td>
+          <td>product_id / draft_id / platform / shop_name / listing_url / listing_id / status / listed_at</td>
+          <td>F20 自动化预留</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+  <p class="note"><b>唯一需要改现有表的地方（要写迁移）：</b><code>AppSettings</code> 新增两个字段 <code>price_rounding_strategy</code>（取整策略）、<code>stale_source_days</code>（数据陈旧阈值，默认 15）。</p>
+
+  <!-- ============ 14 ============ -->
+  <h2><span class="num">14</span>剩下 3 个可选确认项</h2>
+  <p>不影响开工，有答案更好。</p>
+
+  <div class="q">
+    <div class="qn">可选 01</div>
+    <div class="qt">eBay 的英文文案，程序帮到哪一步？</div>
+    <div class="qa"><b>① 什么都不做</b>（你自己写）/ <b>② 留输入框</b>（自己写自己粘）/ <b>③ 加一键翻译</b>（中文翻英文当草稿，你再改）。<br><b>我的倾向：先做 ②。</b>③ 要接翻译服务，是额外依赖，以后加不难。</div>
+  </div>
+
+  <div class="q">
+    <div class="qn">可选 02</div>
+    <div class="qt">先做哪 2 个平台方案？</div>
+    <div class="qa">建议先做 <b>2 个</b>（比如小红书 + eBay，直接覆盖「中文 / 英文」最长的那条路径），跑顺了再加第三个。加平台只是加模板，不难。<b>但先做 2 个能少踩一半坑。</b></div>
+  </div>
+
+  <div class="q">
+    <div class="qn">可选 03</div>
+    <div class="qt">「自动化上架」预留到什么程度？</div>
+    <div class="qa"><b>① 只建表</b> / <b>② 建表 + 平台适配层骨架</b>。<br><b>我的倾向：①。</b>eBay 的 API 授权、类目映射、图片上传都是独立工程，先建表足够。<b>过早抽象反而会拖慢本期。</b></div>
+  </div>
+
+  <!-- ============ 15 ============ -->
+  <h2><span class="num">15</span>落地建议</h2>
+
+  <div class="card">
+    <h3>给程序员的一句话</h3>
+    <p class="lead">把「一个商品一套数据」升级为 <strong>「一个商品 = 基础素材池 + N 份平台方案」</strong>，其中每份方案有自己的<strong>图片组</strong>和<strong>规格上架子集</strong>；再把「导出素材包 → 本地改图 → 批量传回」这条工作流做通。<strong>其余都是辅助。</strong></p>
+  </div>
+
+  <div class="card">
+    <h3>开发顺序（一条闭环，不要平行铺开）</h3>
+    <ol>
+      <li><strong>建数据地基</strong>：<code>platform_drafts</code> + <code>draft_skus</code> + <code>draft_images</code></li>
+      <li><strong>平台方案切换器</strong>：抽屉里能切平台、建方案、独立编辑文案与规格映射</li>
+      <li><strong>规格上架子集</strong>：勾选框 + 三视图 + 批量勾选 —— <strong>这一步做完，「同一货不同平台卖不同规格」就成立了</strong></li>
+      <li><strong>方案图片组</strong>：独立清单 + 共享文件</li>
+      <li><strong>导出素材包 → 批量传回</strong>：日常主流程，做完就开始省时间</li>
+      <li><strong>就绪度体检</strong>：前五步有了，评分才有东西可算</li>
+      <li><strong>货源监看 + 变更留痕</strong>：轻量，复用现有采集链路</li>
+      <li><strong>跨境成本参数</strong>：纯加数据，最后做不影响前面验收</li>
+    </ol>
+    <p style="margin-top:14px"><strong>本版验收标准一句话：</strong>打开一个商品，切到「eBay」，能看到一份和国内完全独立的标题/规格写法/图片/定价，<strong>并且能单独勾选「这个平台只上 8 个规格」</strong>，然后把这套素材导出来、改完再整批传回去。</p>
+  </div>
+
+  <h3>必须守住的红线</h3>
+  <ul>
+    <li><code>work_*</code> 工作数据<strong>永不被重新采集覆盖</strong> —— 人工整理的内容是命根子</li>
+    <li>「基础素材」的行为<strong>必须完全不变</strong>（加了平台方案不能改变现有商品库体验）</li>
+    <li>规格<strong>永不因某个平台不上架而被删除</strong>；只做方案级标记，删图只删记录、文件进回收站</li>
+    <li>批量刷新一律走<strong>限速队列（10 秒/条）</strong>，刷新前提示额度消耗</li>
+    <li>批量传回/清空前<strong>必须自动备份 + 可撤销</strong></li>
+    <li>金额一律 <strong>CNY 分（int cents）</strong>；方案币种只影响展示</li>
+    <li>新增跨境成本项<strong>默认关闭</strong>，关闭时不影响现有利润数字（回归逐项核对）</li>
+    <li>平台字段限制（字数/张数/规格数上限）<strong>按可配置处理</strong>，不要硬编码</li>
+    <li>规格图导出的文件名净化规则<strong>导出与传回两处必须同一套</strong>，否则对不上</li>
+  </ul>
+
+  <h3>最后一句</h3>
+  <p class="lead">你说「我本地建这个程序主要是为了上架前看一下价格怎么定」。那这个工具的价值就不在采集（那已经做完了），而在 <strong>「上架前那一段准备工作的组织和复用」</strong>——一套货源进来，出去是三套准备好、各平台规格数还不一样的素材。<strong>平台方案 + 规格子集 + 素材包往返，就是这段准备工作的全部骨架。</strong></p>
+
+  <footer>
+    <p>需求规格说明书 V2.1（定稿）。三轮讨论的答复已全部落入正文。若某条判断你觉得不对，直接反驳——你的业务判断比我的通用经验准。</p>
+    <a class="cta" href="https://client.teesoft.cn/#/login_1" target="_blank">想了解更多店铺信息 → https://client.teesoft.cn/#/login_1</a>
+  </footer>
+
+</div>
+</body>
+</html>
