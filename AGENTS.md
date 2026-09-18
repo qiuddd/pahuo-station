@@ -28,12 +28,15 @@ cd frontend ; npm run dev               # 前端热更新调试（5173，代理�
 5. 1688 规格图防盗链必须本地落盘走 `/files/`；PC 详情组件取不到，走移动端 SSR detailUrl
 6. 采集一律限速（条间隔 10s），Firecrawl 配额 1000 次/月要珍惜；人机验证保留弹窗等人工接管，不自动关闭
 7. 改已有数据库表结构需写迁移（勿只靠 create_all）
-8. **「基础素材」行为必须完全不变**：新增平台能力只写 `draft_*` 表，不动 Product/ProductSku/ProductImage 记录
-9. **规格永不因某平台不上架而被删除**：平台方案只做 `is_listed` 勾选；删图只删记录、文件进回收站
-10. **素材包文件名净化规则，导出与传回必须同一套**（`sanitize_spec_value()`），否则归位全对不上
-11. **重新采集绝不覆盖 `work_*` 工作数据**：只写 `source_*`；源站已无的规格只记变更、不删本地 SKU
-12. **跨境成本项默认全部关闭**：关闭时不参与计算也不显示；动了成本规则要确认现有利润数字没变
-13. 前端文件是 **CRLF 行尾**：**别用 `sed -i` 改**（会整篇翻成 LF、diff 冒出几千行噪音）
+8. **「基础素材」行为必须完全不变**：平台能力只写 `draft_*` 表，不动 Product/ProductSku/ProductImage 记录
+9. **平台方案 = 底座的整套副本**（v0.2.1 口径）：`draft_skus` 是 `product_skus` 的完整镜像，
+   方案里改价/换图/改规格/删行都只影响本方案；**基础 SKU 池永远是全量事实**，底座新增规格靠「从基础素材同步」补
+10. **抽屉里所有写操作必须走模式路由包装**（`saveSkuRow` / `saveBulkStatus` / `removeSkuRows` /
+    `uploadSkuImage` / `saveInfoField`）；直接调 `patchSku.mutate` 会写到基础素材去
+11. **素材包文件名净化规则，导出与传回必须同一套**（`sanitize_spec_value()`），否则归位全对不上
+12. **重新采集绝不覆盖 `work_*` 工作数据**：只写 `source_*`；源站已无的规格只记变更、不删本地 SKU
+13. **跨境成本项默认全部关闭**：关闭时不参与计算也不显示；动了成本规则要确认现有利润数字没变
+14. 前端文件是 **CRLF 行尾**：**别用 `sed -i` 改**（会整篇翻成 LF、diff 冒出几千行噪音）
 
 ## 环境与版本管理
 
@@ -41,6 +44,7 @@ cd frontend ; npm run dev               # 前端热更新调试（5173，代理�
 - `data/` 整体不进 git（含 `firecrawl_key.txt` 密钥）；`frontend/dist/`、`node_modules/`、`__pycache__/` 不进 git
 - 提交信息用中文一句话；远端为私有仓库（qiuddd），git 推拉走本机代理 `http://127.0.0.1:7897`
 - 对接 1688 / 亚马逊页面结构的改动，先采样核对真实结构（参考 backend 下 diag_/probe_ 脚本），结构不确定先停，不猜参数
+- 界面上「每页条数」按屏幕高度自适应、表格宽度自适应，**不要再写死 13 条**
 - **版本号唯一来源是根目录 `VERSION` 文件**（`backend/app/main.py` 里不再硬写版本号）；
   改版本号 = 改 `VERSION` + `frontend/package.json` + 在 `CHANGELOG.md` 顶部加一条，然后 `git tag -a vX.Y.Z` 并**单独推送标签**
   （`git push origin vX.Y.Z`）。全流程见 [DEVELOPMENT.md](DEVELOPMENT.md) §6

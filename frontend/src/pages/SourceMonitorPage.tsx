@@ -1,8 +1,12 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { App, Checkbox, Modal, Tooltip } from 'antd'
-import { ReloadOutlined, SyncOutlined, WarningOutlined } from '@ant-design/icons'
-import { useSourceChanges, useSourceMonitor, useRefreshStatus } from '../api/hooks'
+import {
+  CaretRightOutlined, ReloadOutlined, SyncOutlined, WarningOutlined,
+} from '@ant-design/icons'
+import { useRefreshStatus, useSourceChanges, useSourceMonitor } from '../api/hooks'
 import { useSourceMutations } from '../api/planHooks'
+import { useQuery } from '@tanstack/react-query'
+import { api, qs } from '../api/client'
 import type { MonitorRow } from '../api/types'
 import { fmtCents } from '../utils/format'
 
@@ -12,29 +16,45 @@ const SEVERITY_TONE: Record<string, string> = {
   important: 'red', notice: 'orange', good: 'green',
 }
 
-function deltaNode(delta: number | null | undefined, unit = '¥') {
+interface SpecRow {
+  sku_id: number
+  internal_sku_code: string
+  spec: string
+  source_price_cents: number | null
+  prev_price_cents: number | null
+  price_delta_cents: number | null
+  stock: number | null
+  stock_status: string
+  out_of_stock: boolean
+  captured_at: string | null
+  listing: string
+}
+
+const LISTING_LABEL: Record<string, string> = {
+  listed: '已上架', unlisted: '未上架', delisted: '下架', paused: '暂停',
+}
+
+function deltaNode(delta: number | null | undefined) {
   if (delta === null || delta === undefined || delta === 0) {
     return <span className="delta-flat">—</span>
   }
   const up = delta > 0
   return (
     <span className={up ? 'delta-up' : 'delta-down'}>
-      {up ? '↑' : '↓'}{unit}{fmtCents(Math.abs(delta))}
+      {up ? '↑' : '↓'}¥{fmtCents(Math.abs(delta))}
     </span>
   )
 }
 
-/** 货源监看（V2.1 §9/F7+F8+F9）：一行一个货源，低频手动刷新、纯展示、不算利润。
- *
- * 守既有红线：只做手动刷新（单个 + 批量），批量走现有 10 秒限速队列，
- * 刷新前提示条数/时长/额度，绝不覆盖 work_* 工作数据。
- */
+/** 货源监看（V2.1 §9/F7/F8/F9）：一行一个货源；**点行展开能看到每条规格**的
+ *  当前价/涨跌/库存/是否断货 —— 断货常常只有某几个规格，只看商品级看不出是哪个。 */
 export default function SourceMonitorPage() {
   const { message, modal } = App.useApp()
   const [library, setLibrary] = useState<'domestic' | 'overseas'>('domestic')
   const [tab, setTab] = useState<Tab>('monitor')
   const [q, setQ] = useState('')
   const [selected, setSelected] = useState<number[]>([])
+  const [expanded, setExpanded] = useState<number | null>(null)
 
   const { data: monitor, isLoading } = useSourceMonitor(library, q || undefined)
   const { data: changes } = useSourceChanges(library)
@@ -43,9 +63,7 @@ export default function SourceMonitorPage() {
 
   const rows = monitor?.items ?? []
   const staleCount = new Set(rows.filter((r) => r.stale).map((r) => r.product_id)).size
-  const deadCount = rows.filter((r) => r.out_of_stock).length
-
-  /** 选中商品的去重 id（一行一个货源，可能同一商品多行） */
+  const deadSpecCount = rows.reduce((n, r) => n + (r.out_of_stock_specs ?? 0), 0)
   const selectedProductIds = Array.from(new Set(
     rows.filter((r) => selected.includes(r.offer_id)).map((r) => r.product_id)))
 
@@ -83,11 +101,12 @@ export default function SourceMonitorPage() {
       <div className="toolbar">
         <div className="seg">
           <button type="button" className={library === 'domestic' ? 'on' : ''}
-            onClick={() => { setLibrary('domestic'); setSelected([]) }}>国内货源</button>
+            onClick={() => { setLibrary('domestic'); setSelected([]); setExpanded(null) }}>国内货源</button>
           <button type="button" className={library === 'overseas' ? 'on' : ''}
-            onClick={() => { setLibrary('overseas'); setSelected([]) }}>海外货源</button>
+            onClick={() => { setLibrary('overseas'); setSelected([]); setExpanded(null) }}>海外货源</button>
         </div>
-        <div className="tabs" style={{ marginLeft: 8 }}>
+        <div className="div" />
+        <div className="tabs" style={{ margin: 0 }}>
           <button type="button" className={tab === 'monitor' ? 'on' : ''} onClick={() => setTab('monitor')}>
             货源监看<span className="cnt">{rows.length}</span>
           </button>
@@ -96,22 +115,22 @@ export default function SourceMonitorPage() {
           </button>
         </div>
         <div className="div" />
-        <input
-          className="field"
-          style={{ width: 200 }}
-          placeholder="搜货号 / 标题"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
+        <label className="search">
+          <input placeholder="搜货号 / 标题" value={q} onChange={(e) => setQ(e.target.value)} />
+        </label>
         <div className="grow" />
         <span className="pill gray no-dot">共 {rows.length} 个货源</span>
+        {deadSpecCount > 0 && (
+          <Tooltip title="这些商品有个别规格已断货 —— 展开对应行看是哪几个规格">
+            <span className="pill red no-dot">断货规格 {deadSpecCount}</span>
+          </Tooltip>
+        )}
         {staleCount > 0 && (
           <Tooltip title={`超过 ${monitor?.stale_days ?? 15} 天没刷新的商品数（设置页可调阈值）`}>
             <span className="pill orange no-dot">陈旧 {staleCount}</span>
           </Tooltip>
         )}
-        {deadCount > 0 && <span className="pill red no-dot">断货 {deadCount}</span>}
-        <button type="button" className="btn sm" onClick={startBatchRefresh}
+        <button type="button" className="btn sm tinted" onClick={startBatchRefresh}
           disabled={selectedProductIds.length === 0 || refresh?.status === 'running'}>
           <SyncOutlined /> 刷新选中（{selectedProductIds.length}）
         </button>
@@ -125,7 +144,6 @@ export default function SourceMonitorPage() {
         )}
       </div>
 
-      {/* ── 刷新进度 ── */}
       {refresh && refresh.status !== 'idle' && (
         <div className="tool-row2">
           <span className={`pill ${refresh.status === 'running' ? 'blue' : 'gray'} no-dot`}>
@@ -156,9 +174,6 @@ export default function SourceMonitorPage() {
                         {r.change_labels.length > 0
                           ? <span style={{ color: 'var(--orange-ink)' }}> · {r.change_labels.join('、')}</span>
                           : <span style={{ color: 'var(--green-ink)' }}> · 无变化</span>}
-                        {r.new_price_cents !== r.old_price_cents && (
-                          <span> · 货源价 ¥{fmtCents(r.old_price_cents)} → ¥{fmtCents(r.new_price_cents)}</span>
-                        )}
                       </div>
                     ))}
                     {refresh.errors.map((e) => (
@@ -178,114 +193,171 @@ export default function SourceMonitorPage() {
 
       {tab === 'monitor' ? (
         <div className="tbl-wrap fill">
-          <table className="tbl" style={{ width: '100%', minWidth: 1120 }}>
+          <table className="tbl" style={{ minWidth: 1240 }}>
+            <colgroup>
+              <col style={{ width: 34 }} /><col style={{ width: 34 }} />
+              <col style={{ width: 96 }} /><col style={{ width: 230 }} />
+              <col style={{ width: 140 }} /><col style={{ width: 96 }} />
+              <col style={{ width: 104 }} /><col style={{ width: 84 }} />
+              <col style={{ width: 100 }} /><col style={{ width: 92 }} />
+              <col style={{ width: 132 }} /><col style={{ width: 128 }} />
+              <col style={{ width: 156 }} /><col />
+            </colgroup>
             <thead>
               <tr>
-                <th className="c" style={{ width: 36 }}>
+                <th className="c" />
+                <th className="c">
                   <Checkbox
                     checked={rows.length > 0 && selected.length === rows.length}
                     indeterminate={selected.length > 0 && selected.length < rows.length}
                     onChange={(e) => setSelected(e.target.checked ? rows.map((r) => r.offer_id) : [])}
                   />
                 </th>
-                <th style={{ width: 96 }}>货号</th>
-                <th style={{ width: 220 }}>商品标题</th>
-                <th style={{ width: 130 }}>上游店铺</th>
-                <th className="r" style={{ width: 92 }}>货源价</th>
-                <th className="r" style={{ width: 104 }}>较上次</th>
-                <th className="r" style={{ width: 88 }}>运费</th>
-                <th className="r" style={{ width: 100 }}>较上次</th>
-                <th className="r" style={{ width: 88 }}>上游库存</th>
-                <th style={{ width: 110 }}>上游状态</th>
-                <th style={{ width: 148 }}>上次采集时间</th>
-                <th className="r" style={{ width: 96 }}>操作</th>
+                <th>货号</th>
+                <th>商品标题</th>
+                <th>上游店铺</th>
+                <th className="r">货源价</th>
+                <th className="r">较上次</th>
+                <th className="r">运费</th>
+                <th className="r">较上次</th>
+                <th className="r">上游库存</th>
+                <th>规格状态</th>
+                <th>上游状态</th>
+                <th>上次采集时间</th>
+                <th className="r">操作</th>
               </tr>
             </thead>
             <tbody>
               {rows.map((r) => (
-                <tr key={r.offer_id} className={r.out_of_stock ? 'sku-dead' : r.stale ? 'ghost' : ''}>
-                  <td className="c">
-                    <Checkbox
-                      checked={selected.includes(r.offer_id)}
-                      onChange={(e) => setSelected(e.target.checked
-                        ? [...selected, r.offer_id] : selected.filter((x) => x !== r.offer_id))}
-                    />
-                  </td>
-                  <td>
-                    <span className="cell-in mono">{r.product_code}</span>
-                    {r.is_primary && <span className="tag" style={{ marginLeft: 4 }}>主</span>}
-                  </td>
-                  <td><span className="line1" title={r.title ?? ''}>{r.title || '—'}</span></td>
-                  <td>
-                    <span className="line1" title={r.supplier_name ?? ''}>
-                      {r.supplier_name ?? '—'}
-                    </span>
-                  </td>
-                  <td className="r">
-                    <span className="price-source">
-                      {r.source_price_cents === null ? '待确认' : `¥${fmtCents(r.source_price_cents)}`}
-                    </span>
-                  </td>
-                  <td className="r">{deltaNode(r.price_delta_cents)}</td>
-                  <td className="r">
-                    {r.shipping_fee_cents === null ? '—' : `¥${fmtCents(r.shipping_fee_cents)}`}
-                  </td>
-                  <td className="r">{deltaNode(r.shipping_delta_cents)}</td>
-                  <td className="r">
-                    {r.out_of_stock
-                      ? <span className="pill red no-dot">断货</span>
-                      : (r.stock === null
-                        ? <span className="mute">—</span>
-                        : <span className="num-cell stock-calm">{r.stock}</span>)}
-                  </td>
-                  <td>
-                    <span className="line1" title={r.upstream_status ?? ''}>
-                      {r.upstream_status ?? '—'}
-                    </span>
-                  </td>
-                  <td style={{ fontSize: 11.5, color: r.stale ? 'var(--orange-ink)' : 'var(--label-3)' }}>
-                    {r.last_captured_at
-                      ? new Date(r.last_captured_at).toLocaleString('zh-CN', {
-                        month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
-                      })
-                      : '还没采集过'}
-                    {r.stale && <span className="tag" style={{ marginLeft: 4 }}>陈旧</span>}
-                  </td>
-                  <td className="r">
-                    <div className="row-act">
+                <Fragment key={r.offer_id}>
+                  <tr
+                    className={[
+                      r.out_of_stock ? 'sku-dead' : '',
+                      r.stale ? 'ghost' : '',
+                      expanded === r.product_id ? 'open' : '',
+                    ].filter(Boolean).join(' ')}
+                  >
+                    <td className="c">
                       <button
                         type="button"
-                        className="txt"
-                        onClick={() => mut.refreshOne.mutate(r.product_id, {
-                          onSuccess: (res) => message.success(
-                            `${r.product_code} 已重新采集${res.change_labels.length
-                              ? `：${res.change_labels.join('、')}` : '（无变化）'}`),
-                          onError: (e) => message.error(e.message),
-                        })}
+                        className="caret-btn"
+                        title={expanded === r.product_id ? '收起规格明细' : '展开看每条规格（哪个规格断货/涨价）'}
+                        onClick={() => setExpanded(expanded === r.product_id ? null : r.product_id)}
+                        style={{ transform: expanded === r.product_id ? 'rotate(90deg)' : undefined }}
                       >
-                        <ReloadOutlined /> 重新采集
+                        <CaretRightOutlined style={{ fontSize: 11 }} />
                       </button>
+                    </td>
+                    <td className="c">
+                      <Checkbox
+                        checked={selected.includes(r.offer_id)}
+                        onChange={(e) => setSelected(e.target.checked
+                          ? [...selected, r.offer_id] : selected.filter((x) => x !== r.offer_id))}
+                      />
+                    </td>
+                    <td>
+                      <span className="cell-in mono">{r.product_code}</span>
+                      {r.is_primary && <span className="tag" style={{ marginLeft: 4 }}>主</span>}
+                    </td>
+                    <td><span className="line1" title={r.title ?? ''}>{r.title || '—'}</span></td>
+                    <td><span className="line1" title={r.supplier_name ?? ''}>{r.supplier_name ?? '—'}</span></td>
+                    <td className="r">
+                      <span className="price-source">
+                        {r.source_price_cents === null ? '待确认' : `¥${fmtCents(r.source_price_cents)}`}
+                      </span>
+                    </td>
+                    <td className="r">{deltaNode(r.price_delta_cents)}</td>
+                    <td className="r">
+                      {r.shipping_fee_cents === null ? '—' : `¥${fmtCents(r.shipping_fee_cents)}`}
+                    </td>
+                    <td className="r">{deltaNode(r.shipping_delta_cents)}</td>
+                    <td className="r">
+                      {r.out_of_stock
+                        ? <span className="pill red no-dot">全断货</span>
+                        : (r.stock === null
+                          ? <span className="mute">—</span>
+                          : <span className="num-cell stock-calm">{r.stock}</span>)}
+                    </td>
+                    <td>
+                      {/* 规格级：不用展开就能看出有没有个别规格断货/涨价 */}
+                      {(r.out_of_stock_specs ?? 0) > 0 && (
+                        <Tooltip title={`断货规格：${(r.out_of_stock_names ?? []).join('、')}`}>
+                          <span className="pill red no-dot" style={{ marginRight: 4 }}>
+                            {r.out_of_stock_specs}/{r.total_specs} 断货
+                          </span>
+                        </Tooltip>
+                      )}
+                      {(r.price_changed_specs ?? 0) > 0 && (
+                        <Tooltip title={`价格变动规格：${(r.changed_names ?? []).join('、')}`}>
+                          <span className="pill orange no-dot">
+                            {r.price_changed_specs} 个变价
+                          </span>
+                        </Tooltip>
+                      )}
+                      {(r.out_of_stock_specs ?? 0) === 0 && (r.price_changed_specs ?? 0) === 0 && (
+                        <span className="mute">{r.total_specs} 个规格正常</span>
+                      )}
+                    </td>
+                    <td><span className="line1" title={r.upstream_status ?? ''}>{r.upstream_status ?? '—'}</span></td>
+                    <td style={{ fontSize: 11.5, color: r.stale ? 'var(--orange-ink)' : 'var(--label-3)' }}>
+                      {r.last_captured_at
+                        ? new Date(r.last_captured_at).toLocaleString('zh-CN', {
+                          month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+                        })
+                        : '还没采集过'}
+                      {r.stale && <span className="tag" style={{ marginLeft: 4 }}>陈旧</span>}
+                    </td>
+                    <td className="r">
+                      <div className="row-act">
+                        <button
+                          type="button"
+                          className="txt"
+                          onClick={() => mut.refreshOne.mutate(r.product_id, {
+                            onSuccess: (res) => message.success(
+                              `${r.product_code} 已重新采集${res.change_labels.length
+                                ? `：${res.change_labels.join('、')}` : '（无变化）'}`),
+                            onError: (e) => message.error(e.message),
+                          })}
+                        >
+                          <ReloadOutlined /> 重新采集
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                  {expanded === r.product_id && (
+                    <tr className="child grp-end">
+                      <td colSpan={14} style={{ padding: 0 }}>
+                        <SpecDetail productId={r.product_id} productCode={r.product_code} />
+                      </td>
+                    </tr>
+                  )}
+                </Fragment>
+              ))}
+              {!isLoading && rows.length === 0 && (
+                <tr>
+                  <td colSpan={14}>
+                    <div className="empty">
+                      <b>这个库还没有货源记录</b>
+                      <div>导入商品后会出现在这里</div>
                     </div>
                   </td>
                 </tr>
-              ))}
-              {!isLoading && rows.length === 0 && (
-                <tr><td colSpan={12}><div className="empty">这个库还没有货源记录</div></td></tr>
               )}
             </tbody>
           </table>
         </div>
       ) : (
         <div className="tbl-wrap fill">
-          <table className="tbl" style={{ width: '100%', minWidth: 900 }}>
+          <table className="tbl" style={{ minWidth: 980 }}>
+            <colgroup>
+              <col style={{ width: 150 }} /><col style={{ width: 88 }} />
+              <col style={{ width: 112 }} /><col style={{ width: 96 }} />
+              <col style={{ width: 240 }} /><col />
+            </colgroup>
             <thead>
               <tr>
-                <th style={{ width: 148 }}>时间</th>
-                <th style={{ width: 88 }}>严重度</th>
-                <th style={{ width: 110 }}>变化</th>
-                <th style={{ width: 96 }}>货号</th>
-                <th style={{ width: 240 }}>商品</th>
-                <th>详情</th>
+                <th>时间</th><th>严重度</th><th>变化</th><th>货号</th>
+                <th>商品</th><th>详情</th>
               </tr>
             </thead>
             <tbody>
@@ -332,13 +404,13 @@ export default function SourceMonitorPage() {
       <div className="pager">
         <span>
           {tab === 'monitor'
-            ? <>刷新是手动的：单个点「重新采集」，多个勾选后点「刷新选中」；批量走每条间隔 10 秒的限速队列</>
-            : <>按时间倒序 · 共 {changes?.items.length ?? 0} 条变更</>}
+            ? '点行首三角展开可看到每条规格的价与库存（断货/变价会排在前面）；刷新是手动的，批量走每条间隔 10 秒的限速队列'
+            : `按时间倒序 · 共 ${changes?.items.length ?? 0} 条变更`}
         </span>
         <span className="grow" />
-        {staleCount > 0 && tab === 'monitor' && (
-          <span style={{ color: 'var(--orange-ink)' }}>
-            <WarningOutlined /> 有 {staleCount} 个商品的数据超过 {monitor?.stale_days ?? 15} 天没刷新
+        {deadSpecCount > 0 && tab === 'monitor' && (
+          <span style={{ color: 'var(--red-ink)' }}>
+            <WarningOutlined /> 有 {deadSpecCount} 个规格已断货
           </span>
         )}
       </div>
@@ -346,4 +418,74 @@ export default function SourceMonitorPage() {
   )
 }
 
-export type { MonitorRow }
+/** 展开行：该商品每条规格的当前价 / 涨跌 / 库存 / 本地上架状态 */
+function SpecDetail({ productId, productCode }: { productId: number; productCode: string }) {
+  const { data, isLoading } = useQuery({
+    queryKey: ['source-specs', productId],
+    queryFn: () => api.get<{
+      specs: SpecRow[]
+      summary: { total_specs: number; out_of_stock_specs: number }
+    }>(`/api/sources/specs/${productId}${qs({})}`),
+  })
+  if (isLoading) {
+    return <div style={{ padding: '10px 18px', color: 'var(--label-3)' }}>加载 {productCode} 的规格…</div>
+  }
+  const specs = data?.specs ?? []
+  if (specs.length === 0) {
+    return <div style={{ padding: '10px 18px', color: 'var(--label-3)' }}>这个商品没有规格数据</div>
+  }
+  return (
+    <table className="tbl auto" style={{ background: 'var(--bg-card-sunk)' }}>
+      <colgroup>
+        <col style={{ width: 108 }} /><col style={{ width: 300 }} />
+        <col style={{ width: 96 }} /><col style={{ width: 96 }} />
+        <col style={{ width: 92 }} /><col style={{ width: 92 }} />
+        <col style={{ width: 96 }} /><col />
+      </colgroup>
+      <thead>
+        <tr>
+          <th style={{ paddingLeft: 18 }}>SKU 编码</th>
+          <th>规格</th>
+          <th className="r">货源价</th>
+          <th className="r">较上次</th>
+          <th className="r">库存</th>
+          <th>状态</th>
+          <th>本地上架</th>
+          <th>上次采集</th>
+        </tr>
+      </thead>
+      <tbody>
+        {specs.map((s) => (
+          <tr key={s.sku_id} className={s.out_of_stock ? 'sku-dead' : ''}>
+            <td style={{ paddingLeft: 18 }}><span className="cell-in mono">{s.internal_sku_code}</span></td>
+            <td><span className="line1" title={s.spec}>{s.spec}</span></td>
+            <td className="r">
+              <span className="price-source">
+                {s.source_price_cents === null ? '待确认' : `¥${fmtCents(s.source_price_cents)}`}
+              </span>
+            </td>
+            <td className="r">{deltaNode(s.price_delta_cents)}</td>
+            <td className="r">
+              {s.stock === null
+                ? <span className="mute">—</span>
+                : <span className="num-cell stock-calm">{s.stock}</span>}
+            </td>
+            <td>
+              {s.out_of_stock
+                ? <span className="pill red no-dot">断货</span>
+                : <span className="pill green no-dot">有货</span>}
+            </td>
+            <td className="mute">{LISTING_LABEL[s.listing] ?? s.listing}</td>
+            <td style={{ fontSize: 11.5, color: 'var(--label-3)' }}>
+              {s.captured_at
+                ? new Date(s.captured_at).toLocaleString('zh-CN', {
+                  month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
+                })
+                : '—'}
+            </td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  )
+}

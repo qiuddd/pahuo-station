@@ -245,6 +245,113 @@ export function useSourceMutations() {
   }
 }
 
+/** 平台方案的规格行写操作 —— 与 usePatchSku/useCreateSku 等基础 SKU 接口**一一对应**，
+ *  这样抽屉里那张 SKU 表格能原样服务两种模式（用户要的「四个一模一样的页面」）。 */
+export function useDraftSkuMutations(productId: number | null, draftId: number | null) {
+  const inv = usePlanInvalidator()
+  const pid = productId ?? 0
+  const did = draftId ?? 0
+  const done = () => inv.plans(pid)
+
+  const patchRow = useMutation({
+    mutationFn: ({ rowId, data }: { rowId: number; data: Record<string, unknown> }) =>
+      api.patch<PlatformDraft>(`/api/drafts/${did}/skus/${rowId}`, data),
+    onSuccess: done,
+  })
+  const createRow = useMutation({
+    mutationFn: (data: Record<string, unknown>) =>
+      api.post<PlatformDraft>(`/api/drafts/${did}/skus`, data),
+    onSuccess: done,
+  })
+  const deleteRow = useMutation({
+    mutationFn: (rowId: number) => api.del<PlatformDraft>(`/api/drafts/${did}/skus/${rowId}`),
+    onSuccess: done,
+  })
+  const bulkDelete = useMutation({
+    mutationFn: (rowIds: number[]) =>
+      api.post<{ updated: number }>(`/api/drafts/${did}/skus/bulk-delete`, { row_ids: rowIds }),
+    onSuccess: done,
+  })
+  const bulkStatus = useMutation({
+    mutationFn: ({ status, rowIds }: { status: string; rowIds: number[] }) =>
+      api.post<{ updated: number }>(`/api/drafts/${did}/skus/bulk-status`, { status, row_ids: rowIds }),
+    onSuccess: done,
+  })
+  const bulkStock = useMutation({
+    mutationFn: (sourceStock: number | null) =>
+      api.post<{ updated: number }>(`/api/drafts/${did}/skus/bulk-stock`, { source_stock: sourceStock }),
+    onSuccess: done,
+  })
+  const statusBySpec = useMutation({
+    mutationFn: ({ dim, value, status }:
+      { dim: string; value: string; status: string }) =>
+      api.post<{ updated: number }>(`/api/drafts/${did}/skus/status-by-spec`, { dim, value, status }),
+    onSuccess: done,
+  })
+  const uploadRowImage = useMutation({
+    mutationFn: ({ rowId, file }: { rowId: number; file: File }) =>
+      api.upload<{ local_sku_image_path: string; url: string }>(
+        `/api/drafts/${did}/skus/${rowId}/image`, file),
+    onSuccess: done,
+  })
+  /** 替换方案里的某张图（主图/详情图） */
+  const replaceImage = useMutation({
+    mutationFn: ({ imageRowId, file }: { imageRowId: number; file: File }) =>
+      api.upload<{ url: string; local_path: string }>(
+        `/api/drafts/${did}/images/${imageRowId}/replace`, file),
+    onSuccess: done,
+  })
+  /** 把某张图从方案图片组移出（只删记录） */
+  const removeImage = useMutation({
+    mutationFn: ({ imageRowId }: { imageRowId: number }) =>
+      api.del<PlatformDraft>(`/api/drafts/${did}/images/${imageRowId}`),
+    onSuccess: done,
+  })
+  /** 替换方案视频 */
+  const replaceVideo = useMutation({
+    mutationFn: (file: File) =>
+      api.upload<{ url: string; local_path: string }>(`/api/drafts/${did}/video`, file),
+    onSuccess: done,
+  })
+  const syncFromBase = useMutation({
+    mutationFn: () => api.post<{ added_skus: number; filled_images: number;
+      total_skus: number }>(`/api/drafts/${did}/sync`),
+    onSuccess: done,
+  })
+
+  return { patchRow, createRow, deleteRow, bulkDelete, bulkStatus, bulkStock,
+    statusBySpec, uploadRowImage, replaceImage, removeImage, replaceVideo, syncFromBase }
+}
+
+/** 商品库外围：选中 N 个商品批量新建某个平台的方案。 */
+export function useBatchCreatePlans() {
+  const inv = usePlanInvalidator()
+  return useMutation({
+    mutationFn: ({ productIds, platform, skipExisting = true }:
+      { productIds: number[]; platform: string; skipExisting?: boolean }) =>
+      api.post<{ created_count: number; skipped_count: number
+        created: { product_code: string }[]
+        skipped: { product_code: string; reason: string }[] }>(
+        '/api/products/plans/batch',
+        { product_ids: productIds, platform, skip_existing: skipExisting }),
+    onSuccess: () => {
+      inv.plans(0)
+      inv.sources()
+    },
+  })
+}
+
+/** 把断货规格在**全部平台方案**里设为不上架。 */
+export function useUnlistOutOfStock(productId: number | null) {
+  const inv = usePlanInvalidator()
+  const pid = productId ?? 0
+  return useMutation({
+    mutationFn: () => api.post<{ updated: number }>(
+      `/api/products/${pid}/plans/unlist-out-of-stock`),
+    onSuccess: () => inv.plans(pid),
+  })
+}
+
 /** 平台定义（字段限制）编辑：可配置、不硬编码。 */
 export function usePatchPlatformTemplate() {
   const inv = usePlanInvalidator()

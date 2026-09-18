@@ -124,23 +124,50 @@ class PlatformDraft(TimestampMixin, Base):
 
 
 class DraftSku(TimestampMixin, Base):
-    """方案级规格上架子集（V2.1 §6 / F2，本版新增核心）。"""
+    """平台方案下的规格行 —— 基础 SKU 行的**完整镜像**。
+
+    设计口径（用户 2026-09-18 明确）：平台方案是一份**可自由编辑的独立副本**：
+    新建方案时把基础素材整套深拷贝过来，之后想怎么改都行（改价、换图、改规格文案、删行），
+    改的是本方案自己的行，基础素材和其他平台完全不受影响。
+    所以这张表与 `product_skus` 字段一一对应，前端才能用**同一套表格**编辑两种模式。
+
+    与基础表的差异只有三处：
+      base_sku_id / base_source_sku_id —— 记来源，供「从基础素材同步新增规格」匹配用
+      platform_sku_code —— 导出上架包时的连续编号
+    行自己的 `manual_sale_status` 表示「这个规格在本平台上架与否」。
+    """
 
     __tablename__ = "draft_skus"
     __table_args__ = (
-        UniqueConstraint("draft_id", "product_sku_id", name="uq_draftsku"),
+        UniqueConstraint("draft_id", "internal_sku_code",
+                         name="uq_draft_sku_code"),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
     draft_id: Mapped[int] = mapped_column(
         ForeignKey("platform_drafts.id", ondelete="CASCADE"), index=True)
-    product_sku_id: Mapped[int] = mapped_column(
-        ForeignKey("product_skus.id", ondelete="CASCADE"), index=True)
-    is_listed: Mapped[bool] = mapped_column(Boolean, default=True)  # 本平台是否上架该规格
-    price_cents: Mapped[Optional[int]] = mapped_column(Integer)    # 空 = 用方案默认价
-    stock: Mapped[Optional[int]] = mapped_column(Integer)          # 空 = 用方案默认库存
-    spec_text_override: Mapped[Optional[str]] = mapped_column(Text)  # 该规格在本平台的完整写法
-    platform_sku_code: Mapped[Optional[str]] = mapped_column(Text)   # 导出时的连续编号
+    # 来源基础 SKU（方案里手工新增的行为空）；base_source_sku_id 用于同步匹配
+    base_sku_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("product_skus.id", ondelete="SET NULL"))
+    base_source_sku_id: Mapped[Optional[str]] = mapped_column(Text, index=True)
+
+    # ↓↓↓ 以下与 product_skus 一一对应 ↓↓↓
+    internal_sku_code: Mapped[str] = mapped_column(Text)
+    source_sku_id: Mapped[Optional[str]] = mapped_column(Text)
+    source_specification_json: Mapped[Optional[str]] = mapped_column(Text)
+    work_specification_json: Mapped[Optional[str]] = mapped_column(Text)
+    source_sku_image_url: Mapped[Optional[str]] = mapped_column(Text)
+    local_sku_image_path: Mapped[Optional[str]] = mapped_column(Text)
+    source_unit_price_cents: Mapped[Optional[int]] = mapped_column(Integer)
+    source_stock: Mapped[Optional[int]] = mapped_column(Integer)
+    manual_sale_status: Mapped[str] = mapped_column(Text, default="unlisted")
+    stock_status: Mapped[Optional[str]] = mapped_column(Text)
+    tier_prices_json: Mapped[Optional[str]] = mapped_column(Text)
+    source_weight: Mapped[Optional[str]] = mapped_column(Text)
+    list_price_cents: Mapped[Optional[int]] = mapped_column(Integer)
+
+    # ↓↓↓ 方案专属 ↓↓↓
+    platform_sku_code: Mapped[Optional[str]] = mapped_column(Text)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     note: Mapped[Optional[str]] = mapped_column(Text)
 

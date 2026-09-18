@@ -1,7 +1,7 @@
 # 爬货小站 — 开发与维护手册（DEVELOPMENT.md）
 
 > 本文件是开发与维护问题的**唯一权威**；使用说明见 [README.md](README.md)，需求唯一标准见根目录 PRD 文档。
-> 文档版本：2026-09-18（**上架前准备工作台 V2.1**：平台方案/规格上架子集/素材包往返/就绪度体检/
+> 文档版本：2026-09-18 晚（**v0.2.1：平台方案改为「底座的整套副本」**——新建移到商品库外围并支持批量、方案与基础素材**共用同一张 SKU 表格**、新增「从基础素材同步」、分页/宽度自适应、货源监看可下钻到规格；v0.2.0（**上架前准备工作台 V2.1**：平台方案/规格上架子集/素材包往返/就绪度体检/
 > 货源监看/跨境成本；新增 9 张表与 4 个 service；补浏览器实机检查脚本与 5 条新踩坑）
 > 上一版：2026-09-18（版本号收敛到根目录 VERSION 单一来源 + CHANGELOG；补打 tag 与回滚流程）
 
@@ -39,6 +39,7 @@ backend/app/
                     imports.py(ImportJob/ImportJobItem/SourceSnapshot)
                     pricing.py(规则定义/商品级覆盖)  base.py
                     platform.py(V2.1 九张新表 + 平台定义 + 状态/类型常量)
+                      draft_skus = product_skus 的**完整镜像**（方案是底座的整套副本）
   api/              路由层：products skus images categories import_jobs settings_api
                     drafts(V2.1 平台方案/规格子集/图片组/就绪度/素材包/上架包)
                     sources(V2.1 货源监看/变更记录/重采/备选货源/供应商)
@@ -46,7 +47,7 @@ backend/app/
                     pricing_service pricing 无关的 settings_service
                     exchange_rate_service(每日抓汇率) backup_service(每日备份)
                     code_service(商品编码 A001…)
-                    draft_service(V2.1 平台方案 CRUD/规格子集/图片组/就绪度评分)
+                    draft_service(V2.1 平台方案 CRUD/**规格行 CRUD**/图片组/就绪度评分/从底座同步)
                     image_asset_service(V2.1 素材包导出与传回归位/命名净化/撤销)
                     source_service(V2.1 货源快照与变更留痕/重采队列/备选货源/供应商)
                     audit_service(V2.1 图片体检/文案合规/同款重复/概览条计数)
@@ -216,26 +217,51 @@ Modal/Drawer/Popconfirm/Tooltip/message）。**新增界面元素时优先照原
   （weight_kg / market / platform），不传则市场/平台按 0 计、重量项不计入并写进 `errors`
 
 ### 2.4 平台方案与素材包流程（V2.1）
-- **建方案**（`draft_service.create_draft`）：从基础素材复制一份 → 文案取自 work_/source_ 标题描述、
-  规格子集默认「本平台全部上架」（`is_listed=True`）、图片组复制「记录」（主图/详情图存 `image_id`
-  指向基础素材 = 共享文件；规格图按规格值登记 `spec_value`）、方案价默认取该 SKU 的 `list_price_cents`
-- **规格子集生效规则**：款式级 `ProductSku.manual_sale_status` 是兜底（全局下架→所有平台都不上）；
-  全局允许时由各平台 `DraftSku.is_listed` 决定。批量勾选走 `bulk_listed_by_rule`
-  （rule = all / spec_value（按颜色或尺码）/ out_of_stock）
-- **就绪度**（`draft_service.compute_ready_score`）：9 项加权合计 100。**列表页、概览条数字、
-  筛选结果必须用同一份计算**（`ready_summary` 只对当前选中平台现算，其他平台用落库的
-  `ready_score`，否则 100 个商品 × 3 个方案会把列表拖慢三倍）
-- **素材包导出**（`image_asset_service.build_asset_package`）：按「序号-类型」目录 + `商品信息.txt`；
-  文件名由 `sanitize_spec_value()` 生成（**导出与传回必须同一套**，见 §4 排查表）
-- **传回归位**（`import_asset_folder`）：主图/详情图按文件名自然排序重建（数量自由增减、少了不提示）；
-  规格图按 `sanitize_spec_value(规格值)` 匹配（缺哪个只警告不阻断）；原图移 `data/trash/assets/{批次}/`；
+
+**核心口径（2026-09-18 用户明确，改这块前务必先读）**：
+基础素材（1688）是**底座**，平台方案是把整套数据**深拷贝**出来的**独立副本**。
+在方案里改价/换图/改规格/删行都只影响本方案；**编辑界面与基础素材完全一致**——
+前端用的是**同一张 SKU 表格、同一套图片页签、同一套工具行**，只是数据源与写接口按模式路由
+（`ProductDetailDrawer` 里的 `editingPlan` / `skus` / `saveSkuRow` / `saveBulkStatus` /
+`removeSkuRows` / `uploadSkuImage` / `saveInfoField` 这几个包装函数就是路由点）。
+
+- **建方案**：商品库勾选商品 → 「新建方案」→ 选平台（支持批量，`POST /api/products/plans/batch`）。
+  `draft_service.create_draft` 调 `copy_skus_to_draft(only_new=False)` + `copy_images_to_draft()`
+  整套深拷贝（规格写法/货源价/库存/定价/规格图/上架状态/图片组/视频全带上）
+- **行的 CRUD**：接口与 `/api/skus` **一一对应**（`PATCH/DELETE /drafts/{id}/skus/{row_id}`、
+  `POST /drafts/{id}/skus`、`bulk-status` / `bulk-stock` / `bulk-delete` / `status-by-spec`），
+  所以前端能共用一套保存逻辑。**删行 = 这个平台不上这个规格**（`delete_draft_sku`），
+  底座 `product_skus` 一行都不会少
+- **从基础素材同步**：`sync_from_base` → `copy_skus_to_draft(only_new=True)` 按
+  `base_source_sku_id` 只补底座新增的规格（方案里改过的行不动），并给方案里缺规格图的行补图
+- **规格文案映射**：`update_draft` 收到 `spec_text` 时调 `_apply_spec_mapping`，
+  把映射落到本方案**每一行**的 `work_specification_json` 上（底座不动）
+- **就绪度**（`compute_ready_score`）：「本平台上架」= 行自己的 `manual_sale_status == 'listed'`。
+  9 项加权合计 100；列表页、概览条数字、筛选结果必须用同一份计算
+  （`ready_summary` 只对当前选中平台现算，其他平台读落库的 `ready_score`，
+  否则 100 个商品 × 3 个方案会把列表拖慢三倍）
+- **素材包**：导出 `/api/products/{id}/asset-package`；文件名由 `sanitize_spec_value()` 生成
+  （**导出与传回必须同一套**，见 §4 排查表）；传回按类型归位（主图/详情图自由增减、
+  规格图按规格值必须对应，缺了只警告不阻断）；原图进 `data/trash/assets/{批次}/`，
   批次快照存 `asset_import_batches.snapshot_json` 支撑「撤销本次导入」
-- 传回目标可为「基础素材」或「某个平台方案」：**传回到方案时，基础素材与其他平台完全不动**
+- **上架包**（`build_listing_package`）：只含本平台上架的规格，并**重新连续编号**
+  （A0001-001、A0001-002…），括号里保留原编码追溯
+
+### 2.4.1 两条界面适配（v0.2.1）
+- **每页条数按屏幕高度自适应**：`ProductLibrary` 的 `pageSizeForHeight()`
+  （父行 56px、表头与工具栏预留，窗口 resize 时重算并回到第 1 页）
+- **表格宽度自适应**：容器更宽时把富余宽度补给「商品标题」列（`extraForTitle`），
+  而不是让右侧留白
 
 ### 2.5 货源监看与重新采集流程（V2.1）
 - `apply_scrape_to_product`：**只写 `source_*` 字段，绝不覆盖 `work_*`**；SKU 按 `source_sku_id` 匹配，
   已存在的只更新 source 价/库存；新出现的补建 SKU；**本地有而源站已无的保留不删**（可能已人工整理）
-- 每次刷新写一条 `SourcePriceHistory` 快照，并 `diff_and_log` 比对上一次生成 `SourceChangeLog`
+- 每次刷新写 `SourcePriceHistory` 快照：**商品级一条 + 每条规格一条**（带 `sku_id`）。
+  规格级留痕是「货源监看能定位到哪个规格断货/涨价」的数据基础（`spec_rows`）；
+  别只写商品级，否则下钻不出规格明细
+- **断货判断按底座**：方案行的库存是副本快照，断货是源站事实，
+  所以 `out_of_stock_row_ids` / `unlist_out_of_stock_all_drafts` 都按 `ProductSku.source_stock == 0` 判断
+- 并 `diff_and_log` 比对上一次生成 `SourceChangeLog`
   （price_up/price_down/shipping_change/out_of_stock/restocked/delisted/relisted + spec_added/spec_removed）
 - 批量刷新走 `RefreshRunner`（内存单例）：**串行 + 每条间隔 10 秒**，进度由前端轮询
   `/api/sources/refresh/status`；不做定时任务、不弹窗推送
@@ -316,7 +342,12 @@ cd backend ; python ui_check_v21.py
 | **概览条的数字和「点进去筛选出的条数」对不上** | 概览条、就绪度列、筛选结果必须共用 `ready_summary()` 的同一份计算结果。曾经列表用现算、概览条读落库缓存，出现「概览说 3 个未就绪、点进去只有 1 个」。`tests/test_sources_v21.py::test_overview_not_ready_matches_list_filter` 专门守这条 |
 | **打开商品库明显变慢** | 就绪度要按 SKU 算建议价（二分搜索），很贵。`ready_summary()` 现在只对**当前选中平台**现算，其他平台读落库的 `ready_score`——别改回「每个方案都现算」，100 个商品 × 3 个方案会慢三倍。量法：`GET /api/products?library=domestic&page_size=13&platform=xiaohongshu` 的耗时（正常 < 1.5s） |
 | **改完某个前端文件，git diff 把整篇都标成改动** | 行尾被改写了（仓库里前端文件是 CRLF）。**不要用 `sed -i` 改这些文件**（会把 CRLF 翻成 LF，diff 冒出几千行噪音，2026-09-18 踩过）。已经改坏了就二进制模式补回来：`raw.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')`。核对办法：比对 `git show HEAD:<文件>` 与当前文件的 CRLF 行数 |
-| 浏览器实机检查脚本点不动按钮 / 断言拿到别的元素 | 三条固定坑：①antd 按钮用 Playwright `locator.click()` 常 actionability 超时 → 用页面内 `element.click()`；②**同名 class 在外围表格和抽屉里都有**（`.tbl tbody tr` 会同时命中抽屉里的表和背后商品库的表）→ 涉及抽屉的断言必须 scope 到 `.ant-drawer-open`；③规格表第 1 列是「批量选择」框、「本平台上架」在第 9 列 → 想改上架状态就点行尾的「上架/不上架」按钮最稳。`ui_check_v21.py` 里这些都已按此写好，加检查项时照抄 |
+| **方案里改的东西「跑到」基础素材上了** | 抽屉里所有写操作都必须走模式路由包装（`saveSkuRow` / `saveBulkStatus` / `removeSkuRows` / `uploadSkuImage` / `saveInfoField`）。直接调 `patchSku.mutate` 就会写到基础素材去。改抽屉时**不要绕过这几个包装**；`tests/test_platform_v21.py` 有「改方案不影响底座」「删方案行不减少底座 SKU」两条红线测试守着 |
+| **新建方案后方案里的规格全是「未上架」** | 这是**对的**——方案是底座的忠实副本，底座 SKU 默认状态就是 `unlisted`。方案里点「全部上架」一次即可（不必逐个点）。不要为了「看起来更好」而在建方案时擅自改状态 |
+| **改了 `draft_skus` 结构后启动报字段错 / 方案里没规格行** | `draft_skus` 在 2026-09-18 从「勾选层」重建过（`migrations.py::_draft_skus_is_old_shape`）。旧勾选层无法映射到新结构，迁移会 DROP 重建；`platform_drafts` 保留，到方案里点「从基础素材同步」即可补回全部规格行 |
+| 浏览器实机检查脚本点不动按钮 / 断言拿到别的元素 | 三条固定坑：①antd 按钮用 Playwright `locator.click()` 常 actionability 超时 → 用页面内 `element.click()`；②**同名 class 在外围表格和抽屉里都有**（`.tbl tbody tr` 会同时命中抽屉里的表和背后商品库的表）→ 涉及抽屉的断言必须 scope 到 `.ant-drawer-open`；③规格表第 1 列是「批量选择」框 → 想改某行的上架状态就点行尾的「上架/不上架」按钮最稳；
+④**「全部上架」/删除这类操作包了 antd Popconfirm，点第一下只是弹出确认框**，必须再点一次「确定」
+（antd 把两字按钮渲染成「确 定」，中间有空格，文本比对要先去空格）。`ui_check_v21.py` 里这些都已按此写好，加检查项时照抄 |
 | 数据库损坏 / 误删 | 设置页备份列表点「还原」即可恢复到该时点（还原前自动做 pre-restore 安全备份）；也可从备份目录手动取 zip；删除的商品在 `data/trash/` |
 | 还原报「文件被占用」 | Windows 下还原需要替换 app.db，正在采集/导出时句柄未释放会失败（服务端已自动回滚，数据不变）。等采集结束再还原。还原前服务端会 `engine.dispose()` 释放连接池（backup_service.`_dispose_engine`） |
 | 点「选择…」没弹文件夹窗口 | 目录选择走 tkinter 原生对话框（`system_dialogs.pick_folder`，在线程池线程里建临时 Tk root 置顶弹出）。窗口已开时再点返回 409（同一时刻只允许一个）；报 500 检查 Python 是否带 tkinter |
@@ -334,8 +365,8 @@ cd backend ; python ui_check_v21.py
 2. 前端有改动时：`cd frontend && npm run build` —— 构建成功（顺带做 TS 类型检查）
 3. **界面有改动时**：起后端后跑 `cd backend && python ui_check_v21.py` —— 浏览器实机检查全绿
    （前端没有单测，这一步就是前端的回归；它覆盖概览条/就绪度/平台切换/规格子集/素材包/货源/设置页）
-4. 触及主流程/界面：按 README §8 手工回归要点过一遍（**V2.1 重点**：改某平台文案或图后，
-   切回「基础素材」确认没被改到；取消勾选规格后基础 SKU 池数量不变；素材包传回后能撤销）
+4. 触及主流程/界面：按 README §8 手工回归要点过一遍（**v0.2.1 重点**：在方案里改价/删行后，
+   切回「基础素材」确认一行都没变；方案里「全部上架」只影响本平台；素材包传回后能撤销）
 5. 触及采集：触发一次真实导入回归（注意配额）；触及重采：先拿 1 个商品试单个「重新采集」
 6. 触及 `pricing/engine.py`：必须确认现有商品利润数字没变（`tests/test_pricing_v21.py` 里有基准回归）
 7. `git add -A && git commit`（中文一句话）；可用版本打 tag（见 §6）

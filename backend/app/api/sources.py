@@ -29,6 +29,17 @@ def monitor(library: Optional[str] = None, q: Optional[str] = None,
     return ss.monitor_rows(db, library=library, product_ids=ids, q=q)
 
 
+@router.get("/sources/specs/{product_id}")
+def source_specs(product_id: int, db: Session = Depends(get_db)):
+    """下钻：这个商品**每条规格**的当前价/涨跌/库存/是否断货。
+
+    断货常常只有某几个规格，只看商品级看不出是哪个——货源监看展开行用这个。
+    """
+    _get_product(db, product_id)
+    return {"product_id": product_id, "specs": ss.spec_rows(db, product_id),
+            "summary": ss.product_spec_summary(db, product_id)}
+
+
 # ---------- F8 变更记录 ----------
 
 @router.get("/sources/changes")

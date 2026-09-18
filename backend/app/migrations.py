@@ -29,6 +29,21 @@ MIGRATIONS: list[tuple[str, str, str]] = [
 ]
 
 
+def _draft_skus_is_old_shape(conn) -> bool:
+    """draft_skus 是否还是 v0.2.0 早期的「勾选层」结构（有 product_sku_id 列）。
+
+    2026-09-18 口径变更：平台方案的行改成「基础 SKU 行的完整镜像」
+    （可自由改价/换图/删行）。旧的勾选层没有 internal_sku_code 等必要字段、
+    数据也无法映射到新结构，只能重建；重建后到方案里点「从基础素材同步」即可补回全部行。
+    """
+    try:
+        cols = [c[1] for c in conn.execute(
+            text("PRAGMA table_info(draft_skus)")).fetchall()]
+    except Exception:  # noqa: BLE001 — 表还不存在
+        return False
+    return "product_sku_id" in cols and "internal_sku_code" not in cols
+
+
 def _needs_rebuild(conn, table: str, unique_col: str) -> bool:
     """检测表是否仍是旧结构（unique_col 单列全局唯一索引存在）。"""
     indexes = conn.execute(text(f"PRAGMA index_list({table})")).fetchall()
@@ -91,7 +106,8 @@ def run_migrations() -> None:
     with engine.connect().execution_options(isolation_level="AUTOCOMMIT") as conn:
         rebuild = _needs_products_rebuild(conn) or _needs_skus_rebuild(conn)
         dangling = _dangling_fk_tables(conn)
-        if rebuild or dangling:
+        old_draft_skus = _draft_skus_is_old_shape(conn)
+        if rebuild or dangling or old_draft_skus:
             conn.execute(text("PRAGMA foreign_keys=OFF"))
         for table, column, ddl in MIGRATIONS:
             cols = conn.execute(text(f"PRAGMA table_info({table})")).fetchall()
@@ -103,9 +119,21 @@ def run_migrations() -> None:
             _rebuild_table(conn, "products")
         if _needs_skus_rebuild(conn):
             _rebuild_table(conn, "product_skus")
+        if old_draft_skus:
+            # 旧勾选层的行无法映射到新结构（新结构要求编码/规格/价格等必填），
+            # 直接重建；方案本身（platform_drafts）保留，到方案里点「从基础素材同步」补回行
+            conn.execute(text("DROP TABLE draft_skus"))
+            logger.warning("迁移：draft_skus 结构升级（勾选层 → 完整镜像），"
+                           "旧勾选数据已重建，请在平台方案里点「从基础素材同步」补回规格行")
         # 修复指向 products_old 的悬空外键（重建子表，数据保留）
         for t in dangling:
             _rebuild_table(conn, t)
             logger.info("迁移：%s 外键已修复（products_old → products）", t)
-        if rebuild or dangling:
+        if rebuild or dangling or old_draft_skus:
             conn.execute(text("PRAGMA foreign_keys=ON"))
+        if old_draft_skus:
+            from app.db import Base
+            import app.models  # noqa: F401  确保全部模型注册进 metadata
+            from sqlalchemy.schema import CreateTable
+            ddl = str(CreateTable(Base.metadata.tables["draft_skus"]).compile(bind=engine))
+            conn.execute(text(ddl))

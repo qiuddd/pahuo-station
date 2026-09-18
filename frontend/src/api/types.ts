@@ -416,6 +416,12 @@ export interface MonitorRow {
   last_captured_at: string | null
   stale: boolean
   out_of_stock: boolean
+  /** 规格级汇总：不用展开就能看出有没有个别规格断货/变价 */
+  total_specs?: number
+  out_of_stock_specs?: number
+  out_of_stock_names?: string[]
+  price_changed_specs?: number
+  changed_names?: string[]
 }
 
 export interface MonitorResponse {

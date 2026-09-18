@@ -104,10 +104,15 @@ def platform_dir(product: Product, draft: PlatformDraft) -> Path:
     return product_dir(product) / "platform" / draft.platform
 
 
-def _spec_value_of_sku(sku: ProductSku) -> str:
-    spec = parse_spec(sku.work_specification_json) or parse_spec(
-        sku.source_specification_json)
+def _spec_value_of(row) -> str:
+    """规格行的第一个规格值（基础 SKU 行与方案行通用）。"""
+    spec = parse_spec(row.work_specification_json) or parse_spec(
+        row.source_specification_json)
     return (spec[0].get("value") if spec else "") or ""
+
+
+def _spec_value_of_sku(sku: ProductSku) -> str:
+    return _spec_value_of(sku)
 
 
 def _rel(path: Path) -> str:
@@ -815,32 +820,32 @@ def build_listing_package(db: Session, draft: PlatformDraft
                           ) -> tuple[io.BytesIO, str]:
     """导出某平台方案的完整发布素材：文案 + 已上架规格的图 + 定价，SKU 重新连续编号。
 
-    只包含「已勾选」的规格，并按顺序重新编号（A0001-001、A0001-002…），
-    避免出现 001、003、007 这种断号；内部仍保留原 SKU 编码做追溯。
+    只包含本平台上架的规格（= 行自己的上架状态为 listed），
+    并按顺序重新编号（A0001-001、A0001-002…），避免出现 001、003、007 这种断号；
+    括号里保留原 SKU 编码做追溯。
     """
     product = db.get(Product, draft.product_id)
     if product is None:
         raise ValueError("商品不存在")
     base_images = {i.id: i for i in product.images}
-    rows = {r.product_sku_id: r for r in draft.skus}
-    listed = [s for s in sorted(product.skus, key=lambda x: x.id)
-              if rows.get(s.id) and rows[s.id].is_listed]
+    listed = [r for r in sorted(draft.skus, key=lambda x: (x.sort_order, x.id))
+              if (r.manual_sale_status or "unlisted") == "listed"]
 
     # 重新连续编号（F14）
     code_map: list[dict] = []
-    for idx, sku in enumerate(listed, start=1):
-        row = rows[sku.id]
+    for idx, row in enumerate(listed, start=1):
         row.platform_sku_code = f"{product.product_code}-{idx:03d}"
         code_map.append({"platform_code": row.platform_sku_code,
-                         "internal_code": sku.internal_sku_code,
+                         "internal_code": row.internal_sku_code,
                          "spec": " / ".join(
                              f"{i['name']}：{i['value']}"
-                             for i in localized_spec(sku, draft)) or "—",
-                         "price_cents": (row.price_cents
-                                         if row.price_cents is not None
+                             for i in localized_spec(row, draft)) or "—",
+                         "price_cents": (row.list_price_cents
+                                         if row.list_price_cents is not None
                                          else draft.default_price_cents),
-                         "stock": (row.stock if row.stock is not None
-                                   else draft.default_stock)})
+                         "stock": (row.source_stock if row.source_stock is not None
+                                   else draft.default_stock),
+                         "spec_value": _spec_value_of(row)})
     db.commit()
 
     from app.models import PlatformTemplate
@@ -874,16 +879,15 @@ def build_listing_package(db: Session, draft: PlatformDraft
         zf.writestr(f"{root}/上架信息.txt", "\n".join(lines) + "\n")
 
         # 已上架规格的规格图（沿用方案自己的选图规则：专属图优先）
-        for idx, sku in enumerate(listed, start=1):
-            row = rows[sku.id]
-            local = draft_image_for_sku(draft, sku, base_images)
+        for row in listed:
+            local = draft_image_for_sku(draft, row, base_images)
             if not local:
                 continue
             path = DATA_DIR / local
             if path.is_file():
                 zf.write(path, arcname=(f"{root}/规格图/"
                                         f"{row.platform_sku_code}-"
-                                        f"{sanitize_spec_value(_spec_value_of_sku(sku))}"
+                                        f"{sanitize_spec_value(_spec_value_of(row))}"
                                         f"{path.suffix or '.jpg'}"))
         # 方案图片组里的主图与详情图（按方案自己的顺序）
         counters = {"main": 0, "detail": 0}

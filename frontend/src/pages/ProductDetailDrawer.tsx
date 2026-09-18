@@ -19,13 +19,12 @@ import EditableText from '../components/EditableText'
 import RuleOverrides from '../components/RuleOverrides'
 import { StockTag } from '../components/StatusTag'
 import PlanBar from '../components/PlanBar'
-import PlanCopyPane from '../components/PlanCopyPane'
-import PlanSkuPane from '../components/PlanSkuPane'
-import PlanImagePane from '../components/PlanImagePane'
 import AssetPackagePane from '../components/AssetPackagePane'
 import AuditPane from '../components/AuditPane'
 import OffersPane from '../components/OffersPane'
 import { fmtMargin, marginColor, marginTone } from '../utils/format'
+import { useDraftSkuMutations, usePlanMutations, useUnlistOutOfStock } from '../api/planHooks'
+import PlanExtrasCard from '../components/PlanExtrasCard'
 import { useCurrency } from '../utils/currency'
 
 interface Props {
@@ -78,7 +77,7 @@ const SKU_LEFT_CODE = SKU_W.sel
 
 export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const { message } = App.useApp()
-  const { fmt, currency, rate, symbol } = useCurrency()
+  const { fmt, currency, rate, symbol, setCurrency } = useCurrency()
   const { data: p, isLoading } = useProduct(productId)
   const patchSku = usePatchSku()
   const createSku = useCreateSku()
@@ -120,6 +119,106 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     if (planMode && plans && !activeDraft && !plansFetching) setPlatform('base')
   }, [planMode, plans, activeDraft, plansFetching])
 
+  // ===== 两种模式共用同一张 SKU 表格（用户口径：平台方案就是底座的整套副本）=====
+  const editingPlan = activeDraft !== null
+  /** 基本信息页签的可编辑文案：两种模式共用一套界面，按模式写不同的表 */
+  const saveInfoField = (field: 'title' | 'description' | 'note', value: string) => {
+    const key = field === 'title' ? 'title' : field === 'description' ? 'description' : 'note'
+    if (editingPlan) {
+      return planMut.patch.mutate(
+        { draftId: activeDraft!.id, data: { [key]: value } },
+        {
+          onSuccess: () => message.success(
+            field === 'title' ? '方案标题已更新' : field === 'description' ? '方案描述已更新' : '方案备注已更新'),
+          onError: (e: Error) => message.error(e.message),
+        })
+    }
+    const pKey = field === 'title' ? 'work_title' : field === 'description' ? 'work_description' : 'notes'
+    return patchProduct.mutate(
+      { id: productId!, data: { [pKey]: value } },
+      { onSuccess: () => message.success('已更新'), onError: (e) => message.error(e.message) })
+  }
+  const planSkuMut = useDraftSkuMutations(productId, activeDraft?.id ?? null)
+  const planMut = usePlanMutations(productId)
+  const unlistOutOfStock = useUnlistOutOfStock(productId)
+  /** 当前编辑的规格行：基础素材看商品的，平台方案看方案自己的行（都是同一个形状） */
+  const skus: Sku[] = editingPlan ? activeDraft.skus : (p?.skus ?? [])
+  /** 保存一行：按模式路由到「基础 SKU 接口」或「方案行接口」，入参口径完全一致 */
+  const saveSkuRow = (
+    skuId: number, data: Record<string, unknown>,
+    opts?: { onSuccess?: () => void; onError?: (e: Error) => void },
+  ) => {
+    if (editingPlan) {
+      planSkuMut.patchRow.mutate({ rowId: skuId, data }, opts)
+    } else {
+      patchSku.mutate({ id: skuId, productId: productId!, data }, opts)
+    }
+  }
+  /** 批量设上下架（全部或选中） */
+  const saveBulkStatus = (status: 'listed' | 'unlisted', skuIds?: number[]) => {
+    if (editingPlan) {
+      return planSkuMut.bulkStatus.mutate(
+        { status, rowIds: skuIds ?? [] },
+        {
+          onSuccess: (r: { updated: number }) => {
+            message.success(`${status === 'listed' ? '已上架' : '已下架'} ${r.updated} 个规格`)
+            if (skuIds) setSelectedSkuIds([])
+          },
+          onError: (e: Error) => message.error(e.message),
+        })
+    }
+    return bulkStatus.mutate({ productId: productId!, status, skuIds }, {
+      onSuccess: (r) => {
+        message.success(`${status === 'listed' ? '已上架' : '已下架'} ${r.updated} 个款式`)
+        if (skuIds) setSelectedSkuIds([])
+      },
+      onError: (e) => message.error(e.message),
+    })
+  }
+  /** 一键同步库存 */
+  const saveBulkStock = (value: number | null) => {
+    if (editingPlan) {
+      return planSkuMut.bulkStock.mutate(value, {
+        onSuccess: (r: { updated: number }) => message.success(`已把 ${r.updated} 个规格的库存同步为 ${value ?? '未知'}`),
+        onError: (e: Error) => message.error(e.message),
+      })
+    }
+    return bulkStock.mutate({ productId: productId!, source_stock: value }, {
+      onSuccess: () => message.success('已同步全部款式库存'),
+      onError: (e) => message.error(e.message),
+    })
+  }
+  /** 删行：方案里删 = 这个平台不上这个规格（底座不动）；基础素材里删 = 真删 */
+  const removeSkuRows = (ids: number[]) => {
+    if (editingPlan) {
+      return planSkuMut.bulkDelete.mutate(ids, {
+        onSuccess: () => { message.success(`已从本方案移除 ${ids.length} 个规格`); setSelectedSkuIds([]) },
+        onError: (e: Error) => message.error(e.message),
+      })
+    }
+    return bulkDeleteSkus.mutate({ productId: productId!, skuIds: ids }, {
+      onSuccess: () => { message.success(`已删除 ${ids.length} 个款式`); setSelectedSkuIds([]) },
+      onError: (e) => message.error(e.message),
+    })
+  }
+  /** 规格图上传/替换（方案里落到 platform/{平台}/，只影响本方案） */
+  const uploadSkuImage = (skuId: number, file: File,
+                          opts?: { onSuccess?: () => void; onError?: (e: Error) => void }) => {
+    if (editingPlan) {
+      return planSkuMut.uploadRowImage.mutate({ rowId: skuId, file }, opts)
+    }
+    return uploadSkuImg.mutate({ skuId, file }, opts)
+  }
+
+  // 切到某个方案时，金额按该方案的币种显示（存储仍是 CNY 分）
+  useEffect(() => {
+    const cur = activeDraft?.currency
+    if (cur && (cur === 'CNY' || cur === 'AUD' || cur === 'USD') && cur !== currency) {
+      setCurrency(cur)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeDraft?.id, activeDraft?.currency])
+
   const [tab, setTab] = useState<
     'info' | 'skus' | 'images' | 'assets' | 'audit' | 'offers' | 'rules'>('info')
   const tabsRef = useRef<HTMLDivElement>(null)
@@ -143,17 +242,10 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
 
   /** 一键上架/下架：scope 传 ids=勾选或整组的款式，不传=全部；label 用于成功提示 */
   const bulkSetStatus = (status: 'listed' | 'unlisted', skuIds?: number[], label?: string) => {
-    bulkStatus.mutate(
-      { productId: productId!, status, skuIds },
-      {
-        onSuccess: (r) => {
-          const action = status === 'listed' ? '已上架' : '已下架'
-          message.success(label ? `${action}「${label}」整组 ${r.updated} 款` : `${action} ${r.updated} 个款式`)
-          if (skuIds) setSelectedSkuIds([])
-        },
-        onError: (e) => message.error(e.message),
-      },
-    )
+    saveBulkStatus(status, skuIds)
+    if (label) {
+      message.success(`${status === 'listed' ? '已上架' : '已下架'}「${label}」整组`)
+    }
   }
 
   // ===== 矩阵型 SKU（颜色×尺寸 这类组合规格）的分组显示 =====
@@ -161,7 +253,6 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const [groupedView, setGroupedView] = useState(true)
 
   const skuGroups = useMemo<SkuGroup[] | null>(() => {
-    const skus = p?.skus ?? []
     // 仅当全部 SKU 恰好两个规格字段、第一维度有多个取值且存在多行组时才按矩阵分组；
     // 单维度商品（每个规格独立，如 34 个花色各一行）自动走原平铺表格
     if (skus.length < 3 || !skus.every((s) => specOf(s).length === 2)) return null
@@ -180,7 +271,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     }
     if (groups.length < 2 || !groups.some((g) => g.skus.length >= 2)) return null
     return groups
-  }, [p])
+  }, [skus])
 
   const matrixMode = !!(skuGroups && groupedView)
 
@@ -199,20 +290,16 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
 
   // 矩阵模式按「组连续」排列行；选中颜色时只显示该组
   const displaySkus = useMemo(() => {
-    const skus = p?.skus ?? []
     if (!matrixMode || !skuGroups) return skus
     if (matrixFilter == null) return skuGroups.flatMap((g) => g.skus)
     return skuGroups.find((g) => g.key === matrixFilter)?.skus ?? skus
-  }, [p, matrixMode, skuGroups, matrixFilter])
+  }, [skus, matrixMode, skuGroups, matrixFilter])
 
   /** 矩阵模式下整组编辑第一维度（颜色），应用到组内全部 SKU */
   const saveGroupSpec = (g: SkuGroup, patch: { name?: string; value?: string }) => {
     g.skus.forEach((s) => {
       const next = specOf(s).map((it, i) => (i === 0 ? { ...it, ...patch } : { ...it }))
-      patchSku.mutate(
-        { id: s.id, productId: productId!, data: { work_specification: next } },
-        { onError: (e) => message.error(e.message) },
-      )
+      saveSkuRow(s.id, { work_specification: next }, { onError: (e) => message.error(e.message) })
     })
     message.success(`已更新「${g.name}」整组规格`)
   }
@@ -220,16 +307,13 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   /** 矩阵模式下编辑第二维度（尺寸/规格值），仅影响当前行 */
   const saveDim2Spec = (s: Sku, patch: { name?: string; value?: string }) => {
     const next = specOf(s).map((it, i) => (i === 1 ? { ...it, ...patch } : { ...it }))
-    patchSku.mutate(
-      { id: s.id, productId: productId!, data: { work_specification: next } },
-      { onSuccess: () => message.success('规格已更新'), onError: (e) => message.error(e.message) },
-    )
+    saveSkuRow(s.id, { work_specification: next }, { onSuccess: () => message.success('规格已更新'), onError: (e) => message.error(e.message) })
   }
 
   // 成本明细列（列级展开）：取首个 SKU 的成本项顺序
   const costItems = useMemo(() => (
-    (p?.skus ?? []).find((s) => s.pricing.cost_items?.length)?.pricing.cost_items ?? []
-  ), [p])
+    skus.find((s) => s.pricing.cost_items?.length)?.pricing.cost_items ?? []
+  ), [skus])
 
   // 建议价成本加成率滑块（null=使用全局默认加成率）
   const defaultMarginPct = settings ? settings.target_margin_bps / 100 : 30
@@ -257,7 +341,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   useEffect(() => {
     const btn = tabsRef.current?.querySelector<HTMLButtonElement>('button.on')
     if (btn) setInk({ left: btn.offsetLeft + 6, width: btn.offsetWidth - 12 })
-  }, [tab, productId, platform, p?.skus.length, activeDraft?.listed_count])
+  }, [tab, productId, platform, skus.length, activeDraft?.listed_count])
   useEffect(() => {
     const onResize = () => {
       const btn = tabsRef.current?.querySelector<HTMLButtonElement>('button.on')
@@ -268,7 +352,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   }, [])
 
   const fetchSuggest = (marginPct: number) => {
-    const prices = [...new Set((p?.skus ?? [])
+    const prices = [...new Set(skus
       .map((s) => s.source_unit_price_cents)
       .filter((x): x is number => x != null))]
     if (!prices.length) return
@@ -302,7 +386,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
 
   /** 一键采纳：全部 SKU 应用各自建议价；无建议价的 SKU 沿用首个可用建议价 */
   const adoptAllSuggested = () => {
-    const entries = (p?.skus ?? [])
+    const entries = skus
       .map((s) => ({ s, v: rowSuggest(s) }))
       .filter((t) => t.v !== undefined) as { s: Sku; v: number | null }[]
     if (!entries.length) return
@@ -313,10 +397,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     }
     entries.forEach(({ s, v }) => {
       const target = v ?? firstPrice
-      patchSku.mutate(
-        { id: s.id, productId: productId!, data: { list_price_cents: target } },
-        { onError: (e) => message.error(e.message) },
-      )
+      saveSkuRow(s.id, { list_price_cents: target }, { onError: (e) => message.error(e.message) })
     })
     message.success(`已对 ${entries.length} 个 SKU 采纳建议价`)
   }
@@ -329,38 +410,39 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       .join(' / ')
     const toCents = (v: number | null) =>
       v != null ? Math.round(currency === 'CNY' ? v * 100 : (v / rate) * 100) : null
-    createSku.mutate(
-      {
-        productId: productId!,
-        data: {
-          spec: specText,
-          list_price_cents: toCents(newPrice),
-          source_stock: newStock,
-          source_unit_price_cents: toCents(newSourcePrice),
-        },
-      },
-      {
-        onSuccess: (created) => {
-          // 有规格图则创建后立即上传替换
-          const newSku = created.skus?.[created.skus.length - 1]
-          if (newSpecImage && newSku) {
-            uploadSkuImg.mutate(
-              { skuId: newSku.id, file: newSpecImage },
-              { onSuccess: () => message.success('已新增 SKU（含规格图）') },
-            )
-          } else {
-            message.success('已新增 SKU')
-          }
-          setAddSkuOpen(false)
-          setNewSpecFields([{ name: '颜色', value: '' }])
-          setNewStock(null)
-          setNewSourcePrice(null)
-          setNewPrice(null)
-          setNewSpecImage(null)
-        },
+    const payload = {
+      spec: specText,
+      list_price_cents: toCents(newPrice),
+      source_stock: newStock,
+      source_unit_price_cents: toCents(newSourcePrice),
+    }
+    const onCreated = (createdSkus: Sku[]) => {
+      // 有规格图则创建后立即上传替换
+      const newSku = createdSkus?.[createdSkus.length - 1]
+      if (newSpecImage && newSku) {
+        uploadSkuImage(newSku.id, newSpecImage,
+          { onSuccess: () => message.success(editingPlan ? '已在本方案新增规格（含规格图）' : '已新增 SKU（含规格图）') })
+      } else {
+        message.success(editingPlan ? '已在本方案新增规格' : '已新增 SKU')
+      }
+      setAddSkuOpen(false)
+      setNewSpecFields([{ name: '颜色', value: '' }])
+      setNewStock(null)
+      setNewSourcePrice(null)
+      setNewPrice(null)
+      setNewSpecImage(null)
+    }
+    if (editingPlan) {
+      planSkuMut.createRow.mutate(payload, {
+        onSuccess: () => { planSkuMut.syncFromBase.reset(); onCreated(skus) },
         onError: (e) => message.error(e.message),
-      },
-    )
+      })
+    } else {
+      createSku.mutate({ productId: productId!, data: payload }, {
+        onSuccess: (created) => onCreated(created.skus ?? []),
+        onError: (e) => message.error(e.message),
+      })
+    }
   }
 
   // ---------- SKU 表列定义 ----------
@@ -403,13 +485,10 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
           <Switch
             size="small"
             checked={s.manual_sale_status === 'listed'}
-            onChange={(checked) => patchSku.mutate(
-              { id: s.id, productId: productId!, data: { manual_sale_status: checked ? 'listed' : 'unlisted' } },
-              {
+            onChange={(checked) => saveSkuRow(s.id, { manual_sale_status: checked ? 'listed' : 'unlisted' }, {
                 onSuccess: () => message.success(checked ? `已上架 ${s.internal_sku_code}` : `已下架 ${s.internal_sku_code}`),
-                onError: (e) => message.error(e.message),
-              },
-            )}
+                onError: (e: Error) => message.error(e.message),
+              })}
           />
         </Tooltip>
       ),
@@ -439,10 +518,8 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
             <Upload
               showUploadList={false}
               accept="image/*"
-              customRequest={({ file }) => uploadSkuImg.mutate(
-                { skuId: s.id, file: file as File },
-                { onSuccess: () => message.success('规格图已替换'), onError: (e) => message.error(e.message) },
-              )}
+              customRequest={({ file }) => uploadSkuImage(s.id, file as File,
+                { onSuccess: () => message.success('规格图已替换'), onError: (e) => message.error(e.message) })}
             >
               <button type="button" className="img-card-del" title="上传本地图片替换">
                 <SyncOutlined style={{ fontSize: 12 }} />
@@ -463,10 +540,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
         if (!specArr.length) return <span className="mute">-</span>
         const saveSpec = (idx: number, patch: { name?: string; value?: string }) => {
           const next = specArr.map((it, i) => (i === idx ? { ...it, ...patch } : { ...it }))
-          patchSku.mutate(
-            { id: s.id, productId: productId!, data: { work_specification: next } },
-            { onSuccess: () => message.success('规格已更新'), onError: (e) => message.error(e.message) },
-          )
+          saveSkuRow(s.id, { work_specification: next }, { onSuccess: () => message.success('规格已更新'), onError: (e) => message.error(e.message) })
         }
         return (
           <div>
@@ -508,10 +582,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
               const raw = (e.target as HTMLInputElement).value.trim()
               const n = raw === '' ? null : parseInt(raw, 10)
               if (Number.isNaN(n as number) || n === s.source_stock) return
-              patchSku.mutate(
-                { id: s.id, productId: productId!, data: { source_stock: n } },
-                { onSuccess: () => message.success('库存已更新'), onError: (e) => message.error(e.message) },
-              )
+              saveSkuRow(s.id, { source_stock: n }, { onSuccess: () => message.success('库存已更新'), onError: (e) => message.error(e.message) })
             }}
           />
           {/* 有货不重复显示数字（输入框里已经有了），只有低库存 / 缺货才补状态胶囊 */}
@@ -564,10 +635,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       render: (s) => (
         <EditablePrice
           cents={s.list_price_cents}
-          onSave={(cents) => patchSku.mutate(
-            { id: s.id, productId: productId!, data: { list_price_cents: cents } },
-            { onError: (e) => message.error(e.message) },
-          )}
+          onSave={(cents) => saveSkuRow(s.id, { list_price_cents: cents }, { onError: (e) => message.error(e.message) })}
         />
       ),
     },
@@ -677,13 +745,10 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
             <EditablePrice
               cents={v}
               placeholder="自定义"
-              onSave={(cents) => patchSku.mutate(
-                { id: s.id, productId: productId!, data: { list_price_cents: cents } },
-                {
+              onSave={(cents) => saveSkuRow(s.id, { list_price_cents: cents }, {
                   onSuccess: () => message.success(cents != null ? `已设定价 ${fmt(cents)}` : '已清空定价'),
-                  onError: (e) => message.error(e.message),
-                },
-              )}
+                  onError: (e: Error) => message.error(e.message),
+                })}
             />
           </span>
         )
@@ -697,13 +762,15 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       render: (s) => (
         <div className="row-act">
           <Popconfirm
-            title={`删除 SKU ${s.internal_sku_code}？`}
-            onConfirm={() => deleteSku.mutate(
-              { skuId: s.id, productId: productId! },
-              { onSuccess: () => message.success('已删除'), onError: (e) => message.error(e.message) },
-            )}
+            title={editingPlan
+              ? `把 ${s.internal_sku_code} 从本方案移出？`
+              : `删除 SKU ${s.internal_sku_code}？`}
+            description={editingPlan
+              ? '只是这个平台不上这个规格；基础素材与其他平台不受影响'
+              : '会同时删除该款式的定价与规格图关联'}
+            onConfirm={() => removeSkuRows([s.id])}
           >
-            <button type="button" className="del" title="删除此 SKU">
+            <button type="button" className="del" title={editingPlan ? '从本方案移出' : '删除此 SKU'}>
               <DeleteOutlined style={{ fontSize: 13 }} />
             </button>
           </Popconfirm>
@@ -713,8 +780,8 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   ]
 
   // 矩阵模式列：把「规格图 / 规格」两列换成「颜色（整组合并）+ 第二维度」
-  const d1Name = p?.skus.length ? (specOf(p.skus[0])[0]?.name || '颜色') : '颜色'
-  const d2Name = p?.skus.length ? (specOf(p.skus[0])[1]?.name || '规格') : '规格'
+  const d1Name = skus.length ? (specOf(skus[0])[0]?.name || '颜色') : '颜色'
+  const d2Name = skus.length ? (specOf(skus[0])[1]?.name || '规格') : '规格'
 
   const dim1Col: Col = {
     key: 'matrix_dim1',
@@ -741,10 +808,8 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
             <Upload
               showUploadList={false}
               accept="image/*"
-              customRequest={({ file }) => uploadSkuImg.mutate(
-                { skuId: g.skus[0].id, file: file as File },
-                { onSuccess: () => message.success('规格图已替换（整组共用同一图）'), onError: (e) => message.error(e.message) },
-              )}
+              customRequest={({ file }) => uploadSkuImage(g.skus[0].id, file as File,
+                { onSuccess: () => message.success('规格图已替换（整组共用同一图）'), onError: (e) => message.error(e.message) })}
             >
               <button type="button" className="img-card-del" title="上传本地图片替换该组规格图">
                 <SyncOutlined style={{ fontSize: 12 }} />
@@ -838,8 +903,47 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
     ? (skuGroups.find((g) => g.key === matrixFilter) ?? null)
     : null
 
-  const mainImages = (p?.images ?? []).filter((i) => i.image_type === 'main' && i.url)
-  const detailImages = (p?.images ?? []).filter((i) => i.image_type === 'detail' && i.url)
+  // 图片页签同样两种模式共用：基础素材看商品的图，平台方案看方案自己的图片组
+  const activeImages = editingPlan
+    ? activeDraft.images.map((i) => ({
+        id: i.id, image_type: i.image_type as 'main' | 'detail',
+        source_url: i.own ? null : i.url, url: i.url, sort_order: i.sort_order,
+      }))
+    : (p?.images ?? [])
+  const mainImages = activeImages.filter((i) => i.image_type === 'main' && i.url)
+  const detailImages = activeImages.filter((i) => i.image_type === 'detail' && i.url)
+  /** 方案视频（0~1 个）走方案图片组里的 video 记录 */
+  const planVideoUrl = editingPlan
+    ? (activeDraft.images.find((i) => i.image_type === 'video' && i.url)?.url ?? null)
+    : null
+  /** 加图 / 替换 / 删图 —— 按模式路由，入参口径一致 */
+  const addImageRow = (file: File, imageType: 'main' | 'detail') => {
+    if (editingPlan) {
+      return planSkuMut.replaceImage.mutate(
+        { imageRowId: 0, file }, { onError: (e: Error) => message.error(e.message) })
+    }
+    return addImage.mutate({ productId: productId!, file, imageType },
+      { onError: (e) => message.error(e.message) })
+  }
+  const replaceImageRow = (imgId: number, file: File, imageType: 'main' | 'detail') => {
+    if (editingPlan) {
+      return planSkuMut.replaceImage.mutate({ imageRowId: imgId, file }, {
+        onSuccess: () => message.success('已替换（只影响本平台）'),
+        onError: (e: Error) => message.error(e.message),
+      })
+    }
+    return replaceImage.mutate({ imageId: imgId, file },
+      { onSuccess: () => message.success('已替换'), onError: (e) => message.error(e.message) })
+  }
+  const removeImageRow = (imgId: number) => {
+    if (editingPlan) {
+      return planSkuMut.removeImage.mutate({ imageRowId: imgId }, {
+        onSuccess: () => message.success('已从本方案移出（基础素材与其他平台不受影响）'),
+        onError: (e: Error) => message.error(e.message),
+      })
+    }
+    return removeImage.mutate(imgId, { onSuccess: () => message.success('已删除') })
+  }
 
   const paneScroll: React.CSSProperties = { padding: '18px 20px 34px' }
 
@@ -889,29 +993,16 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
 
             {/* ── 页签（原型 .tabs + .ink） ── */}
             <div className="tabs" ref={tabsRef}>
-              {planMode ? (
-                <>
-                  <button type="button" className={tab === 'info' ? 'on' : ''} onClick={() => setTab('info')}>
-                    {activeDraft?.platform_label} 文案
-                  </button>
-                  <button type="button" className={tab === 'skus' ? 'on' : ''} onClick={() => setTab('skus')}>
-                    规格上架<span className="cnt">{activeDraft?.listed_count ?? 0}/{activeDraft?.total_count ?? 0}</span>
-                  </button>
-                  <button type="button" className={tab === 'images' ? 'on' : ''} onClick={() => setTab('images')}>
-                    图片组<span className="cnt">{activeDraft?.images.length ?? 0}</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <button type="button" className={tab === 'info' ? 'on' : ''} onClick={() => setTab('info')}>基本信息</button>
-                  <button type="button" className={tab === 'skus' ? 'on' : ''} onClick={() => setTab('skus')}>
-                    SKU 与定价<span className="cnt">{p.skus.length}</span>
-                  </button>
-                  <button type="button" className={tab === 'images' ? 'on' : ''} onClick={() => setTab('images')}>
-                    图片<span className="cnt">{mainImages.length + detailImages.length}</span>
-                  </button>
-                </>
-              )}
+              {/* 两种模式的页签与内容完全一致（方案就是底座的整套副本） */}
+              <button type="button" className={tab === 'info' ? 'on' : ''} onClick={() => setTab('info')}>
+                基本信息
+              </button>
+              <button type="button" className={tab === 'skus' ? 'on' : ''} onClick={() => setTab('skus')}>
+                SKU 与定价<span className="cnt">{skus.length}</span>
+              </button>
+              <button type="button" className={tab === 'images' ? 'on' : ''} onClick={() => setTab('images')}>
+                图片<span className="cnt">{mainImages.length + detailImages.length}</span>
+              </button>
               <button type="button" className={tab === 'assets' ? 'on' : ''} onClick={() => setTab('assets')}>
                 素材包
               </button>
@@ -939,11 +1030,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                 </div>
               </div>
             )}
-            {tab === 'info' && planMode && activeDraft && plans && (
-              <PlanCopyPane productId={p.id} draft={activeDraft} plans={plans}
-                settings={settings} audit={textAudit} />
-            )}
-            {tab === 'info' && !planMode && (
+            {tab === 'info' && (
               <div className="scroller">
                 <div style={{ maxWidth: 1080, margin: '0 auto' }}>
                   <div className="card">
@@ -954,12 +1041,9 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                             <div className="k">标题文案</div>
                             <div className="v">
                               <EditableText
-                                value={p.work_title}
-                                placeholder="点击编辑标题文案"
-                                onSave={(v) => patchProduct.mutate(
-                                  { id: p.id, data: { work_title: v } },
-                                  { onSuccess: () => message.success('标题已更新'), onError: (e) => message.error(e.message) },
-                                )}
+                                value={editingPlan ? activeDraft.title : p.work_title}
+                                placeholder={editingPlan ? `写「${activeDraft.platform_label}」的标题` : '点击编辑标题文案'}
+                                onSave={(v) => saveInfoField('title', v)}
                               />
                             </div>
                           </div>
@@ -971,12 +1055,9 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                             <div className="k">描述文案</div>
                             <div className="v">
                               <EditableText
-                                value={p.work_description}
-                                placeholder="点击编辑描述文案"
-                                onSave={(v) => patchProduct.mutate(
-                                  { id: p.id, data: { work_description: v } },
-                                  { onSuccess: () => message.success('描述已更新'), onError: (e) => message.error(e.message) },
-                                )}
+                                value={editingPlan ? activeDraft.description : p.work_description}
+                                placeholder={editingPlan ? `写「${activeDraft.platform_label}」的描述` : '点击编辑描述文案'}
+                                onSave={(v) => saveInfoField('description', v)}
                               />
                             </div>
                           </div>
@@ -1018,7 +1099,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                             <div className="k">SKU 数</div>
                             <div className="v">
                               <div className="static num">
-                                {p.skus.length}
+                                {skus.length}
                                 {p.sku_status_summary && (
                                   <span style={{ color: p.sku_status_summary.listed > 0 ? 'var(--green-ink)' : 'var(--label-3)', fontSize: 11.5 }}>
                                     （已上架 {p.sku_status_summary.listed}）
@@ -1052,10 +1133,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                               <EditableText
                                 value={p.notes}
                                 placeholder="点击编辑备注"
-                                onSave={(v) => patchProduct.mutate(
-                                  { id: p.id, data: { notes: v } },
-                                  { onSuccess: () => message.success('备注已更新'), onError: (e) => message.error(e.message) },
-                                )}
+                                onSave={(v) => saveInfoField('note', v)}
                               />
                             </div>
                           </div>
@@ -1103,44 +1181,63 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                           </div>
                         </div>
                       </div>
+
+                      {/* 方案专属设置（规格文案映射 / 默认价与库存）只在这里出现 */}
+                      {editingPlan && activeDraft && plans && (
+                        <PlanExtrasCard productId={p.id} draft={activeDraft}
+                          plans={plans} settings={settings} audit={textAudit} />
+                      )}
                     </div>
                   </div>
                 </div>
               </div>
             )}
 
-            {/* ── SKU 与定价（基础素材）/ 规格上架子集（平台方案） ── */}
-            {tab === 'skus' && planMode && activeDraft && plans && (
-              <PlanSkuPane productId={p.id} draft={activeDraft} plans={plans}
-                settings={settings} />
-            )}
-            {tab === 'skus' && !planMode && (
+            {/* ── SKU 与定价：基础素材与平台方案**共用这同一张表格** ──
+                （平台方案就是底座的整套副本，编辑能力完全一致；只是数据与写接口不同） */}
+            {tab === 'skus' && (
               <div className="scroller tight">
                 <div className="toolbar">
                   <button type="button" className="btn sm tinted" onClick={() => setAddSkuOpen(true)}>
-                    <PlusOutlined style={{ fontSize: 11 }} /> 新增 SKU
+                    <PlusOutlined style={{ fontSize: 11 }} /> {editingPlan ? '新增规格' : '新增 SKU'}
                   </button>
+                  {editingPlan && (
+                    <Tooltip title="把基础素材后来新增的规格补进本方案；方案里已改过的行一个字都不会动">
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => planSkuMut.syncFromBase.mutate(undefined, {
+                          onSuccess: (r) => message.success(r.added_skus > 0
+                            ? `已从基础素材同步：新增 ${r.added_skus} 个规格${r.filled_images ? `，补了 ${r.filled_images} 张规格图` : ''}`
+                            : '基础素材没有新增规格（方案里已是最新）'),
+                          onError: (e: Error) => message.error(e.message),
+                        })}
+                      >
+                        <SyncOutlined /> 从基础素材同步
+                      </button>
+                    </Tooltip>
+                  )}
                   <div className="div" />
                   <button
                     type="button"
                     className="btn sm"
-                    onClick={() => { setBulkStockValue(p.skus[0]?.source_stock ?? null); setBulkStockOpen(true) }}
+                    onClick={() => { setBulkStockValue(skus[0]?.source_stock ?? null); setBulkStockOpen(true) }}
                   >
                     同步库存到所有规格
                   </button>
                   <Popconfirm
-                    title={`把全部 ${p.skus.length} 个款式设为已上架？`}
+                    title={`把全部 ${skus.length} 个款式设为已上架？`}
                     onConfirm={() => bulkSetStatus('listed')}
-                    disabled={!p.skus.length}
+                    disabled={!skus.length}
                   >
-                    <button type="button" className="btn sm tinted" disabled={!p.skus.length}>全部上架</button>
+                    <button type="button" className="btn sm tinted" disabled={!skus.length}>全部上架</button>
                   </Popconfirm>
                   <Popconfirm
-                    title={`把全部 ${p.skus.length} 个款式下架？`}
+                    title={`把全部 ${skus.length} 个款式下架？`}
                     onConfirm={() => bulkSetStatus('unlisted')}
-                    disabled={!p.skus.length}
+                    disabled={!skus.length}
                   >
-                    <button type="button" className="btn sm" disabled={!p.skus.length}>全部下架</button>
+                    <button type="button" className="btn sm" disabled={!skus.length}>全部下架</button>
                   </Popconfirm>
                   {selectedSkuIds.length > 0 && (
                     <>
@@ -1152,18 +1249,13 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                         下架选中（{selectedSkuIds.length}）
                       </button>
                       <Popconfirm
-                        title={`删除选中的 ${selectedSkuIds.length} 个 SKU？`}
-                        description="删除后不可恢复（货源价/库存等数据将一并清除）"
-                        onConfirm={() => bulkDeleteSkus.mutate(
-                          { productId: p.id, skuIds: selectedSkuIds },
-                          {
-                            onSuccess: (r) => {
-                              message.success(`已删除 ${r.deleted} 个 SKU`)
-                              setSelectedSkuIds([])
-                            },
-                            onError: (e) => message.error(e.message),
-                          },
-                        )}
+                        title={editingPlan
+                          ? `把选中的 ${selectedSkuIds.length} 个规格从本方案移出？`
+                          : `删除选中的 ${selectedSkuIds.length} 个 SKU？`}
+                        description={editingPlan
+                          ? '只是这个平台不上这些规格；基础素材与其他平台不受影响'
+                          : '删除后不可恢复（货源价/库存等数据将一并清除）'}
+                        onConfirm={() => removeSkuRows(selectedSkuIds)}
                       >
                         <button type="button" className="btn sm danger-ghost">删除选中（{selectedSkuIds.length}）</button>
                       </Popconfirm>
@@ -1242,7 +1334,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                 )}
 
                 {/* 矩阵型规格（颜色×尺寸）分组条：点击只看该颜色的规格行 */}
-                {skuGroups && p.skus.length > 0 && (
+                {skuGroups && skus.length > 0 && (
                   <div className="matrix-bar" style={{ margin: '10px 16px 0' }}>
                     <span style={{ fontSize: 11.5, color: 'var(--label-3)', whiteSpace: 'nowrap' }}>{d1Name}</span>
                     {groupChip(null)}
@@ -1315,13 +1407,10 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
             )}
 
             {/* ── 图片（基础素材）/ 图片组（平台方案） ── */}
-            {tab === 'images' && planMode && activeDraft && (
-              <PlanImagePane productId={p.id} draft={activeDraft} />
-            )}
-            {tab === 'images' && !planMode && (
+            {tab === 'images' && (
               <div className="scroller" style={paneScroll}>
                 <div style={{ maxWidth: 1240, margin: '0 auto' }}>
-                  {(p.local_video_url || p.source_video_url) && (
+                  {(editingPlan ? planVideoUrl : (p.local_video_url || p.source_video_url)) && (
                     <div className="card">
                       <div className="card-hd">
                         <div>
@@ -1332,10 +1421,14 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                           <Upload
                             showUploadList={false}
                             accept="video/*"
-                            customRequest={({ file }) => replaceVideo.mutate(
-                              { productId: p.id, file: file as File },
-                              { onSuccess: () => message.success('视频已替换为本地文件'), onError: (e) => message.error(e.message) },
-                            )}
+                            customRequest={({ file }) => (editingPlan
+                              ? planSkuMut.replaceVideo.mutate(file as File, {
+                                  onSuccess: () => message.success('已替换本方案视频'),
+                                  onError: (e: Error) => message.error(e.message) })
+                              : replaceVideo.mutate(
+                                { productId: p.id, file: file as File },
+                                { onSuccess: () => message.success('视频已替换为本地文件'),
+                                  onError: (e) => message.error(e.message) }))}
                           >
                             <button type="button" className="btn sm">
                               <SyncOutlined style={{ fontSize: 11 }} /> 本地替换视频
@@ -1368,20 +1461,14 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                         <Upload
                           showUploadList={false}
                           accept="image/*"
-                          customRequest={({ file }) => addImage.mutate(
-                            { productId: p.id, file: file as File, imageType: 'main' },
-                            { onSuccess: () => message.success('主图已添加'), onError: (e) => message.error(e.message) },
-                          )}
+                          customRequest={({ file }) => addImageRow(file as File, 'main')}
                         >
                           <button type="button" className="btn sm">＋ 添加主图</button>
                         </Upload>
                         <Upload
                           showUploadList={false}
                           accept="image/*"
-                          customRequest={({ file }) => addImage.mutate(
-                            { productId: p.id, file: file as File, imageType: 'detail' },
-                            { onSuccess: () => message.success('详情图已添加'), onError: (e) => message.error(e.message) },
-                          )}
+                          customRequest={({ file }) => addImageRow(file as File, 'detail')}
                         >
                           <button type="button" className="btn sm tinted">＋ 添加详情图</button>
                         </Upload>
@@ -1417,10 +1504,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                                   <Upload
                                     showUploadList={false}
                                     accept="image/*"
-                                    customRequest={({ file }) => replaceImage.mutate(
-                                      { imageId: img.id, file: file as File },
-                                      { onSuccess: () => message.success('主图已替换'), onError: (e) => message.error(e.message) },
-                                    )}
+                                    customRequest={({ file }) => replaceImageRow(img.id, file as File, 'main')}
                                   >
                                     <button type="button" className="img-card-replace" title="本地图片替换">
                                       <SyncOutlined style={{ fontSize: 12 }} />
@@ -1430,10 +1514,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                                     type="button"
                                     className="img-card-del"
                                     title="删除"
-                                    onClick={() => removeImage.mutate(img.id, {
-                                      onSuccess: () => message.success('已删除'),
-                                      onError: (e) => message.error(e.message),
-                                    })}
+                                    onClick={() => removeImageRow(img.id)}
                                   >
                                     <DeleteOutlined style={{ fontSize: 12, color: 'var(--red-ink)' }} />
                                   </button>
@@ -1457,10 +1538,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                                   <Upload
                                     showUploadList={false}
                                     accept="image/*"
-                                    customRequest={({ file }) => replaceImage.mutate(
-                                      { imageId: img.id, file: file as File },
-                                      { onSuccess: () => message.success('详情图已替换'), onError: (e) => message.error(e.message) },
-                                    )}
+                                    customRequest={({ file }) => replaceImageRow(img.id, file as File, 'detail')}
                                   >
                                     <button type="button" className="img-card-replace" title="本地图片替换">
                                       <SyncOutlined style={{ fontSize: 12 }} />
@@ -1470,10 +1548,7 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                                     type="button"
                                     className="img-card-del"
                                     title="删除"
-                                    onClick={() => removeImage.mutate(img.id, {
-                                      onSuccess: () => message.success('已删除'),
-                                      onError: (e) => message.error(e.message),
-                                    })}
+                                    onClick={() => removeImageRow(img.id)}
                                   >
                                     <DeleteOutlined style={{ fontSize: 12, color: 'var(--red-ink)' }} />
                                   </button>
@@ -1627,20 +1702,16 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
         open={bulkStockOpen}
         onCancel={() => setBulkStockOpen(false)}
         onOk={() => {
-          bulkStock.mutate(
-            { productId: productId!, source_stock: bulkStockValue },
-            {
-              onSuccess: () => { message.success('已同步到全部规格'); setBulkStockOpen(false) },
-              onError: (e) => message.error(e.message),
-            },
-          )
+          saveBulkStock(bulkStockValue)
+          setBulkStockOpen(false)
         }}
         okText="确认同步"
         cancelText="取消"
-        confirmLoading={bulkStock.isPending}
+        confirmLoading={bulkStock.isPending || planSkuMut.bulkStock.isPending}
       >
         <p style={{ color: 'var(--label-3)', marginTop: 8, fontSize: 12.5 }}>
-          将把本商品全部 {p?.skus.length ?? 0} 个规格的库存统一设为下面的数量（留空 = 全部置为未知）。
+          将把{editingPlan ? `「${activeDraft?.platform_label}」方案` : '本商品'}里全部 {skus.length}
+          {' '}个规格的库存统一设为下面的数量（留空 = 全部置为未知）。
         </p>
         <InputNumber
           style={{ width: '100%' }}

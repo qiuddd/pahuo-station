@@ -1,16 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  App, Button, Checkbox, Modal, Popconfirm, Select, Tooltip,
+  App, Button, Checkbox, Dropdown, Modal, Popconfirm, Select, Tooltip,
 } from 'antd'
 import {
-  CaretRightOutlined, DeleteOutlined, DownloadOutlined,
-  SearchOutlined, TableOutlined,
+  CaretRightOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined,
+  SearchOutlined, SyncOutlined, TableOutlined,
 } from '@ant-design/icons'
 import {
   useAutoPrice, useBulkUpdate, useCategories, useDeleteProduct, useOverview,
-  usePatchProduct, usePlatformTemplates, useProducts, useSettings,
+  usePatchProduct, usePlatformTemplates, useProducts, useRefreshStatus, useSettings,
   type ProductFilters,
 } from '../api/hooks'
+import { useBatchCreatePlans, useSourceMutations } from '../api/planHooks'
 import type { Product, Sku } from '../api/types'
 import { SALE_STATUS_LABELS } from '../api/types'
 import HoverScroll from '../components/HoverScroll'
@@ -52,7 +53,18 @@ const SORT_OPTIONS = [
   { value: 'stock_asc', label: '库存 ↑' },
 ]
 
-const PAGE_SIZE = 13
+/**
+ * 每页条数按**屏幕高度**自适应（2026-09-18 用户口径：不要再固定 13 条）。
+ * 父行 56px、表头约 40px；底部工具栏与分页器预留 ~150px。
+ */
+const ROW_H = 56
+const MIN_PAGE = 6
+const MAX_PAGE = 60
+function pageSizeForHeight() {
+  const h = typeof window === 'undefined' ? 900 : window.innerHeight
+  const usable = h - 40 - 150          // 表头 + 顶部/底部分页与工具栏
+  return Math.min(MAX_PAGE, Math.max(MIN_PAGE, Math.floor(usable / ROW_H)))
+}
 
 /** 列宽（px）：前 3 列冻结在左、操作列冻结在右，宽度和即表格宽度。
  *  取值对齐原型（34 / 52 / 98 / 184…），本项目多出的列按内容给最小可用宽度。 */
@@ -61,7 +73,7 @@ const W = {
   sku: 190, stock: 74, sales: 74, source: 84, freight: 78, list: 84, landed: 80, discount: 72,
   cost: 84, costItem: 72, profit: 84, margin: 78, suggest: 88, below: 70,
   ready: 76,      // V2.1：就绪度（当前选中平台的分数）
-  act: 92,
+  act: 118,
 }
 /** 冻结列的 left 偏移 = 前面所有列宽之和（规范坑 #5：表头与表体必须一致） */
 const LEFT_IMG = W.sel
@@ -96,12 +108,16 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const { message, modal } = App.useApp()
   const { currency, setCurrency, fmt } = useCurrency()
 
-  const [filters, setFilters] = useState<ProductFilters>({ sort: 'created_desc', page: 1, page_size: PAGE_SIZE, library })
+  const [pageSize, setPageSize] = useState(() => pageSizeForHeight())
+  const [filters, setFilters] = useState<ProductFilters>({ sort: 'created_desc', page: 1, page_size: pageSizeForHeight(), library })
   /** V2.1：就绪度列与「只看未就绪」筛选都按这个平台算；初值取设置页的默认平台 */
   const [activePlatform, setActivePlatform] = useState<string>('')
   const { data: settings } = useSettings()
   const { data: templates } = usePlatformTemplates()
   const { data: overview } = useOverview(library)
+  const batchCreatePlans = useBatchCreatePlans()
+  const sourceMut = useSourceMutations()
+  const { data: refreshStatus } = useRefreshStatus()
   useEffect(() => {
     if (!activePlatform && settings?.default_platform) setActivePlatform(settings.default_platform)
   }, [settings?.default_platform, activePlatform])
@@ -117,6 +133,24 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   /** 已展开全部 SKU 的商品 id（规格多的商品默认只展开前几行，免得把别的商品挤出屏幕） */
   const [expandedProducts, setExpandedProducts] = useState<Set<number>>(new Set())
   const wrapRef = useRef<HTMLDivElement>(null)
+  /** 表格可视宽度（宽度自适应：容器更宽时把富余给「商品标题」列，而不是右侧留白） */
+  const [wrapWidth, setWrapWidth] = useState(0)
+
+  // 屏幕高度变化 → 重算每页条数；宽度变化 → 重算表格宽度
+  useEffect(() => {
+    const onResize = () => {
+      const next = pageSizeForHeight()
+      setPageSize((cur) => {
+        if (cur === next) return cur
+        setFilters((f) => ({ ...f, page: 1, page_size: next }))
+        return next
+      })
+      if (wrapRef.current) setWrapWidth(wrapRef.current.clientWidth)
+    }
+    onResize()
+    window.addEventListener('resize', onResize)
+    return () => window.removeEventListener('resize', onResize)
+  }, [])
 
   const { data, isLoading, isFetching } = useProducts(filters)
   const { data: categories } = useCategories()
@@ -723,6 +757,18 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         return (
           <div className="row-act">
             <button type="button" className="txt" onClick={() => setDrawerId(row.product.id)}>详情</button>
+            <button
+              type="button"
+              className="txt"
+              title="只重新采集这一个商品的货源数据（你整理过的标题/描述/规格不会被覆盖）"
+              onClick={() => sourceMut.refreshOne.mutate(row.product.id, {
+                onSuccess: (r) => message.success(
+                  `${r.product_code} 已重新采集${r.change_labels.length ? `：${r.change_labels.join('、')}` : '（无变化）'}`),
+                onError: (e) => message.error(e.message),
+              })}
+            >
+              重采
+            </button>
             <Popconfirm
               title={`删除商品 ${row.product.product_code}？`}
               description="商品数据与图片将移入回收目录"
@@ -742,7 +788,13 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   ]
 
   /** 表格总宽 = 各列宽之和（冻结列偏移也由它推导） */
-  const tableWidth = columns.reduce((s, c) => s + c.width, 0)
+  const baseWidth = columns.reduce((s, c) => s + c.width, 0)
+  /** 容器更宽时，把富余宽度补给「商品标题」列（其余列保持紧凑） */
+  const extraForTitle = Math.max(0, wrapWidth - baseWidth)
+  const titleWidth = W.title + extraForTitle
+  const tableWidth = baseWidth + extraForTitle
+  const colWidth = (c: { key: string; width: number }) =>
+    (c.key === 'title' ? titleWidth : c.width)
 
   /** 单元格的冻结样式与类名 */
   const cellProps = (col: Col) => {
@@ -848,7 +900,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
 
   const total = data?.total ?? 0
   const pageNum = filters.page ?? 1
-  const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE))
+  const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const parents = rows.filter((r) => r.kind === 'parent')
   const allSelected = parents.length > 0 && parents.every((r) => selectedRowKeys.includes(r.key))
 
@@ -869,6 +921,56 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
     el.classList.toggle('scrolled-x', el.scrollLeft < el.scrollWidth - el.clientWidth - 4)
   }
   useEffect(syncScrollShadow, [rows.length, costDetailOpen, columns.length])
+
+  /** 给选中的商品批量新建某个平台的方案（方案就是底座的整套副本） */
+  const createPlansForSelected = (platform: string) => {
+    const label = (templates ?? []).find((t) => t.code === platform)?.label ?? platform
+    const n = selectedProductIds.length
+    if (!n) { message.warning('先勾选商品（勾一个商品 = 它整行连规格一起选中）'); return }
+    modal.confirm({
+      title: `给选中的 ${n} 个商品建「${label}」方案？`,
+      content: '每个方案会把该商品的基础素材整套复制一份（标题/描述/全部规格行/图片组），'
+        + '之后在那个方案里想怎么改都行（改价、换图、改规格、删行），都不影响基础素材。'
+        + '已经有该平台方案的会被跳过。',
+      okText: '开始建', cancelText: '取消',
+      onOk: () => batchCreatePlans.mutateAsync({
+        productIds: selectedProductIds, platform, skipExisting: true,
+      }).then((r) => {
+        message.success(`已建 ${r.created_count} 个方案${r.skipped_count ? `，跳过 ${r.skipped_count} 个（已有该平台方案）` : ''}`)
+        setSelectedRowKeys([])
+      }).catch((e: Error) => message.error(e.message)),
+    })
+  }
+
+  /** 一键重新获取：批量重采选中的商品（走 10 秒限速队列，刷新前提示耗时与额度） */
+  const batchRefreshSelected = async () => {
+    const n = selectedProductIds.length
+    if (!n) { message.warning('先勾选商品'); return }
+    try {
+      const est = await sourceMut.estimate.mutateAsync(selectedProductIds)
+      modal.confirm({
+        title: '批量重新获取数据',
+        width: 520,
+        content: (
+          <div style={{ fontSize: 12.5, lineHeight: 1.9 }}>
+            将重新采集 <b>{est.count}</b> 个商品 · 预计 <b>{est.minutes}</b> 分钟
+            （每条间隔 {est.default_interval_seconds} 秒）<br />
+            可能消耗 Firecrawl 额度最多 <b>{est.firecrawl_max * est.count}</b> 次<br />
+            <span style={{ color: 'var(--label-3)' }}>
+              只更新采集数据（货源价/库存/运费/上游状态），
+              你整理过的标题、描述、备注、规格一个字都不会动。
+            </span>
+          </div>
+        ),
+        okText: '开始获取', cancelText: '取消',
+        onOk: () => sourceMut.startRefresh.mutateAsync(selectedProductIds)
+          .then(() => { message.success('已开始重新获取，进度见「货源监看」页'); setSelectedRowKeys([]) })
+          .catch((e: Error) => message.error(e.message)),
+      })
+    } catch (e) {
+      message.error((e as Error).message)
+    }
+  }
 
   /** 页码按钮（多了折叠成 …） */
   const pageItems = useMemo(() => {
@@ -1010,7 +1112,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
             onClick={() => {
               setSearchText('')
               setFilters({
-                sort: 'created_desc', page: 1, page_size: PAGE_SIZE, library,
+                sort: 'created_desc', page: 1, page_size: pageSize, library,
                 platform: activePlatform || undefined,   // 重置保留当前就绪度平台
               })
             }}
@@ -1019,6 +1121,31 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           </button>
         </div>
         <div className="grow" />
+
+        {/* V2.1：方案在外围建（选中 N 个商品一次建好），详情页里不再新建 */}
+        <Dropdown
+          trigger={['click']}
+          menu={{
+            items: (templates ?? []).filter((t) => t.enabled)
+              .map((t) => ({ key: t.code, label: `给选中的商品建「${t.label}」方案` })),
+            onClick: ({ key }) => createPlansForSelected(key),
+          }}
+        >
+          <button type="button" className="btn sm tinted" disabled={selectedProductIds.length === 0}>
+            <PlusOutlined style={{ fontSize: 11 }} /> 新建方案（{selectedProductIds.length}）
+          </button>
+        </Dropdown>
+
+        <button
+          type="button"
+          className="btn sm"
+          disabled={selectedProductIds.length === 0 || refreshStatus?.status === 'running'}
+          title="只重新采集货源数据（价格/库存/运费/上游状态），你整理过的标题描述规格不会被覆盖"
+          onClick={batchRefreshSelected}
+        >
+          <SyncOutlined /> 一键重新获取（{selectedProductIds.length}）
+        </button>
+
         <button
           type="button"
           className="btn sm"
@@ -1109,7 +1236,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       >
         <table className="tbl" style={{ width: tableWidth }}>
           <colgroup>
-            {columns.map((c) => <col key={c.key} style={{ width: c.width }} />)}
+            {columns.map((c) => <col key={c.key} style={{ width: colWidth(c) }} />)}
           </colgroup>
           <thead>
             <tr>
@@ -1170,7 +1297,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       {/* ── 分页（原型 .pager） ── */}
       <div className="pager">
         <span>共 <b className="num">{total}</b> 个商品</span>
-        <span className="tag mono">每页 {PAGE_SIZE} 条</span>
+        <span className="tag mono">每页 {pageSize} 条（按屏幕高度自适应）</span>
         {isFetching && <span style={{ color: 'var(--label-3)' }}>刷新中…</span>}
         <div className="nums">
           <button type="button" disabled={pageNum <= 1} onClick={() => setFilters((f) => ({ ...f, page: pageNum - 1 }))}>‹</button>

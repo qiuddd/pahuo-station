@@ -1,12 +1,18 @@
-"""平台方案 API（V2.1 §5/§6/§10：F1 平台方案 / F2 规格上架子集 / F3 图片组 / F10 就绪度）。"""
+"""平台方案 API（V2.1：平台方案 / 规格行 / 图片组 / 就绪度 / 素材包 / 上架包）。
+
+规格行的接口刻意与 `/api/skus` **一一对应**（同样的入参口径），
+这样前端能用同一套表格与保存逻辑服务「基础素材」和「平台方案」两种模式。
+"""
+import time
 from typing import Optional
 
 from fastapi import (APIRouter, Depends, File, Form, HTTPException, UploadFile)
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import PlatformDraft, Product, ProductImage, ProductSku
+from app.models import PlatformDraft, Product
 from app.services import draft_service as ds
 from app.services import image_asset_service as ias
 
@@ -57,25 +63,60 @@ def patch_platform(code: str, payload: TemplatePatch, db: Session = Depends(get_
     return ds.serialize_template(t)
 
 
-# ---------- 商品的全部方案（抽屉平台切换器数据源） ----------
+# ---------- 方案（抽屉切换器 / 商品库外围批量新建） ----------
 
 @router.get("/products/{product_id}/plans")
 def get_product_plans(product_id: int, db: Session = Depends(get_db)):
-    product = _get_product(db, product_id)
-    return ds.product_plans(db, product)
+    return ds.product_plans(db, _get_product(db, product_id))
+
+
+class CreatePlanIn(BaseModel):
+    platform: str
 
 
 @router.post("/products/{product_id}/plans", status_code=201)
-def create_plan(product_id: int, payload: dict, db: Session = Depends(get_db)):
+def create_plan(product_id: int, payload: CreatePlanIn, db: Session = Depends(get_db)):
+    """新建方案：把基础素材整套深拷贝一份。"""
     product = _get_product(db, product_id)
-    platform = (payload or {}).get("platform")
-    if not platform:
-        raise HTTPException(400, "缺少 platform")
     try:
-        draft = ds.create_draft(db, product, platform)
+        draft = ds.create_draft(db, product, payload.platform)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return ds.serialize_draft(db, product, draft)
+
+
+class BatchPlanIn(BaseModel):
+    """商品库外围批量新建：选中 N 个商品，一次给它们都建某个平台的方案。"""
+    product_ids: list[int]
+    platform: str
+    skip_existing: bool = True
+
+
+@router.post("/products/plans/batch")
+def create_plans_batch(payload: BatchPlanIn, db: Session = Depends(get_db)):
+    if not payload.product_ids:
+        raise HTTPException(400, "请先选择商品")
+    created, skipped, errors = [], [], []
+    for pid in payload.product_ids:
+        product = db.get(Product, pid)
+        if product is None:
+            errors.append({"product_id": pid, "error": "商品不存在"})
+            continue
+        try:
+            draft = ds.create_draft(db, product, payload.platform)
+            created.append({"product_id": pid, "product_code": product.product_code,
+                            "draft_id": draft.id})
+        except ValueError as e:
+            if payload.skip_existing:
+                skipped.append({"product_id": pid,
+                                "product_code": product.product_code,
+                                "reason": str(e)})
+            else:
+                errors.append({"product_id": pid,
+                               "product_code": product.product_code,
+                               "error": str(e)})
+    return {"created": created, "skipped": skipped, "errors": errors,
+            "created_count": len(created), "skipped_count": len(skipped)}
 
 
 @router.patch("/drafts/{draft_id}")
@@ -90,62 +131,182 @@ def patch_draft(draft_id: int, payload: dict, db: Session = Depends(get_db)):
 
 @router.delete("/drafts/{draft_id}")
 def delete_draft(draft_id: int, db: Session = Depends(get_db)):
-    draft = _get_draft(db, draft_id)
-    ds.delete_draft(db, draft)
+    ds.delete_draft(db, _get_draft(db, draft_id))
     return {"ok": True}
 
 
-# ---------- 规格上架子集（F2） ----------
-
-class ListedIn(BaseModel):
-    updates: list[dict]              # [{product_sku_id, is_listed, price_cents?, stock?}]
-
-
-class BulkListedIn(BaseModel):
-    rule: str                        # all | spec_value | out_of_stock
-    is_listed: bool = True
-    dim: Optional[str] = None
-    value: Optional[str] = None
-
-
-@router.put("/drafts/{draft_id}/skus")
-def set_listed(draft_id: int, payload: ListedIn, db: Session = Depends(get_db)):
+@router.post("/drafts/{draft_id}/sync")
+def sync_draft(draft_id: int, db: Session = Depends(get_db)):
+    """从基础素材同步：把底座新增的规格补进方案，方案里已有的行完全不动。"""
     draft = _get_draft(db, draft_id)
-    if not payload.updates:
-        raise HTTPException(400, "没有要更新的规格")
-    changed = ds.set_sku_listed(db, draft, payload.updates)
-    return {"updated": changed,
-            "draft": ds.serialize_draft(db, draft.product, draft)}
+    result = ds.sync_from_base(db, draft.product, draft)
+    return {**result, "draft": ds.serialize_draft(db, draft.product, draft)}
 
 
-@router.post("/drafts/{draft_id}/skus/bulk")
-def bulk_listed(draft_id: int, payload: BulkListedIn, db: Session = Depends(get_db)):
+# ---------- 规格行（与 /api/skus 一一对应） ----------
+
+class DraftSkuPatch(BaseModel):
+    work_specification: Optional[list[dict] | str] = None
+    list_price_cents: Optional[int] = None
+    local_sku_image_path: Optional[str] = None
+    source_stock: Optional[int] = None
+    source_unit_price_cents: Optional[int] = None
+    manual_sale_status: Optional[str] = None
+    note: Optional[str] = None
+
+
+@router.patch("/drafts/{draft_id}/skus/{row_id}")
+def patch_draft_sku(draft_id: int, row_id: int, payload: DraftSkuPatch,
+                    db: Session = Depends(get_db)):
     draft = _get_draft(db, draft_id)
-    if payload.rule not in ("all", "spec_value", "out_of_stock"):
-        raise HTTPException(400, "不支持的批量规则")
-    if payload.rule == "spec_value" and not payload.value:
-        raise HTTPException(400, "按规格值批量时必须给出规格值")
-    changed = ds.bulk_listed_by_rule(
-        db, draft.product, draft, payload.rule, payload.is_listed,
-        payload.dim, payload.value)
-    return {"updated": changed,
-            "draft": ds.serialize_draft(db, draft.product, draft)}
+    try:
+        row = ds.get_draft_sku(db, draft, row_id)
+        ds.update_draft_sku(db, draft, row,
+                            payload.model_dump(exclude_unset=True))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return ds.serialize_draft(db, draft.product, draft)
 
 
-@router.post("/products/{product_id}/plans/exclude-out-of-stock")
-def exclude_out_of_stock(product_id: int, db: Session = Depends(get_db)):
-    """一键取消勾选所有「货源库存为 0」的规格——全部平台方案一起处理（V2.1 §6 联动点 1）。"""
-    _get_product(db, product_id)
-    changed = ds.out_of_stock_sku_ids_all_drafts(db, product_id)
+class DraftSkuIn(BaseModel):
+    spec: str = ""
+    source_price_cents: Optional[int] = None
+    source_stock: Optional[int] = None
+    list_price_cents: Optional[int] = None
+    manual_sale_status: Optional[str] = None
+
+
+@router.post("/drafts/{draft_id}/skus", status_code=201)
+def create_draft_sku(draft_id: int, payload: DraftSkuIn, db: Session = Depends(get_db)):
+    draft = _get_draft(db, draft_id)
+    try:
+        ds.add_draft_sku(db, draft, payload.model_dump())
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return ds.serialize_draft(db, draft.product, draft)
+
+
+@router.post("/drafts/{draft_id}/skus/{row_id}/image")
+async def upload_draft_sku_image(draft_id: int, row_id: int, file: UploadFile,
+                                 db: Session = Depends(get_db)):
+    """方案里的规格图上传/替换（与 `/api/skus/{id}/image` 对应）。
+
+    落到 `data/products/{库}/{货号}/platform/{平台}/`，只影响本方案。
+    """
+    from app.config import PRODUCTS_DIR
+    from app.images.downloader import _ext_from_url
+    from app.services.image_asset_service import platform_dir, sanitize_spec_value
+
+    draft = _get_draft(db, draft_id)
+    row = ds.get_draft_sku(db, draft, row_id)
+    product = draft.product
+    lib = "domestic" if product.source_platform == "1688" else "overseas"
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "上传文件为空")
+    ext = _ext_from_url(file.filename or "x.jpg")
+    directory = PRODUCTS_DIR / lib / product.product_code / "platform" / draft.platform
+    directory.mkdir(parents=True, exist_ok=True)
+    value = ds._primary_spec_value(row)
+    file_name = (f"spec-{sanitize_spec_value(value)}{ext}" if value
+                 else f"{row.internal_sku_code}{ext}")
+    (directory / file_name).write_bytes(content)
+    rel = f"products/{lib}/{product.product_code}/platform/{draft.platform}/{file_name}"
+    ds.update_draft_sku(db, draft, row, {"local_sku_image_path": rel})
+    return {"local_sku_image_path": rel, "url": f"/files/{rel}"}
+
+
+@router.delete("/drafts/{draft_id}/skus/{row_id}")
+def delete_draft_sku(draft_id: int, row_id: int, db: Session = Depends(get_db)):
+    """删行的语义 = 这个平台不上这个规格（只删本方案的行，基础 SKU 池不动）。"""
+    draft = _get_draft(db, draft_id)
+    try:
+        ds.delete_draft_sku(db, draft, ds.get_draft_sku(db, draft, row_id))
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return ds.serialize_draft(db, draft.product, draft)
+
+
+class BulkStatusIn(BaseModel):
+    status: str
+    row_ids: list[int] = []
+
+
+@router.post("/drafts/{draft_id}/skus/bulk-status")
+def bulk_status(draft_id: int, payload: BulkStatusIn, db: Session = Depends(get_db)):
+    draft = _get_draft(db, draft_id)
+    try:
+        changed = ds.bulk_draft_sku_status(db, draft, payload.status,
+                                           payload.row_ids or None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"updated": changed, "draft": ds.serialize_draft(db, draft.product, draft)}
+
+
+class BulkStockIn(BaseModel):
+    source_stock: Optional[int] = None
+
+
+@router.post("/drafts/{draft_id}/skus/bulk-stock")
+def bulk_stock(draft_id: int, payload: BulkStockIn, db: Session = Depends(get_db)):
+    draft = _get_draft(db, draft_id)
+    changed = ds.bulk_draft_sku_stock(db, draft, payload.source_stock)
+    return {"updated": changed, "draft": ds.serialize_draft(db, draft.product, draft)}
+
+
+class BulkDeleteIn(BaseModel):
+    row_ids: list[int]
+
+
+@router.post("/drafts/{draft_id}/skus/bulk-delete")
+def bulk_delete(draft_id: int, payload: BulkDeleteIn, db: Session = Depends(get_db)):
+    draft = _get_draft(db, draft_id)
+    if not payload.row_ids:
+        raise HTTPException(400, "请先选择要删的规格")
+    changed = ds.bulk_delete_draft_skus(db, draft, payload.row_ids)
+    return {"deleted": changed, "draft": ds.serialize_draft(db, draft.product, draft)}
+
+
+class StatusBySpecIn(BaseModel):
+    dim: str
+    value: str
+    status: str
+
+
+@router.post("/drafts/{draft_id}/skus/status-by-spec")
+def status_by_spec(draft_id: int, payload: StatusBySpecIn,
+                   db: Session = Depends(get_db)):
+    """按规格值批量设上下架（「所有 XXL 全部不上架」这类）。"""
+    draft = _get_draft(db, draft_id)
+    try:
+        changed = ds.set_draft_sku_status_by_spec(db, draft, payload.dim,
+                                                  payload.value, payload.status)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    return {"updated": changed, "draft": ds.serialize_draft(db, draft.product, draft)}
+
+
+@router.post("/products/{product_id}/plans/unlist-out-of-stock")
+def unlist_out_of_stock(product_id: int, db: Session = Depends(get_db)):
+    """把「货源断货」的规格在全部平台方案里设为不上架（省得每张表点一遍）。"""
+    product = _get_product(db, product_id)
+    changed = ds.unlist_out_of_stock_all_drafts(db, product.id)
     return {"updated": changed}
 
 
-# ---------- 图片组（F3） ----------
+@router.get("/products/{product_id}/out-of-stock-rows")
+def out_of_stock_rows(product_id: int, db: Session = Depends(get_db)):
+    """各方案里货源断货的行（货源监看按规格下钻用）。"""
+    _get_product(db, product_id)
+    return ds.out_of_stock_row_ids(db, product_id)
+
+
+# ---------- 图片组 ----------
 
 class DraftImageIn(BaseModel):
-    image_type: str                  # main | detail | spec | video
-    image_id: Optional[int] = None   # 引用基础素材（共享文件）
-    local_path: Optional[str] = None  # 方案专属图
+    image_type: str
+    image_id: Optional[int] = None
+    local_path: Optional[str] = None
     spec_value: Optional[str] = None
 
 
@@ -170,6 +331,81 @@ def delete_draft_image(draft_id: int, image_row_id: int, db: Session = Depends(g
     return ds.serialize_draft(db, draft.product, draft)
 
 
+@router.post("/drafts/{draft_id}/images/{image_row_id}/replace")
+async def replace_draft_image(draft_id: int, image_row_id: int, file: UploadFile,
+                              db: Session = Depends(get_db)):
+    """方案里替换某张图（主图/详情图）：落到 platform/{平台}/，只影响本方案。"""
+    from app.config import PRODUCTS_DIR
+    from app.images.downloader import _ext_from_url
+
+    draft = _get_draft(db, draft_id)
+    row = db.execute(select(DraftImage).where(
+        DraftImage.id == image_row_id,
+        DraftImage.draft_id == draft.id)).scalars().first()
+    if row is None:
+        raise HTTPException(404, "图片记录不存在")
+    product = draft.product
+    lib = "domestic" if product.source_platform == "1688" else "overseas"
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "上传文件为空")
+    ext = _ext_from_url(file.filename or "x.jpg")
+    directory = (PRODUCTS_DIR / lib / product.product_code / "platform"
+                 / draft.platform)
+    directory.mkdir(parents=True, exist_ok=True)
+    file_name = (f"{row.image_type}-{row.sort_order // 10 or 1:03d}"
+                 f"-{int(time.time() % 100000):05d}{ext}")
+    (directory / file_name).write_bytes(content)
+    row.local_path = (f"products/{lib}/{product.product_code}/platform/"
+                      f"{draft.platform}/{file_name}")
+    row.image_id = None          # 换成方案专属图后不再指向基础素材
+    db.commit()
+    return {"url": f"/files/{row.local_path}", "local_path": row.local_path}
+
+
+@router.post("/drafts/{draft_id}/video")
+async def replace_draft_video(draft_id: int, file: UploadFile,
+                              db: Session = Depends(get_db)):
+    """方案视频替换（0~1 个）：落到 platform/{平台}/video/。"""
+    from app.config import PRODUCTS_DIR
+    from app.images.downloader import _ext_from_url
+
+    draft = _get_draft(db, draft_id)
+    product = draft.product
+    content = await file.read()
+    if not content:
+        raise HTTPException(400, "上传文件为空")
+    ext = _ext_from_url(file.filename or "v.mp4") or ".mp4"
+    lib = "domestic" if product.source_platform == "1688" else "overseas"
+    directory = (PRODUCTS_DIR / lib / product.product_code
+                 / "platform" / draft.platform / "video")
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / f"video{ext}").write_bytes(content)
+    rel = (f"products/{lib}/{product.product_code}/platform/{draft.platform}"
+           f"/video/video{ext}")
+    row = db.execute(select(DraftImage).where(
+        DraftImage.draft_id == draft.id,
+        DraftImage.image_type == "video")).scalars().first()
+    if row is None:
+        ds.add_draft_image(db, draft, "video", None, rel, None)
+    else:
+        row.local_path = rel
+        row.image_id = None
+        db.commit()
+    return {"local_path": rel, "url": f"/files/{rel}"}
+
+
+@router.delete("/drafts/{draft_id}/video")
+def delete_draft_video(draft_id: int, db: Session = Depends(get_db)):
+    draft = _get_draft(db, draft_id)
+    row = db.execute(select(DraftImage).where(
+        DraftImage.draft_id == draft.id,
+        DraftImage.image_type == "video")).scalars().first()
+    if row is not None:
+        ds.remove_draft_image(db, draft, row.id)
+    return {"ok": True}
+
+
 class ReorderIn(BaseModel):
     image_type: str
     ordered_ids: list[int]
@@ -184,7 +420,6 @@ def reorder_images(draft_id: int, payload: ReorderIn, db: Session = Depends(get_
 
 @router.post("/drafts/{draft_id}/images/copy-from-base")
 def copy_from_base(draft_id: int, payload: dict, db: Session = Depends(get_db)):
-    """从基础素材补拷某一类图（只复制记录，共享文件）。"""
     draft = _get_draft(db, draft_id)
     image_type = (payload or {}).get("image_type")
     if image_type not in ("main", "detail", "spec", "video"):
@@ -193,37 +428,31 @@ def copy_from_base(draft_id: int, payload: dict, db: Session = Depends(get_db)):
     return {"added": added, "draft": ds.serialize_draft(db, draft.product, draft)}
 
 
+# ---------- 就绪度 ----------
+
 @router.get("/drafts/{draft_id}/readiness")
 def draft_readiness(draft_id: int, db: Session = Depends(get_db)):
     draft = _get_draft(db, draft_id)
-    result = ds.score_draft(db, draft.product, draft)
-    return {**result, "platform": draft.platform,
-            "platform_label": (ds.template_map(db).get(draft.platform).label
-                               if ds.template_map(db).get(draft.platform)
-                               else draft.platform)}
+    return ds.score_draft(db, draft.product, draft)
 
 
 @router.get("/products/{product_id}/readiness")
 def product_readiness(product_id: int, platform: Optional[str] = None,
                       db: Session = Depends(get_db)):
-    """指定商品的各平台方案就绪度（不传 platform 返回全部方案）。"""
     product = _get_product(db, product_id)
-    plans = ds.product_plans(db, product)
     out = []
-    for d in plans["drafts"]:
+    for d in ds.product_plans(db, product)["drafts"]:
         if platform and d["platform"] != platform:
             continue
-        draft = _get_draft(db, d["id"])
-        out.append(ds.score_draft(db, product, draft))
+        out.append(ds.score_draft(db, product, _get_draft(db, d["id"])))
     return {"platform": platform, "results": out}
 
 
-# ---------- 素材包导出 / 批量传回 / 清空（F4/F5/F6） ----------
+# ---------- 素材包导出 / 传回 / 清空（F4/F5/F6） ----------
 
 @router.get("/products/{product_id}/asset-package")
 def export_asset_package(product_id: int, draft_id: Optional[int] = None,
                          db: Session = Depends(get_db)):
-    """导出素材包 zip（按「序号-类型」目录结构 + 商品信息.txt）。"""
     from urllib.parse import quote
 
     from fastapi.responses import StreamingResponse
@@ -241,15 +470,13 @@ def export_asset_package(product_id: int, draft_id: Optional[int] = None,
 @router.get("/products/asset-package/batch")
 def export_asset_package_batch(product_ids: str, draft_platform: Optional[str] = None,
                                db: Session = Depends(get_db)):
-    """批量导出素材包（多个商品打成一个 zip）。"""
     from urllib.parse import quote
 
     from fastapi.responses import StreamingResponse
     ids = [int(x) for x in product_ids.split(",") if x.strip().isdigit()]
     if not ids:
         raise HTTPException(400, "请先选择商品")
-    products = [db.get(Product, i) for i in ids]
-    products = [p for p in products if p is not None]
+    products = [p for p in (db.get(Product, i) for i in ids) if p is not None]
     buf, filename = ias.build_asset_package_batch(db, products, draft_platform)
     return StreamingResponse(
         buf, media_type="application/zip",
@@ -259,12 +486,10 @@ def export_asset_package_batch(product_ids: str, draft_platform: Optional[str] =
 
 @router.post("/products/{product_id}/asset-package/preview")
 def preview_asset_import(product_id: int, payload: dict, db: Session = Depends(get_db)):
-    """传回前预览：将影响哪些图、规格图缺哪些（V2.1 §7 安全机制）。"""
     product = _get_product(db, product_id)
     folder = (payload or {}).get("folder") or ""
     target = (payload or {}).get("target") or "base"
-    draft_id = (payload or {}).get("draft_id")
-    draft = _get_draft(db, draft_id) if draft_id else None
+    draft = _get_draft(db, payload["draft_id"]) if (payload or {}).get("draft_id") else None
     try:
         return ias.preview_import(db, product, folder, target, draft)
     except ValueError as e:
@@ -273,12 +498,10 @@ def preview_asset_import(product_id: int, payload: dict, db: Session = Depends(g
 
 @router.post("/products/{product_id}/asset-package/import")
 def import_asset_package(product_id: int, payload: dict, db: Session = Depends(get_db)):
-    """批量传回（按文件名归位）：规格图必须齐、主图/详情图自由增减。"""
     product = _get_product(db, product_id)
     folder = (payload or {}).get("folder") or ""
     target = (payload or {}).get("target") or "base"
-    draft_id = (payload or {}).get("draft_id")
-    draft = _get_draft(db, draft_id) if draft_id else None
+    draft = _get_draft(db, payload["draft_id"]) if (payload or {}).get("draft_id") else None
     try:
         return ias.import_asset_folder(db, product, folder, target, draft)
     except ValueError as e:
@@ -287,12 +510,10 @@ def import_asset_package(product_id: int, payload: dict, db: Session = Depends(g
 
 @router.post("/products/{product_id}/asset-package/import-batch")
 def import_asset_batch(product_id: int, payload: dict, db: Session = Depends(get_db)):
-    """选总目录批量传回：扫描子目录，按货号匹配商品（V2.1 §7）。"""
     product = _get_product(db, product_id)
     root = (payload or {}).get("root") or ""
     target = (payload or {}).get("target") or "base"
-    draft_id = (payload or {}).get("draft_id")
-    draft = _get_draft(db, draft_id) if draft_id else None
+    draft = _get_draft(db, payload["draft_id"]) if (payload or {}).get("draft_id") else None
     try:
         return ias.import_asset_batch(db, root, target, draft)
     except ValueError as e:
@@ -301,7 +522,6 @@ def import_asset_batch(product_id: int, payload: dict, db: Session = Depends(get
 
 @router.post("/assets/undo/{batch_id}")
 def undo_asset_import(batch_id: str, db: Session = Depends(get_db)):
-    """撤销本次导入（保留最近一次，V2.1 §7）。"""
     try:
         return ias.undo_import(db, batch_id)
     except ValueError as e:
@@ -314,14 +534,13 @@ def latest_undoable(db: Session = Depends(get_db)):
 
 
 class ClearAssetsIn(BaseModel):
-    target: str = "base"             # base | draft
+    target: str = "base"
     draft_id: Optional[int] = None
-    image_types: list[str] = []      # main | detail | spec | video
+    image_types: list[str] = []
 
 
 @router.post("/products/{product_id}/assets/clear")
 def clear_assets(product_id: int, payload: ClearAssetsIn, db: Session = Depends(get_db)):
-    """全部清空（先自动备份可撤销；原图移回收站，V2.1 §7/F6）。"""
     product = _get_product(db, product_id)
     draft = _get_draft(db, payload.draft_id) if payload.draft_id else None
     try:
@@ -341,7 +560,7 @@ async def upload_assets(
     files: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
 ):
-    """批量上传（F6）：支持按主图/详情图/规格图/视频分类上传到基础素材或某个平台方案。"""
+    """批量上传（F6）：按主图/详情图/规格图/视频分类传到基础素材或某个平台方案。"""
     product = _get_product(db, product_id)
     draft = _get_draft(db, draft_id) if draft_id else None
     try:
@@ -358,7 +577,6 @@ async def upload_assets(
 
 @router.get("/drafts/{draft_id}/listing-package")
 def export_listing_package(draft_id: int, db: Session = Depends(get_db)):
-    """导出该平台方案的完整发布素材（含文案与已上架规格的图，SKU 重新连续编号）。"""
     from urllib.parse import quote
 
     from fastapi.responses import StreamingResponse

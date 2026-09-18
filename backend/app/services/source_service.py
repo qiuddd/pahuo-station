@@ -17,7 +17,7 @@ from app.logging_setup import init_logging
 from app.models import (CHANGE_SEVERITY_LABELS, CHANGE_TYPE_LABELS, Product,
                         ProductSku, SourceChangeLog, SourcePriceHistory,
                         Supplier, SupplierOffer)
-from app.services.product_service import parse_spec, stock_status
+from app.services.product_service import parse_spec, spec_display, stock_status
 
 logger = init_logging()
 
@@ -215,22 +215,105 @@ def _fmt_cents(v: Optional[int]) -> Optional[str]:
 def record_snapshot(db: Session, product: Product,
                     offer: Optional[SupplierOffer] = None,
                     upstream_status: Optional[str] = None) -> None:
-    """写一条货源快照（每次刷新留痕）。"""
+    """写货源快照（每次刷新留痕）。
+
+    商品级一条 + **每条规格一条**（带 sku_id）—— 货源监想要能定位到
+    「具体哪个规格断货了 / 哪个规格涨价了」，只记商品级是不够的。
+    """
     min_stock = min([s.source_stock for s in product.skus
                      if s.source_stock is not None], default=None)
+    now = datetime.now()
     db.add(SourcePriceHistory(
         product_id=product.id,
         offer_id=offer.id if offer else None,
-        captured_at=datetime.now(),
+        captured_at=now,
         source_price_cents=_min_source_price(product),
         shipping_fee_cents=product.source_shipping_fee_cents,
         stock=min_stock,
         upstream_status=upstream_status or product.source_product_status))
+    for sku in product.skus:
+        db.add(SourcePriceHistory(
+            product_id=product.id,
+            sku_id=sku.id,
+            offer_id=offer.id if offer else None,
+            captured_at=now,
+            source_price_cents=sku.source_unit_price_cents,
+            shipping_fee_cents=product.source_shipping_fee_cents,
+            stock=sku.source_stock,
+            upstream_status=upstream_status or product.source_product_status))
     if offer is not None:
         offer.source_price_cents = _min_source_price(product)
         offer.shipping_fee_cents = product.source_shipping_fee_cents
         offer.stock = min_stock
-        offer.last_captured_at = datetime.now()
+        offer.last_captured_at = now
+
+
+def spec_rows(db: Session, product_id: int) -> list[dict]:
+    """把某个商品的**每条规格**列出来：当前价、上次价、涨跌、库存、是否断货。
+
+    这是「货源监看」下钻到规格级的数据源——断货常常只有某几个规格，
+    只看商品级看不到是哪个。
+    """
+    product = db.get(Product, product_id)
+    if product is None:
+        return []
+    # 每条 SKU 最近两次快照
+    rows = db.execute(select(SourcePriceHistory).where(
+        SourcePriceHistory.product_id == product_id,
+        SourcePriceHistory.sku_id.is_not(None)).order_by(
+        SourcePriceHistory.id.desc())).scalars().all()
+    latest: dict[int, SourcePriceHistory] = {}
+    prev: dict[int, SourcePriceHistory] = {}
+    for r in rows:
+        if r.sku_id not in latest:
+            latest[r.sku_id] = r
+        elif r.sku_id not in prev:
+            prev[r.sku_id] = r
+
+    out: list[dict] = []
+    for sku in sorted(product.skus, key=lambda s: s.id):
+        last = latest.get(sku.id)
+        before = prev.get(sku.id)
+        price = sku.source_unit_price_cents
+        delta = None
+        if before is not None and before.source_price_cents is not None \
+                and price is not None:
+            delta = price - before.source_price_cents
+        out.append({
+            "sku_id": sku.id,
+            "internal_sku_code": sku.internal_sku_code,
+            "spec": spec_display(parse_spec(sku.work_specification_json)
+                                 or parse_spec(sku.source_specification_json)) or "—",
+            "spec_values": [i.get("value", "") for i in (
+                parse_spec(sku.work_specification_json)
+                or parse_spec(sku.source_specification_json))],
+            "source_price_cents": price,
+            "prev_price_cents": before.source_price_cents if before else None,
+            "price_delta_cents": delta,
+            "stock": sku.source_stock,
+            "stock_status": sku.stock_status or stock_status(sku.source_stock, 0),
+            "out_of_stock": sku.source_stock == 0,
+            "captured_at": last.captured_at.isoformat() if last else None,
+            "listing": sku.manual_sale_status or "unlisted",
+        })
+    # 断货的排最前，其次有价格变动的
+    out.sort(key=lambda r: (not r["out_of_stock"],
+                            not (r["price_delta_cents"] or 0)))
+    return out
+
+
+def product_spec_summary(db: Session, product_id: int) -> dict:
+    """商品级汇总（监看表里直接显示，不用展开就能看出这个货有没有规格断货）。"""
+    rows = spec_rows(db, product_id)
+    dead = [r for r in rows if r["out_of_stock"]]
+    changed = [r for r in rows if r["price_delta_cents"]]
+    return {
+        "total_specs": len(rows),
+        "out_of_stock_specs": len(dead),
+        "out_of_stock_names": [r["spec"] for r in dead][:6],
+        "price_changed_specs": len(changed),
+        "changed_names": [r["spec"] for r in changed][:6],
+    }
 
 
 def diff_and_log(db: Session, product: Product, new_price: Optional[int],
@@ -627,6 +710,8 @@ def monitor_rows(db: Session, library: Optional[str] = None,
     for p in products:
         # 这里要 ORM 对象（要读 last_captured_at 等字段），不能复用序列化后的 dict
         ensure_primary_offer(db, p)
+        # 规格级汇总：不用展开就能看出这个货有没有规格断货/涨价
+        summary = product_spec_summary(db, p.id)
         offers = db.execute(select(SupplierOffer).where(
             SupplierOffer.product_id == p.id).order_by(
             SupplierOffer.is_primary.desc(),
@@ -677,14 +762,21 @@ def monitor_rows(db: Session, library: Optional[str] = None,
                 "last_captured_at": captured.isoformat() if captured else None,
                 "stale": stale,
                 "out_of_stock": offer.stock == 0 if offer.stock is not None else False,
+                # 规格级汇总（点开行看每条规格的明细）
+                "total_specs": summary["total_specs"],
+                "out_of_stock_specs": summary["out_of_stock_specs"],
+                "out_of_stock_names": summary["out_of_stock_names"],
+                "price_changed_specs": summary["price_changed_specs"],
+                "changed_names": summary["changed_names"],
             })
     if q:
         needle = q.strip().lower()
         rows = [r for r in rows
                 if needle in (r["product_code"] or "").lower()
                 or needle in (r["title"] or "").lower()]
-    # 重要变更排前面：断货 → 涨跌 → 陈旧
-    rows.sort(key=lambda r: (not r["out_of_stock"],
+    # 排序：主货源永远第一（它是定价依据），其余按「断货 → 陈旧 → 变动幅度」排
+    rows.sort(key=lambda r: (not r["is_primary"],
+                             not r["out_of_stock"],
                              r["stale"],
                              -(abs(r["price_delta_cents"] or 0))))
     return {"items": rows, "total": len(rows), "stale_days": stale_days}

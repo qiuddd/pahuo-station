@@ -180,15 +180,24 @@ def sort_skus_by_page_order(db: Session, product: Product, skus: list) -> list:
 
 def serialize_sku(sku: ProductSku, rules, esettings, threshold: int,
                   suggest_cache: dict,
-                  source_shipping_fee_cents: Optional[int] = None) -> dict:
+                  source_shipping_fee_cents: Optional[int] = None,
+                  context=None) -> dict:
+    """把一条 SKU 行序列化成前端表格用的形状。
+
+    context（V2.1）：平台方案要用自己的市场/平台/重量算成本（关税、跨境物流等），
+    基础素材不传（None）—— 引擎里新基准默认关闭，不传的行为与以前完全一致。
+    """
     source_price = sku.source_unit_price_cents
-    if source_price not in suggest_cache:
+    cache_key = source_price if context is None else (
+        source_price, getattr(context, "market", None),
+        getattr(context, "platform", None), getattr(context, "weight_kg", None))
+    if cache_key not in suggest_cache:
         from app.pricing.engine import suggest_min_list_price
-        suggest_cache[source_price] = suggest_min_list_price(
-            source_price, rules, esettings, source_shipping_fee_cents)
+        suggest_cache[cache_key] = suggest_min_list_price(
+            source_price, rules, esettings, source_shipping_fee_cents, context)
     pricing = compute_pricing(sku.list_price_cents, source_price, rules, esettings,
-                              source_shipping_fee_cents)
-    suggested = suggest_cache[source_price]
+                              source_shipping_fee_cents, context)
+    suggested = suggest_cache[cache_key]
     pricing_dict = {
         "list_price_cents": pricing.list_price_cents,
         "discount_total_cents": pricing.discount_total_cents,

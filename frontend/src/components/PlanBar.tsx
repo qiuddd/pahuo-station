@@ -1,5 +1,5 @@
 import { App, Dropdown, Tooltip } from 'antd'
-import { DeleteOutlined, DownOutlined, PlusOutlined } from '@ant-design/icons'
+import { DeleteOutlined, DownOutlined } from '@ant-design/icons'
 import { usePlanMutations } from '../api/planHooks'
 import type { PlatformDraft } from '../api/types'
 import { DRAFT_STATUS_LABELS, type DraftStatus } from '../api/types'
@@ -21,19 +21,6 @@ interface Props {
 export default function PlanBar({ productId, plans, platform, onChange, scores }: Props) {
   const { message } = App.useApp()
   const mut = usePlanMutations(productId)
-
-  const existing = new Set(plans.drafts.map((d) => d.platform))
-  const available = plans.templates.filter((t) => t.enabled && !existing.has(t.code))
-
-  const create = (code: string) => {
-    mut.create.mutate(code, {
-      onSuccess: (d) => {
-        message.success(`已新建「${d.platform_label}」方案，默认从基础素材复制了一份`)
-        onChange(code)
-      },
-      onError: (e) => message.error(e.message),
-    })
-  }
 
   return (
     <div className="plan-bar">
@@ -68,19 +55,11 @@ export default function PlanBar({ productId, plans, platform, onChange, scores }
             </button>
           )
         })}
-        {available.length > 0 && (
-          <Dropdown
-            trigger={['click']}
-            menu={{
-              items: available.map((t) => ({ key: t.code, label: t.label })),
-              onClick: ({ key }) => create(key),
-            }}
-          >
-            <button type="button" className="chip label-only" disabled={mut.create.isPending}>
-              <PlusOutlined /> <span style={{ marginLeft: 5 }}>新建方案</span>
-            </button>
-          </Dropdown>
-        )}
+      {plans.drafts.length === 0 && (
+        <span style={{ fontSize: 11.5, color: 'var(--label-4)' }}>
+          还没有平台方案 —— 到商品库勾选商品后点「新建方案」，会把这个商品的基础素材整套复制一份
+        </span>
+      )}
       </div>
 
       {platform !== BASE && (
