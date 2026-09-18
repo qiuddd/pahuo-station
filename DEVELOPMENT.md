@@ -1,7 +1,8 @@
 # 爬货小站 — 开发与维护手册（DEVELOPMENT.md）
 
 > 本文件是开发与维护问题的**唯一权威**；使用说明见 [README.md](README.md)，需求唯一标准见根目录 PRD 文档。
-> 文档版本：2026-09-18 晚（**v0.2.1：平台方案改为「底座的整套副本」**——新建移到商品库外围并支持批量、方案与基础素材**共用同一张 SKU 表格**、新增「从基础素材同步」、分页/宽度自适应、货源监看可下钻到规格；v0.2.0（**上架前准备工作台 V2.1**：平台方案/规格上架子集/素材包往返/就绪度体检/
+> 文档版本：2026-09-18 深夜（**v0.2.2：方案切换提到商品库顶部**——商品库顶部选中方案后整表按该方案出数据（`list_products(platform=...)` → `draft_service.serialize_product_plan`），详情抽屉只跟随不再自己切；修「点总成本展开无效」（costItems 原从子行取、子行要展开才存在）、去掉就绪度列、重排操作列按钮）
+> 上一版：**v0.2.1：平台方案改为「底座的整套副本」**——新建移到商品库外围并支持批量、方案与基础素材**共用同一张 SKU 表格**、新增「从基础素材同步」、分页/宽度自适应、货源监看可下钻到规格；v0.2.0（**上架前准备工作台 V2.1**：平台方案/规格上架子集/素材包往返/就绪度体检/
 > 货源监看/跨境成本；新增 9 张表与 4 个 service；补浏览器实机检查脚本与 5 条新踩坑）
 > 上一版：2026-09-18（版本号收敛到根目录 VERSION 单一来源 + CHANGELOG；补打 tag 与回滚流程）
 
@@ -216,30 +217,36 @@ Modal/Drawer/Popconfirm/Tooltip/message）。**新增界面元素时优先照原
   `market`（按市场费率表）、`platform`（按平台费率表）。要用到商品上下文时传 `CostContext`
   （weight_kg / market / platform），不传则市场/平台按 0 计、重量项不计入并写进 `errors`
 
-### 2.4 平台方案与素材包流程（V2.1）
+### 2.4 平台方案与素材包流程（V2.1/v0.2.2）
 
-**核心口径（2026-09-18 用户明确，改这块前务必先读）**：
-基础素材（1688）是**底座**，平台方案是把整套数据**深拷贝**出来的**独立副本**。
-在方案里改价/换图/改规格/删行都只影响本方案；**编辑界面与基础素材完全一致**——
-前端用的是**同一张 SKU 表格、同一套图片页签、同一套工具行**，只是数据源与写接口按模式路由
-（`ProductDetailDrawer` 里的 `editingPlan` / `skus` / `saveSkuRow` / `saveBulkStatus` /
-`removeSkuRows` / `uploadSkuImage` / `saveInfoField` 这几个包装函数就是路由点）。
+**两条核心口径（改这块前务必先读）**：
 
-- **建方案**：商品库勾选商品 → 「新建方案」→ 选平台（支持批量，`POST /api/products/plans/batch`）。
-  `draft_service.create_draft` 调 `copy_skus_to_draft(only_new=False)` + `copy_images_to_draft()`
-  整套深拷贝（规格写法/货源价/库存/定价/规格图/上架状态/图片组/视频全带上）
+1. **平台方案 = 底座的整套副本**。基础素材（1688）是底座，方案是把它整套深拷贝出来的独立副本；
+   在方案里改价/换图/改规格/删行只影响本方案，**基础 SKU 池永远是全量事实**。
+   `draft_skus` 是 `product_skus` 的完整镜像（字段一一对应）。
+2. **方案在「商品库顶部」切换**（不是详情抽屉里）。商品库顶部那个 `当前方案 [1688 方案][小红书方案]…`
+   选中哪个，**整张表就按那个方案出数据**；详情抽屉只跟随，不再有自己的切换。
+
+- **按方案出整表**：`list_products(platform=...)` 在 `platform != 'base'` 时，
+  对每个商品调 `draft_service.serialize_product_plan`（返回**与基础素材相同的形状**，
+  另带 `plan` 元信息）；没有该方案的商品仍按底座显示并标 `plan.exists=false`
+- **前端路由点**：抽屉里 `editingPlan` / `skus` / `saveSkuRow` / `saveBulkStatus` /
+  `removeSkuRows` / `uploadSkuImage` / `saveInfoField` 这几个包装函数按模式路由。
+  **绕过它们直接调 `patchSku.mutate` 就会写到基础素材去**（有红线测试守）。
+  抽屉的 `platform` 由商品库传入（`<ProductDetailDrawer platform={activePlatform} />`）
+- **建方案**：商品库工具栏勾选商品 → 「新建方案」→ 选平台
+  （`POST /api/products/plans/batch`）。`create_draft` 调
+  `copy_skus_to_draft(only_new=False)` + `copy_images_to_draft()` 整套深拷贝
 - **行的 CRUD**：接口与 `/api/skus` **一一对应**（`PATCH/DELETE /drafts/{id}/skus/{row_id}`、
-  `POST /drafts/{id}/skus`、`bulk-status` / `bulk-stock` / `bulk-delete` / `status-by-spec`），
-  所以前端能共用一套保存逻辑。**删行 = 这个平台不上这个规格**（`delete_draft_sku`），
-  底座 `product_skus` 一行都不会少
+  `POST /drafts/{id}/skus`、`bulk-status` / `bulk-stock` / `bulk-delete` / `status-by-spec`）。
+  **删行 = 这个平台不上这个规格**，底座一行都不会少
 - **从基础素材同步**：`sync_from_base` → `copy_skus_to_draft(only_new=True)` 按
-  `base_source_sku_id` 只补底座新增的规格（方案里改过的行不动），并给方案里缺规格图的行补图
+  `base_source_sku_id` 只补底座新增的规格（方案里改过的行不动），并给缺规格图的行补图
 - **规格文案映射**：`update_draft` 收到 `spec_text` 时调 `_apply_spec_mapping`，
   把映射落到本方案**每一行**的 `work_specification_json` 上（底座不动）
 - **就绪度**（`compute_ready_score`）：「本平台上架」= 行自己的 `manual_sale_status == 'listed'`。
   9 项加权合计 100；列表页、概览条数字、筛选结果必须用同一份计算
-  （`ready_summary` 只对当前选中平台现算，其他平台读落库的 `ready_score`，
-  否则 100 个商品 × 3 个方案会把列表拖慢三倍）
+  （`ready_summary` 只对当前选中平台现算，其他平台读落库的 `ready_score`）
 - **素材包**：导出 `/api/products/{id}/asset-package`；文件名由 `sanitize_spec_value()` 生成
   （**导出与传回必须同一套**，见 §4 排查表）；传回按类型归位（主图/详情图自由增减、
   规格图按规格值必须对应，缺了只警告不阻断）；原图进 `data/trash/assets/{批次}/`，
@@ -342,6 +349,8 @@ cd backend ; python ui_check_v21.py
 | **概览条的数字和「点进去筛选出的条数」对不上** | 概览条、就绪度列、筛选结果必须共用 `ready_summary()` 的同一份计算结果。曾经列表用现算、概览条读落库缓存，出现「概览说 3 个未就绪、点进去只有 1 个」。`tests/test_sources_v21.py::test_overview_not_ready_matches_list_filter` 专门守这条 |
 | **打开商品库明显变慢** | 就绪度要按 SKU 算建议价（二分搜索），很贵。`ready_summary()` 现在只对**当前选中平台**现算，其他平台读落库的 `ready_score`——别改回「每个方案都现算」，100 个商品 × 3 个方案会慢三倍。量法：`GET /api/products?library=domestic&page_size=13&platform=xiaohongshu` 的耗时（正常 < 1.5s） |
 | **改完某个前端文件，git diff 把整篇都标成改动** | 行尾被改写了（仓库里前端文件是 CRLF）。**不要用 `sed -i` 改这些文件**（会把 CRLF 翻成 LF，diff 冒出几千行噪音，2026-09-18 踩过）。已经改坏了就二进制模式补回来：`raw.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')`。核对办法：比对 `git show HEAD:<文件>` 与当前文件的 CRLF 行数 |
+| **商品库顶部切了方案，某几行还是底座数据** | 那几行是「未建该方案」——正常（行里会标出来）。给它们建方案：勾选商品 → 工具栏「新建方案」→ 选同一个平台 |
+| **详情抽屉里找不到方案切换** | v0.2.2 起方案只在**商品库顶部**切（用户口径）。抽屉只显示「当前编辑 X 方案」并跟随；想换平台回商品库切 |
 | **方案里改的东西「跑到」基础素材上了** | 抽屉里所有写操作都必须走模式路由包装（`saveSkuRow` / `saveBulkStatus` / `removeSkuRows` / `uploadSkuImage` / `saveInfoField`）。直接调 `patchSku.mutate` 就会写到基础素材去。改抽屉时**不要绕过这几个包装**；`tests/test_platform_v21.py` 有「改方案不影响底座」「删方案行不减少底座 SKU」两条红线测试守着 |
 | **新建方案后方案里的规格全是「未上架」** | 这是**对的**——方案是底座的忠实副本，底座 SKU 默认状态就是 `unlisted`。方案里点「全部上架」一次即可（不必逐个点）。不要为了「看起来更好」而在建方案时擅自改状态 |
 | **改了 `draft_skus` 结构后启动报字段错 / 方案里没规格行** | `draft_skus` 在 2026-09-18 从「勾选层」重建过（`migrations.py::_draft_skus_is_old_shape`）。旧勾选层无法映射到新结构，迁移会 DROP 重建；`platform_drafts` 保留，到方案里点「从基础素材同步」即可补回全部规格行 |

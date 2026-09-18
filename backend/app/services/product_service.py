@@ -407,6 +407,17 @@ def list_products(db: Session, *, q: str | None = None,
                  if latest_refresh.get(p.id) is None
                  or latest_refresh[p.id] < cutoff}
 
+    # V2.1：商品库顶部的「当前方案」—— 选了某个平台就整表切到那个方案的数据
+    plan_mode = bool(platform and platform != "base")
+    plan_map: dict[int, object] = {}
+    if plan_mode:
+        from app.models import PlatformDraft
+        drafts = db.execute(select(PlatformDraft).where(
+            PlatformDraft.product_id.in_([p.id for p in products]),
+            PlatformDraft.platform == platform)
+            .options(selectinload(PlatformDraft.skus))).scalars().all()
+        plan_map = {d.product_id: d for d in drafts}
+
     dup_ids: set[int] = set()
     if duplicate:
         from app.services.audit_service import duplicate_product_ids
@@ -459,9 +470,17 @@ def list_products(db: Session, *, q: str | None = None,
             if not ready_map.get(p.id, {}).get("not_ready"):
                 continue
 
-        serialized = serialize_product(db, p, rules, esettings, threshold,
-                                       override_map=override_map)
-        # 就绪度列 / 数据陈旧标记（V2.1 F10、§9）
+        if plan_mode and p.id in plan_map:
+            from app.services import draft_service as _ds
+            serialized = _ds.serialize_product_plan(
+                db, p, plan_map[p.id], rules, esettings, threshold)
+        else:
+            serialized = serialize_product(db, p, rules, esettings, threshold,
+                                           override_map=override_map)
+            if plan_mode:
+                # 这个商品还没有该平台的方案：仍按基础素材显示，但明确标出来
+                serialized["plan"] = {"exists": False, "platform": platform}
+        # 就绪度 / 数据陈旧标记（V2.1 F10、§9）
         serialized["readiness"] = ready_map.get(p.id, {})
         serialized["active_platform"] = active_platform
         serialized["stale_source"] = p.id in stale_ids

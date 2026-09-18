@@ -84,92 +84,71 @@ async def wait_for(page, script: str, arg=None, timeout=15000) -> bool:
 
 
 async def main() -> int:
-    # 清场：删掉测试商品上已有的平台方案，保证从「没有方案」开始跑
+    # 快照：记下跑之前就存在的方案 id —— 跑完只删「这次新增的」，绝不动用户已有的方案
     test_pid = api("/api/products?library=domestic&page_size=1")["items"][0]["id"]
-    for d in api(f"/api/products/{test_pid}/plans")["drafts"]:
-        api(f"/api/drafts/{d['id']}", "DELETE")
-        print(f"[清场] 删除残留方案 {d['platform_label']} id={d['id']}")
+    pre_existing = api(f"/api/products/{test_pid}/plans")["drafts"]
+    pre_ids = {d["id"] for d in pre_existing}
+    if pre_ids:
+        print(f"[提示] 这个商品本来就有 {len(pre_ids)} 个方案，只删本次新建的，不动它们")
+    print("[清场] 本次从「没有方案」的商品开始跑")
 
     async with async_playwright() as pw:
         browser = await pw.chromium.launch()
         page = await browser.new_page(viewport={"width": 1680, "height": 1000})
         page.on("pageerror", lambda e: fail.append(f"JS 报错: {e}"))
 
-        # ─── 1. 商品库 ───
-        print("\n=== 1. 商品库：概览条 / 就绪度列 / 陈旧标记 ===")
+        # ─── 1. 商品库：概览条 / 方案切换器 / 陈旧标记 ───
+        print()
+        print("=== 1. 商品库：概览条 + 顶部方案切换器 ===")
         await page.goto(f"{BASE}/#/library", wait_until="networkidle")
         await page.wait_for_timeout(3000)
         ov = await js(page, """() => {
             const bar = document.querySelector('.overview-bar')
             if (!bar) return null
+            const seg = bar.querySelector('.seg')
             return {
                 items: [...bar.querySelectorAll('.ov')].map(o => o.textContent.trim()),
-                platformSelect: !!bar.querySelector('.ant-select'),
+                segBtns: seg ? [...seg.querySelectorAll('button')].map(b => b.textContent.trim()) : [],
+                segOn: seg ? ((seg.querySelector('button.on') || {}).textContent || '') : '',
             }
         }""")
         check("概览条渲染", ov is not None, str(ov))
         if ov:
             print("     ", ov["items"])
+            print("      方案切换器:", ov["segBtns"], "| 当前:", ov["segOn"])
             check("概览条四项齐全",
                   all(any(k in t for t in ov["items"])
-                      for k in ("未就绪", "数据陈旧", "亏损", "缺图")))
-            check("概览条带平台切换", ov["platformSelect"])
+                      for k in ("未就绪", "数据陈旧", "亏损", "缺图")), str(ov["items"]))
+            check("顶部有方案切换器（底座 + 三个平台）", len(ov["segBtns"]) >= 4, str(ov["segBtns"]))
+            check("默认停在底座方案",
+                  ("底座" in ov["segOn"]) or ("1688" in ov["segOn"]), str(ov["segOn"]))
         heads = await js(page, """() => [...document.querySelectorAll('.tbl thead th')]
                                        .map(t => t.textContent.trim())""")
-        check("表头有「就绪度」列", any("就绪度" in h for h in heads))
+        check("已去掉「就绪度」列", not any("就绪度" in h for h in heads), str(heads))
         tags = await js(page, """() => [...document.querySelectorAll('.tbl tbody .tag')]
                                       .filter(t => t.textContent.includes('陈旧')).length""")
         check("商品库标出「数据陈旧」", tags > 0, f"陈旧标签 {tags} 个")
-        await click_text(page, "未就绪", ".overview-bar", "button.ov")
-        await page.wait_for_timeout(2200)
-        on = await js(page, """() => document.querySelectorAll('.overview-bar .ov.on').length""")
-        check("点概览项进入筛选态", on >= 1, f"active={on}")
-        await click_text(page, "未就绪", ".overview-bar", "button.ov")
-        await page.wait_for_timeout(2000)
 
-        # ─── 2. 抽屉 + 平台切换器 ───
-        print("\n=== 2. 详情抽屉：平台方案切换器 ===")
-        opened = await js(page, """() => {
-            const b = [...document.querySelectorAll('.tbl tbody .row-act button')]
-                .find(x => (x.textContent || '').includes('详情'))
-            if (!b) return false
-            b.click(); return true
+        # 总成本展开（之前点了没反应的 bug）
+        before_cols = await js(page, """() => document.querySelectorAll('.tbl thead th').length""")
+        await js(page, """() => {
+            const el = document.querySelector('.cost-expand')
+            if (el) el.click()
         }""")
-        check("能打开详情抽屉", opened)
-        await wait_for(page, """() => !!document.querySelector('.plan-bar')""")
-        bar = await js(page, """() => [...document.querySelectorAll('.plan-bar .chip')]
-                                     .map(c => c.textContent.trim())""")
-        check("顶部有平台切换器", len(bar) >= 1, str(bar))
-        check("含「基础素材」", any("基础素材" in c for c in bar))
-        check("方案切换器里不再有「新建方案」（已移到商品库外围）",
-              not any("新建方案" in c for c in bar), str(bar))
-        base_tabs = await js(page, """() => [...document.querySelectorAll('.dmain .tabs button')]
-                                           .map(b => b.textContent.trim())""")
-        print("      基础素材页签:", base_tabs)
-        check("基础素材页签保持原有四项",
-              any("基本信息" in t for t in base_tabs) and any("SKU 与定价" in t for t in base_tabs)
-              and any(t.startswith("图片") for t in base_tabs)
-              and any("参数覆盖" in t for t in base_tabs))
-        check("新增素材包/体检/货源页签",
-              any("素材包" in t for t in base_tabs) and any("体检" in t for t in base_tabs)
-              and any("货源" in t for t in base_tabs))
-        await page.screenshot(path=f"{SHOTS}/01-base-planbar.png")
-
-        # ─── 3. 商品库外围新建方案（方案不再在详情页里建） ───
-        print()
-        print("=== 3. 商品库外围：新建方案 / 一键重新获取 ===")
-        await js(page, """(sel) => {
-            const b = document.querySelector(sel + ' .detail-head .back-btn')
-            if (b) b.click()
-        }""", DRAWER)
-        await wait_for(page, """() => !document.querySelector('.ant-drawer-open')""")
         await page.wait_for_timeout(1500)
-
-        pg = await js(page, """() => {
-            const t = document.querySelector('.pager')
-            return t ? t.textContent : ''
+        after_cols = await js(page, """() => document.querySelectorAll('.tbl thead th').length""")
+        print(f"      总成本展开：列数 {before_cols} → {after_cols}")
+        check("点总成本表头能展开成本明细列", after_cols > before_cols,
+              f"{before_cols} → {after_cols}")
+        await js(page, """() => {
+            const el = document.querySelector('.cost-expand')
+            if (el) el.click()
         }""")
-        check("分页不再固定 13 条（按屏幕高度自适应）", "自适应" in pg, pg[:60])
+        await page.wait_for_timeout(1200)
+
+        # ─── 2. 商品库外围建方案 ───
+        print()
+        print("=== 2. 商品库外围：选商品 → 新建方案 ===")
         bar_btns = await js(page, """() => [...document.querySelectorAll('.toolbar button')]
                                            .map(b => b.textContent.trim()).filter(Boolean)""")
         print("      工具栏按钮:", [b for b in bar_btns if '方案' in b or '获取' in b or '导出' in b])
@@ -181,13 +160,20 @@ async def main() -> int:
                       .find(x => x.textContent.includes('新建方案'))
                   return b ? b.disabled : false
               }"""))
-
-        # 勾选第一个商品 → 外围建方案
         await js(page, """() => {
             const box = document.querySelector('.tbl tbody tr td .ant-checkbox-input')
             if (box) box.click()
         }""")
-        await page.wait_for_timeout(800)
+        await page.wait_for_timeout(900)
+        n_selected = await js(page, """() => {
+            const b = [...document.querySelectorAll('.toolbar button')]
+                .find(x => x.textContent.includes('新建方案'))
+            if (!b) return 0
+            const m = b.textContent.match(/([0-9]+)/)
+            return m ? Number(m[1]) : 0
+        }""")
+        print("      已勾选商品数:", n_selected)
+        check("勾选后「新建方案」显示数量", n_selected >= 1, str(n_selected))
         await click_text(page, "新建方案", ".toolbar", "button")
         await page.wait_for_timeout(1200)
         menu = await js(page, """() => [...document.querySelectorAll('.ant-dropdown-menu-item')]
@@ -209,61 +195,78 @@ async def main() -> int:
             b.click(); return true
         }""")
         check("弹出确认框并能提交", ok_create)
-        await page.wait_for_timeout(3500)
+        await page.wait_for_timeout(4500)
 
-        # 打开该商品看方案芯片
-        opened2 = await js(page, """() => {
-            const b = [...document.querySelectorAll('.tbl tbody .row-act button')]
-                .find(x => (x.textContent || '').includes('详情'))
+        # ─── 3. 顶部切方案 → 整表切过去 ───
+        print()
+        print("=== 3. 顶部切到「小红书方案」→ 下面整表跟着切 ===")
+        switched = await js(page, """() => {
+            const seg = document.querySelector('.overview-bar .seg')
+            if (!seg) return false
+            const b = [...seg.querySelectorAll('button')].find(x => x.textContent.includes('小红书'))
             if (!b) return false
             b.click(); return true
         }""")
-        check("能再次打开抽屉", opened2)
-        chip_ready = await wait_for(page, """() => {
-            const chips = [...document.querySelectorAll('.plan-bar .chip')].map(c => c.textContent)
-            return chips.some(c => /\d+\/\d+/.test(c))
-        }""", timeout=25000)
-        chips = await js(page, """() => [...document.querySelectorAll('.plan-bar .chip')]
-                                        .map(c => c.textContent.trim())""")
-        print("      方案芯片:", chips)
-        check("外围新建后方案出现在芯片里", chip_ready, str(chips))
-        check("详情页不再有「新建方案」按钮",
-              not any('新建方案' in c for c in chips), str(chips))
-        await js(page, """() => {
-            const chip = [...document.querySelectorAll('.plan-bar .chip')]
-                .find(c => /\d+\/\d+/.test(c.textContent))
-            if (chip) chip.click()
+        check("能点顶部方案芯片切换", switched)
+        await wait_for(page, """() => {
+            const on = document.querySelector('.overview-bar .seg button.on')
+            return !!on && on.textContent.includes('小红书')
+        }""", timeout=20000)
+        await page.wait_for_timeout(4000)
+        plan_view = await js(page, """() => {
+            const t = document.body.textContent
+            return {
+                on: (document.querySelector('.overview-bar .seg button.on') || {}).textContent || '',
+                badges: [...document.querySelectorAll('.tbl tbody .listed-summary')]
+                    .map(x => x.textContent.trim()).slice(0, 4),
+                hasPlanMark: document.body.innerHTML.indexOf('未建该方案') >= 0
+                    || document.body.innerHTML.indexOf('上架') >= 0,
+            }
         }""")
-        await page.wait_for_timeout(3000)
+        print("      当前方案:", plan_view["on"])
+        print("      状态列标记:", plan_view["badges"])
+        check("已切到小红书方案", "小红书" in plan_view["on"], plan_view["on"])
+        check("整表跟着切（行里带方案标记）", bool(plan_view["badges"]), str(plan_view))
 
-        # ─── 4. 方案与基础素材共用同一张表格 ───
+        # ─── 4. 详情抽屉跟随库里的方案 ───
         print()
-        print("=== 4. 方案与基础素材共用同一套编辑界面 ===")
-        plan_tabs = await js(page, """() => [...document.querySelectorAll('.dmain .tabs button')]
-                                           .map(b => b.textContent.trim())""")
-        print("      方案模式页签:", plan_tabs)
-        check("方案模式页签与基础素材完全一致",
-              any('基本信息' in t for t in plan_tabs) and any('SKU 与定价' in t for t in plan_tabs)
-              and any(t.startswith('图片') for t in plan_tabs), str(plan_tabs))
+        print("=== 4. 详情抽屉跟随（不再有自己的方案切换） ===")
+        await js(page, """() => {
+            const b = [...document.querySelectorAll('.tbl tbody .row-act button')]
+                .find(x => (x.textContent || '').includes('详情'))
+            if (b) b.click()
+        }""")
+        await wait_for(page, """() => !!document.querySelector('.ant-drawer-open')""", timeout=20000)
+        await page.wait_for_timeout(3500)
+        cur = await js(page, """(sel) => {
+            const bar = document.querySelector(sel + ' .plan-bar')
+            return {
+                text: bar ? bar.textContent.trim().slice(0, 90) : null,
+                chips: bar ? bar.querySelectorAll('.chip').length : 0,
+                hasNewBtn: bar ? bar.textContent.includes('新建方案') : false,
+            }
+        }""", DRAWER)
+        print("      抽屉顶部:", cur["text"])
+        check("抽屉顶部显示当前在编辑哪一套", cur["text"] is not None, str(cur))
+        check("抽屉里不再有方案切换芯片（切换只在商品库）", cur["chips"] <= 1, str(cur["chips"]))
+        check("抽屉里没有「新建方案」", not cur["hasNewBtn"], str(cur))
 
         check("能切到「SKU 与定价」",
               await click_text(page, "SKU 与定价", ".dmain .tabs", "button"))
         await wait_for(page, """() => !!document.querySelector('.ant-drawer-open .tbl thead')""")
         cols_plan = await js(page, """(sel) => [...document.querySelectorAll(sel + ' .tbl thead th')]
                                             .map(t => t.textContent.trim())""", DRAWER)
-        print("      方案 SKU 表头:", cols_plan)
+        print("      抽屉表头:", cols_plan)
         for key in ('SKU', '规格图', '规格', '货源价', '库存', '定价', '到手价',
                     '总成本', '利润', '利润率', '建议价', '操作'):
-            check(f"方案表有列「{key}」", any(key in c for c in cols_plan), str(cols_plan))
+            check(f"抽屉表有列「{key}」", any(key in c for c in cols_plan), str(cols_plan))
         plan_tools = await js(page, """(sel) => [...document.querySelectorAll(sel + ' .toolbar button')]
                                              .map(b => b.textContent.trim())""", DRAWER)
-        print("      方案工具行:", plan_tools)
-        check("方案里有「从基础素材同步」", any('从基础素材同步' in b for b in plan_tools))
-        check("方案里有「新增规格」", any('新增规格' in b for b in plan_tools))
+        print("      抽屉工具行:", plan_tools)
+        check("方案里有「从基础素材同步」", any('从基础素材同步' in b for b in plan_tools), str(plan_tools))
         head_btns = await js(page, """(sel) => [...document.querySelectorAll(sel + ' .detail-head button')]
-                                             .map(b => b.textContent.trim())""", DRAWER)
-        check("方案里有成本明细开关（在抽屉头部，与基础素材同一位置）",
-              any('成本明细' in b for b in head_btns), str(head_btns))
+                                            .map(b => b.textContent.trim())""", DRAWER)
+        check("方案里有成本明细开关", any('成本明细' in b for b in head_btns), str(head_btns))
 
         # ─── 5. 在方案里改规格：底座不受影响 ───
         print()

@@ -18,7 +18,6 @@ import EditablePrice from '../components/EditablePrice'
 import EditableText from '../components/EditableText'
 import RuleOverrides from '../components/RuleOverrides'
 import { StockTag } from '../components/StatusTag'
-import PlanBar from '../components/PlanBar'
 import AssetPackagePane from '../components/AssetPackagePane'
 import AuditPane from '../components/AuditPane'
 import OffersPane from '../components/OffersPane'
@@ -29,6 +28,8 @@ import { useCurrency } from '../utils/currency'
 
 interface Props {
   productId: number | null
+  /** 商品库顶部选中的方案（'base'=底座素材）。方案在**商品库**切换，详情页只跟随 */
+  platform?: string
   onClose: () => void
 }
 
@@ -75,8 +76,8 @@ const SKU_W = {
 }
 const SKU_LEFT_CODE = SKU_W.sel
 
-export default function ProductDetailDrawer({ productId, onClose }: Props) {
-  const { message } = App.useApp()
+export default function ProductDetailDrawer({ productId, platform = 'base', onClose }: Props) {
+  const { message, modal } = App.useApp()
   const { fmt, currency, rate, symbol, setCurrency } = useCurrency()
   const { data: p, isLoading } = useProduct(productId)
   const patchSku = usePatchSku()
@@ -92,8 +93,8 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
 
   // V2.1：平台方案（基础素材 = 'base'，行为与以前完全一致）
   const { data: plans, isFetching: plansFetching } = useProductPlans(productId)
-  const [platform, setPlatform] = useState<string>('base')
   const planMode = platform !== 'base'
+  const setPlatform = (_p: string) => { /* 方案只在商品库切换，详情页不再自己切 */ }
   const activeDraft = planMode
     ? (plans?.drafts.find((d) => d.platform === platform) ?? null) : null
   const { data: allReadiness } = useProductReadiness(productId)
@@ -982,14 +983,67 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
           </div>
 
           <div className="dmain">
-            {/* ── 平台方案切换器（V2.1 §5）：点「基础素材」= 现在这个界面，行为完全不变 ── */}
-            <PlanBar
-              productId={p.id}
-              plans={plans ?? { templates: [], drafts: [], spec_dims: [], default_platform: '' }}
-              platform={platform}
-              onChange={setPlatform}
-              scores={planScores}
-            />
+            {/* 方案在**商品库顶部**切换，这里只显示当前在编辑哪一套（避免两个地方都能切） */}
+            <div className="plan-bar">
+              <span className="lbl">当前编辑</span>
+              <span className={`chip${planMode ? '' : ' on'}`} style={{ cursor: 'default' }}>
+                {planMode ? `${activeDraft?.platform_label ?? platform}方案` : (activeDraft === null && planMode ? '该商品还没建这个方案' : '底座素材（1688）')}
+              </span>
+              {planMode && !activeDraft && (
+                <span style={{ fontSize: 11.5, color: 'var(--orange-ink)' }}>
+                  这个商品还没有该平台的方案 —— 到商品库勾选商品后点「新建方案」，下面显示的是底座数据
+                </span>
+              )}
+              {planMode && activeDraft && (
+                <>
+                  <span style={{ fontSize: 11.5, color: 'var(--label-4)' }}>
+                    本平台上架 {activeDraft.listed_count}/{activeDraft.total_count} 个规格
+                  </span>
+                  <div className="sp">
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => planSkuMut.syncFromBase.mutate(undefined, {
+                        onSuccess: (r) => message.success(r.added_skus > 0
+                          ? `已从底座同步：新增 ${r.added_skus} 个规格`
+                          : '底座没有新增规格（方案里已是最新）'),
+                        onError: (e: Error) => message.error(e.message),
+                      })}
+                    >
+                      <SyncOutlined /> 从底座同步
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm"
+                      onClick={() => window.open(`/api/drafts/${activeDraft.id}/listing-package`, '_blank')}
+                    >
+                      导出上架包
+                    </button>
+                    <button
+                      type="button"
+                      className="btn sm danger-ghost"
+                      title="删除这个商品的该平台方案（底座与其他平台不受影响）"
+                      onClick={() => modal.confirm({
+                        title: `删除「${activeDraft.platform_label}」方案？`,
+                        content: '只删这个方案；底座素材与其他平台方案不受影响，规格也不会被删除。',
+                        okText: '删除', okButtonProps: { danger: true }, cancelText: '取消',
+                        onOk: () => planMut.remove.mutate(activeDraft.id, {
+                          onSuccess: () => { message.success('方案已删除'); onClose() },
+                          onError: (e: Error) => message.error(e.message),
+                        }),
+                      })}
+                    >
+                      删除方案
+                    </button>
+                  </div>
+                </>
+              )}
+              {!planMode && (
+                <span style={{ fontSize: 11.5, color: 'var(--label-4)' }}>
+                  （想按平台改，就到商品库顶部把「当前方案」切到小红书 / 闲鱼 / eBay）
+                </span>
+              )}
+            </div>
 
             {/* ── 页签（原型 .tabs + .ink） ── */}
             <div className="tabs" ref={tabsRef}>

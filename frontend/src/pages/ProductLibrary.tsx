@@ -73,7 +73,7 @@ const W = {
   sku: 190, stock: 74, sales: 74, source: 84, freight: 78, list: 84, landed: 80, discount: 72,
   cost: 84, costItem: 72, profit: 84, margin: 78, suggest: 88, below: 70,
   ready: 76,      // V2.1：就绪度（当前选中平台的分数）
-  act: 118,
+  act: 152,
 }
 /** 冻结列的 left 偏移 = 前面所有列宽之和（规范坑 #5：表头与表体必须一致） */
 const LEFT_IMG = W.sel
@@ -111,7 +111,8 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const [pageSize, setPageSize] = useState(() => pageSizeForHeight())
   const [filters, setFilters] = useState<ProductFilters>({ sort: 'created_desc', page: 1, page_size: pageSizeForHeight(), library })
   /** V2.1：就绪度列与「只看未就绪」筛选都按这个平台算；初值取设置页的默认平台 */
-  const [activePlatform, setActivePlatform] = useState<string>('')
+  /** 当前方案：'base'=底座素材（默认），或某个平台码 —— 决定整张表显示哪一套数据 */
+  const [activePlatform, setActivePlatform] = useState<string>('base')
   const { data: settings } = useSettings()
   const { data: templates } = usePlatformTemplates()
   const { data: overview } = useOverview(library)
@@ -119,10 +120,10 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const sourceMut = useSourceMutations()
   const { data: refreshStatus } = useRefreshStatus()
   useEffect(() => {
-    if (!activePlatform && settings?.default_platform) setActivePlatform(settings.default_platform)
-  }, [settings?.default_platform, activePlatform])
-  useEffect(() => {
-    if (activePlatform) setFilters((f) => ({ ...f, platform: activePlatform, page: 1 }))
+    setFilters((f) => ({
+      ...f, page: 1,
+      platform: activePlatform === 'base' ? undefined : activePlatform,
+    }))
   }, [activePlatform])
   const [searchText, setSearchText] = useState('')
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
@@ -207,9 +208,12 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   )
 
   // 成本明细列（列级展开）：取首个 SKU 的成本项顺序，与全局规则一致
+  // 成本明细列的数据源：从**父行的商品**里取（子行只有展开商品后才有，
+  // 原来那样写会导致「点总成本展开没反应」——已修）
   const costItems = useMemo(() => {
     for (const r of rows) {
-      if (r.sku?.pricing.cost_items?.length) return r.sku.pricing.cost_items
+      const hit = r.product.skus?.find((s) => s.pricing.cost_items?.length)
+      if (hit) return hit.pricing.cost_items
     }
     return []
   }, [rows])
@@ -418,10 +422,22 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
                 { onError: (e) => message.error(e.message) },
               )}
             />
-            {summary && summary.total > 0 && (
+            {/* 底座模式看款式级汇总；方案模式只显示**本平台**的上架情况（避免两条挤一起） */}
+            {activePlatform === 'base' && summary && summary.total > 0 && (
               <Tooltip title="已上架款式/总款式（在详情抽屉「上架」列逐款设置）">
                 <div className={`listed-summary${summary.listed > 0 ? ' on' : ''}`}>
                   已上架 {summary.listed}/{summary.total} 款
+                </div>
+              </Tooltip>
+            )}
+            {activePlatform !== 'base' && (
+              <Tooltip title={row.product.plan?.exists
+                ? '本平台方案里已上架/全部规格（在详情抽屉里勾）'
+                : '这个商品还没建该平台的方案（到工具栏点「新建方案」）'}>
+                <div className={`listed-summary${(row.product.plan?.listed_count ?? 0) > 0 ? ' on' : ''}`}>
+                  {row.product.plan?.exists
+                    ? `本平台 ${row.product.plan.listed_count ?? 0}/${row.product.plan.total_count ?? 0} 上架`
+                    : '未建该方案'}
                 </div>
               </Tooltip>
             )}
@@ -714,40 +730,6 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       },
     },
     {
-      // V2.1 F10：就绪度（当前选中平台的分数）；点分数打开抽屉看差哪一项
-      key: 'ready',
-      title: (
-        <span>
-          就绪度
-          <span className="tag" style={{ marginLeft: 4, fontSize: 9.5 }}>
-            {PLATFORM_SHORT[activePlatform] ?? activePlatform}
-          </span>
-        </span>
-      ),
-      width: W.ready,
-      align: 'right',
-      render: (row) => {
-        if (row.kind !== 'parent') {
-          return <span className="mute">—</span>
-        }
-        const score = row.product.readiness?.[activePlatform]?.score ?? null
-        const tone = readyTone(score)
-        return (
-          <button
-            type="button"
-            className="btn sm ghost"
-            style={{ padding: 0, height: 'auto' }}
-            title={score === null
-              ? `还没有「${PLATFORM_SHORT[activePlatform] ?? activePlatform}」方案——点开抽屉新建`
-              : '点开抽屉看就绪度差哪一项'}
-            onClick={() => setDrawerId(row.product.id)}
-          >
-            <ReadyPill score={score} />
-          </button>
-        )
-      },
-    },
-    {
       key: 'actions',
       title: '操作',
       width: W.act,
@@ -1023,17 +1005,28 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
             缺图 <b>{overview.missing_images}</b>
           </button>
           <div className="sp">
-            <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>就绪度按</span>
-            <Select
-              size="small"
-              style={{ width: 104 }}
-              value={activePlatform || undefined}
-              placeholder="平台"
-              onChange={(v) => setActivePlatform(v)}
-              options={(templates ?? []).filter((t) => t.enabled)
-                .map((t) => ({ value: t.code, label: t.label }))}
-            />
-            <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>算</span>
+            <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>当前方案</span>
+            <div className="seg">
+              <button
+                type="button"
+                className={activePlatform === 'base' ? 'on' : ''}
+                title="采集回来的原始数据（其他方案都是从它整套复制出来的）"
+                onClick={() => setActivePlatform('base')}
+              >
+                {library === 'domestic' ? '1688 方案' : '底座素材'}
+              </button>
+              {(templates ?? []).filter((t) => t.enabled).map((t) => (
+                <button
+                  key={t.code}
+                  type="button"
+                  className={activePlatform === t.code ? 'on' : ''}
+                  title={`整个商品库切到「${t.label}」方案：每行显示该商品这个平台自己的标题/价格/成本/利润`}
+                  onClick={() => setActivePlatform(t.code)}
+                >
+                  {t.label}方案
+                </button>
+              ))}
+            </div>
           </div>
         </div>
       )}
@@ -1113,7 +1106,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
               setSearchText('')
               setFilters({
                 sort: 'created_desc', page: 1, page_size: pageSize, library,
-                platform: activePlatform || undefined,   // 重置保留当前就绪度平台
+                platform: activePlatform === 'base' ? undefined : activePlatform,
               })
             }}
           >
@@ -1318,7 +1311,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       </div>
 
       {/* 商品详情侧栏 */}
-      <ProductDetailDrawer productId={drawerId} onClose={() => setDrawerId(null)} />
+      <ProductDetailDrawer productId={drawerId} platform={activePlatform} onClose={() => setDrawerId(null)} />
 
       {/* 自动定价弹窗 */}
       <Modal

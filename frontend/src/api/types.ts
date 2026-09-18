@@ -146,6 +146,20 @@ export interface Product {
   readiness?: Record<string, ReadinessBrief> & { not_ready?: boolean }
   active_platform?: string
   stale_source?: boolean
+  /** 商品库顶部选了某个方案时，这一行来自哪个方案（exists=false 表示这个商品还没建该方案） */
+  plan?: {
+    exists: boolean
+    id?: number
+    platform?: string
+    label?: string
+    status?: DraftStatus
+    currency?: string
+    listed_count?: number
+    total_count?: number
+    ready_score?: number | null
+    title?: string | null
+    description?: string | null
+  } | null
   /** 当前商品是否有可撤销的素材传回批次（由 latest-undo 接口单独查询） */
   undo_batch?: string | null
 }

@@ -836,7 +836,116 @@ def _edited_fields(row: DraftSku, base_sku: Optional[ProductSku]) -> list[str]:
     return out
 
 
+def serialize_product_plan(db: Session, product: Product, draft: PlatformDraft,
+                           rules, esettings, threshold: int) -> dict:
+    """把「商品 + 某个平台方案」序列化成**与基础素材相同的形状**。
+
+    这样商品库在「当前方案」下能直接用同一张表格渲染整表数据
+    （用户口径 2026-09-18：顶部切方案 → 下面所有数据整体切过去）。
+    """
+    from app.services.product_service import _minmax, effective_status
+
+    base_images = {i.id: i for i in product.images}
+    base_sku_by_source = {s.source_sku_id: s for s in product.skus if s.source_sku_id}
+    suggest_cache: dict = {}
+    rows = sorted(draft.skus, key=lambda r: (r.sort_order, r.id))
+    skus = [serialize_draft_sku(db, product, draft, r, rules, esettings,
+                                threshold, suggest_cache, base_images,
+                                base_sku_by_source)
+            for r in rows]
+
+    main_images = [i for i in product.images if i.image_type == "main"]
+    detail_images = [i for i in product.images if i.image_type == "detail"]
+    supplier = None
+    if product.supplier:
+        supplier = {"id": product.supplier.id,
+                    "shop_name": product.supplier.shop_name,
+                    "company_name": product.supplier.company_name}
+
+    priced = any(s["list_price_cents"] is not None for s in skus)
+    source_prices = [s["source_unit_price_cents"] for s in skus]
+    suggested = [s["pricing"]["recommended_min_list_price_cents"] for s in skus]
+    quick_costs = []
+    if skus:
+        fixed_cost = sum(r.value for r in rules
+                         if r.rule_group == "cost" and r.enabled
+                         and r.calculation_type == "fixed_amount")
+        quick_costs = [(p + fixed_cost) if p is not None else None
+                       for p in source_prices]
+    total_costs = [s["pricing"]["total_cost_cents"] for s in skus]
+    cost_vals = [(t if t is not None else q) for t, q in zip(total_costs, quick_costs)]
+    stocks = [s["source_stock"] for s in skus]
+    listed = sum(1 for s in skus if s["manual_sale_status"] == "listed")
+    tpl = template_map(db).get(draft.platform)
+
+    return {
+        "id": product.id,
+        "product_code": product.product_code,
+        "category": ({"id": product.category.id, "name": product.category.name}
+                     if product.category else None),
+        "supplier": supplier,
+        # 商品级状态仍是商品自己的（方案管的是「本平台上架」，在 sku_status_summary 里）
+        "manual_sale_status": product.manual_sale_status,
+        "effective_status": effective_status(product, threshold),
+        "source_platform": product.source_platform,
+        "source_product_id": product.source_product_id,
+        "source_url": product.source_url,
+        "source_title": product.source_title,
+        "source_description": product.source_description,
+        "source_attributes": (json.loads(product.source_attributes_json)
+                              if product.source_attributes_json else None),
+        "source_weight": product.source_weight,
+        "source_min_order_quantity": product.source_min_order_quantity,
+        "source_product_status": product.source_product_status,
+        "source_shipping_fee_cents": product.source_shipping_fee_cents,
+        "shipping_addon_cents": 0,
+        "source_currency": product.source_currency or "CNY",
+        "source_video_url": product.source_video_url,
+        "sales_text": product.sales_text,
+        "sales_count": product.sales_count,
+        "local_video_url": (f"/files/{product.local_video_path}"
+                            if product.local_video_path else None),
+        # 方案模式下「文案」看方案自己的（用户要的就是整表切过去）
+        "work_title": draft.title or product.work_title or product.source_title,
+        "work_description": draft.description or product.work_description,
+        "notes": draft.note,
+        "main_image_url": (f"/files/{main_images[0].local_path}"
+                           if main_images and main_images[0].local_path else None),
+        "main_image_count": len(main_images),
+        "detail_image_count": len(detail_images),
+        "is_priced": priced,
+        "is_organized": True,
+        "has_override": False,
+        "override_rules": [],
+        "created_at": product.created_at.isoformat() if product.created_at else None,
+        "updated_at": product.updated_at.isoformat() if product.updated_at else None,
+        "stock_summary": {
+            "total_skus": len(skus),
+            "min_stock": min([s for s in stocks if s is not None], default=None),
+            "unknown_count": sum(1 for s in stocks if s is None),
+            "out_count": sum(1 for s in stocks if s == 0),
+        },
+        "sku_status_summary": {"listed": listed, "total": len(skus)},
+        "price_range": {
+            "source": _minmax(source_prices),
+            "suggested": _minmax(suggested),
+            "cost": _minmax(cost_vals),
+        },
+        "skus": skus,
+        # 方案元信息（前端在行里标「本平台 x/y 上架」）
+        "plan": {
+            "exists": True, "id": draft.id, "platform": draft.platform,
+            "label": tpl.label if tpl else draft.platform,
+            "status": draft.status, "currency": draft.currency,
+            "listed_count": listed, "total_count": len(skus),
+            "ready_score": draft.ready_score,
+            "title": draft.title, "description": draft.description,
+        },
+    }
+
+
 def serialize_draft(db: Session, product: Product, draft: PlatformDraft) -> dict:
+    """单个方案的完整序列化（抽屉里切到某个方案时用）。"""
     base_images = {i.id: i for i in product.images}
     base_sku_by_source = {s.source_sku_id: s for s in product.skus if s.source_sku_id}
     threshold = get_settings_row(db).low_stock_threshold

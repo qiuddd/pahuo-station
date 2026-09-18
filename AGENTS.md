@@ -31,12 +31,15 @@ cd frontend ; npm run dev               # 前端热更新调试（5173，代理�
 8. **「基础素材」行为必须完全不变**：平台能力只写 `draft_*` 表，不动 Product/ProductSku/ProductImage 记录
 9. **平台方案 = 底座的整套副本**（v0.2.1 口径）：`draft_skus` 是 `product_skus` 的完整镜像，
    方案里改价/换图/改规格/删行都只影响本方案；**基础 SKU 池永远是全量事实**，底座新增规格靠「从基础素材同步」补
-10. **抽屉里所有写操作必须走模式路由包装**（`saveSkuRow` / `saveBulkStatus` / `removeSkuRows` /
+10. **方案在商品库顶部切换**（v0.2.2 用户口径）：顶部选中哪个方案，整表就按那个方案出数据
+    （商品库列表接口的 platform 参数 → draft_service.serialize_product_plan）；
+    详情抽屉**只跟随、不自己切**，抽屉里也没有新建方案的入口
+11. **抽屉里所有写操作必须走模式路由包装**（`saveSkuRow` / `saveBulkStatus` / `removeSkuRows` /
     `uploadSkuImage` / `saveInfoField`）；直接调 `patchSku.mutate` 会写到基础素材去
-11. **素材包文件名净化规则，导出与传回必须同一套**（`sanitize_spec_value()`），否则归位全对不上
-12. **重新采集绝不覆盖 `work_*` 工作数据**：只写 `source_*`；源站已无的规格只记变更、不删本地 SKU
-13. **跨境成本项默认全部关闭**：关闭时不参与计算也不显示；动了成本规则要确认现有利润数字没变
-14. 前端文件是 **CRLF 行尾**：**别用 `sed -i` 改**（会整篇翻成 LF、diff 冒出几千行噪音）
+12. **素材包文件名净化规则，导出与传回必须同一套**（`sanitize_spec_value()`），否则归位全对不上
+13. **重新采集绝不覆盖 `work_*` 工作数据**：只写 `source_*`；源站已无的规格只记变更、不删本地 SKU
+14. **跨境成本项默认全部关闭**：关闭时不参与计算也不显示；动了成本规则要确认现有利润数字没变
+15. 前端文件是 **CRLF 行尾**：**别用 `sed -i` 改**（会整篇翻成 LF、diff 冒出几千行噪音）
 
 ## 环境与版本管理
 
