@@ -17,6 +17,20 @@ DATABASE_URL = f"sqlite:///{DB_PATH}".replace("\\", "/")
 HOST = "127.0.0.1"
 PORT = 8000
 
+# 版本号唯一来源：项目根目录 VERSION 文件（打 tag 前先改它，见 DEVELOPMENT §6）
+VERSION_FILE = PROJECT_ROOT / "VERSION"
+
+
+def read_version() -> str:
+    """读 VERSION；文件缺失或读不出时返回 "0.0.0"，不让版本号显示问题拖垮启动。"""
+    try:
+        return VERSION_FILE.read_text(encoding="utf-8").strip() or "0.0.0"
+    except OSError:
+        return "0.0.0"
+
+
+APP_VERSION = read_version()
+
 # 首次初始化的默认运营参数（PRD #107）
 # 备份最多保留条数（设置页可调但不超过此上限，2026-09 用户约定）
 MAX_BACKUP_KEEP = 7

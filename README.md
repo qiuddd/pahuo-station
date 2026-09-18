@@ -2,7 +2,9 @@
 
 > 1688 / 亚马逊 / eBay 商品采集、成本预估与小红书铺货工具
 > 需求唯一标准：《1688 商品采集、成本预估与小红书铺货工具 — 完整 PRD - 技术实施规格 V1.0.md》
+> 第二阶段需求依据：[需求规格说明书-V2.1-定稿.html](需求规格说明书-V2.1-定稿.html)（上架前准备工作台：平台方案 / 规格上架子集 / 素材包，定稿可交付开发）
 > 界面视觉唯一标准：[设计规范ui原型/output/design-system.md](设计规范ui原型/output/design-system.md)（macOS 视觉规范，配套可交互原型 `index.html`）
+> **当前版本：v0.1.0**（版本号见 [VERSION](VERSION)，改动记录见 [CHANGELOG.md](CHANGELOG.md)，打版本流程见 [DEVELOPMENT.md](DEVELOPMENT.md) §6）
 > 文档版本：2026-09-14（前端界面改为 macOS 视觉规范；采集稳定性改造 + eBay 平台 + 销量/导出/备份目录）
 > 开发与维护问题以 [DEVELOPMENT.md](DEVELOPMENT.md) 为唯一权威
 
@@ -91,6 +93,8 @@ cd frontend ; npm install
 │  ├─ browser/1688/            # Playwright 持久化 profile（保留登录态）
 │  ├─ backups/ logs/ trash/
 ├─ 启动爬货小站.bat            # 一键启动（检测已运行→只开页面；自动开浏览器）
+├─ VERSION                     # 版本号唯一来源（打 tag 前先改这里）
+├─ CHANGELOG.md                # 更新日志（每个版本改了什么）
 ├─ README.md                   # 使用说明
 ├─ DEVELOPMENT.md              # 开发维护手册（架构/流程/调试/排查/发布清单）
 └─ AGENTS.md                   # 协作约定（红线、命令、版本管理）
@@ -304,3 +308,14 @@ python -m pytest                    # 单元测试：engine / parsers（含 2026
 - 小红书铺货链路（发布 / 草稿 / 账号管理）尚未开发
 - 前端单 chunk 1.2MB，后续可做代码分割
 - 汇率 API 失败时沿用历史汇率（日志有 warning）
+
+## 10. 版本号与更新日志
+
+- **当前版本：v0.1.0**（第一阶段开发完毕的基线，2026-09-14）
+- **版本号写在项目根目录的 [`VERSION`](VERSION) 文件里**，后端启动时自动读取并在
+  <http://127.0.0.1:8000/api/health> 返回（`version` 字段可用来确认当前跑的是哪个版本）
+- 每个版本改了什么，看 [CHANGELOG.md](CHANGELOG.md)
+- 想回到某个历史版本：在 GitHub 仓库的 Releases / Tags 里找到对应版本（如 `v0.1.0`），
+  本地执行 `git checkout v0.1.0` 即可回到那次的代码状态（`data/` 数据不受影响，不会被动）
+
+> 改版本号、打标签、推送的完整流程见 [DEVELOPMENT.md](DEVELOPMENT.md) §6，**不要手改 `backend/app/main.py` 里的版本字符串**。

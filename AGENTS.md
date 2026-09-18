@@ -34,3 +34,6 @@ cd frontend ; npm run dev               # 前端热更新调试（5173，代理�
 - `data/` 整体不进 git（含 `firecrawl_key.txt` 密钥）；`frontend/dist/`、`node_modules/`、`__pycache__/` 不进 git
 - 提交信息用中文一句话；远端为私有仓库（qiuddd），git 推拉走本机代理 `http://127.0.0.1:7897`
 - 对接 1688 / 亚马逊页面结构的改动，先采样核对真实结构（参考 backend 下 diag_/probe_ 脚本），结构不确定先停，不猜参数
+- **版本号唯一来源是根目录 `VERSION` 文件**（`backend/app/main.py` 里不再硬写版本号）；
+  改版本号 = 改 `VERSION` + `frontend/package.json` + 在 `CHANGELOG.md` 顶部加一条，然后 `git tag -a vX.Y.Z` 并**单独推送标签**
+  （`git push origin vX.Y.Z`）。全流程见 [DEVELOPMENT.md](DEVELOPMENT.md) §6

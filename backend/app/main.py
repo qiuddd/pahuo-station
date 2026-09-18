@@ -8,7 +8,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.api import categories, images, import_jobs, products, settings_api, skus
-from app.config import DATA_DIR, ensure_dirs
+from app.config import APP_VERSION, DATA_DIR, ensure_dirs
 from app.db import Base, SessionLocal, engine
 from app.logging_setup import init_logging
 from app.migrations import run_migrations
@@ -43,7 +43,7 @@ async def lifespan(app: FastAPI):
     await ebay_browser.close_browser()
 
 
-app = FastAPI(title="爬货小站", version="0.1.0", lifespan=lifespan)
+app = FastAPI(title="爬货小站", version=APP_VERSION, lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -63,7 +63,7 @@ app.include_router(settings_api.router)
 
 @app.get("/api/health")
 def health():
-    return {"ok": True}
+    return {"ok": True, "version": APP_VERSION}
 
 
 @app.exception_handler(ValueError)

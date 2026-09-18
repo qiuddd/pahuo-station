@@ -1,7 +1,8 @@
 # 爬货小站 — 开发与维护手册（DEVELOPMENT.md）
 
 > 本文件是开发与维护问题的**唯一权威**；使用说明见 [README.md](README.md)，需求唯一标准见根目录 PRD 文档。
-> 文档版本：2026-09-14（前端界面改为 macOS 视觉规范：令牌化 + 底色归中性，颜色归语义；1688 风控英文页拦截；starlette 版本上限）
+> 文档版本：2026-09-18（版本号收敛到根目录 VERSION 单一来源 + CHANGELOG；补打 tag 与回滚流程）
+> 上一版：2026-09-14（前端界面改为 macOS 视觉规范：令牌化 + 底色归中性，颜色归语义；1688 风控英文页拦截；starlette 版本上限）
 
 ---
 
@@ -276,13 +277,52 @@ cd backend ; python -m pytest
 2. 前端有改动时：`cd frontend && npm run build` —— 构建成功（顺带做 TS 类型检查）
 3. 触及主流程/界面：按 README §8 手工回归要点过一遍（建议价试算、三币种编辑、成本明细展开、SKU 增删改、图片导出）
 4. 触及采集：触发一次真实导入回归（注意配额）
-5. `git add -A && git commit`（中文一句话）；可用版本打 tag
+5. `git add -A && git commit`（中文一句话）；可用版本打 tag（见 §6）
 6. 涉及架构/流程/使用方式变化：同步更新 README.md / DEVELOPMENT.md / AGENTS.md
+7. 对外可见的功能变化：在 CHANGELOG.md 顶部新增一条版本记录
 
 ---
 
 ## 6. 版本管理与备份约定
 
+### 6.1 版本号
+
+**唯一来源是项目根目录的 `VERSION` 文件**（一行 `0.1.0` 这样的语义化版本，不要写 `v` 前缀）。
+后端 `app/config.py` 的 `APP_VERSION` 启动时读它，`FastAPI(version=...)` 与 `GET /api/health`
+都用这个值；`frontend/package.json` 的 `version` 需手动同步成同一个值
+（`backend/tests/test_version.py` 会在三处不一致时直接报错）。
+
+语义化版本约定：
+
+| 位 | 什么时候加 |
+|---|---|
+| 主版本 | 不兼容的变化（要迁移数据、旧数据读不出来、接口大改） |
+| 次版本 | 新增功能，向后兼容（如新增平台采集、新增页面） |
+| 修订号 | 修 bug、调界面、改文案等小改动 |
+
+### 6.2 打版本流程
+
+```powershell
+# 1) 改 VERSION 与 frontend/package.json 的 version 为同一个新版本号
+# 2) 在 CHANGELOG.md 顶部新增该版本条目（写清「改了什么、为什么」）
+# 3) 提交
+git add -A
+git commit -m "发布 vX.Y.Z：一句话说明这次版本的主要内容"
+
+# 4) 打带说明的标签并推送（分支和标签都要推，标签不推 GitHub 上看不到）
+git tag -a vX.Y.Z -m "vX.Y.Z：一句话说明"
+git push origin main
+git push origin vX.Y.Z
+```
+
+发布后可在 <http://127.0.0.1:8000/api/health> 确认正在运行的版本号。
+
+### 6.3 备份与回滚
+
+- **回滚代码**：`git checkout v0.1.0`（切到历史版本的代码；`data/` 是 git 忽略的，数据不动）。
+  回到最新代码用 `git checkout main`
+- **回滚数据**：设置页的备份 / 还原，或项目根目录 `backup-*.zip`（`data/app.db` 与图片）
+- 远端为私有仓库（GitHub 账号 qiuddd，走本机代理 7897）
 - `data/` 整体不进 git（运行数据 + `firecrawl_key.txt` 密钥）；`frontend/dist/`、`node_modules/`、`__pycache__/` 不进 git
-- 远端建议私有仓库（GitHub 账号 qiuddd，走本机代理 7897）
+- `backup-*.zip` / `pre-restore-*.zip` 已在 `.gitignore` 中挡住（单个 50MB+，绝不入库）
 - 每日自动备份仅覆盖 SQLite 主库；图片目录 `data/products/` 不在备份范围，整盘备份时需一并保留
