@@ -1,8 +1,9 @@
 # 爬货小站 — 开发与维护手册（DEVELOPMENT.md）
 
 > 本文件是开发与维护问题的**唯一权威**；使用说明见 [README.md](README.md)，需求唯一标准见根目录 PRD 文档。
-> 文档版本：2026-09-18（版本号收敛到根目录 VERSION 单一来源 + CHANGELOG；补打 tag 与回滚流程）
-> 上一版：2026-09-14（前端界面改为 macOS 视觉规范：令牌化 + 底色归中性，颜色归语义；1688 风控英文页拦截；starlette 版本上限）
+> 文档版本：2026-09-18（**上架前准备工作台 V2.1**：平台方案/规格上架子集/素材包往返/就绪度体检/
+> 货源监看/跨境成本；新增 9 张表与 4 个 service；补浏览器实机检查脚本与 5 条新踩坑）
+> 上一版：2026-09-18（版本号收敛到根目录 VERSION 单一来源 + CHANGELOG；补打 tag 与回滚流程）
 
 ---
 
@@ -12,29 +13,43 @@
 
 ```
 frontend/ (React 18 + TS + antd 5 + Vite)
-  src/api/          client.ts(axios 封装) hooks.ts(TanStack Query) types.ts
+  src/api/          client.ts(fetch 封装) hooks.ts(TanStack Query 读取) types.ts
+                    planHooks.ts(V2.1 写操作：方案/素材包/货源)
   src/pages/        ProductLibrary(商品库/海外商品库共用,路由需带key)
                     ImportPage(导入任务) SettingsPage(设置)
-                    ProductDetailDrawer(详情抽屉=查看+整理一体) ImageManager
-  src/components/   EditablePrice(币种换算编辑) EditableText RuleOverrides StatusTag
-  src/utils/        currency.tsx(三币种上下文) format.ts(金额/利润率与配色)
+                    SourceMonitorPage(货源监看+变更记录) SuppliersPage(供应商)
+                    ProductDetailDrawer(详情抽屉=查看+整理+按平台做方案) ImageManager
+  src/components/   EditablePrice(币种换算编辑) EditableText RuleOverrides StatusTag HoverScroll
+                    Readiness(就绪度胶囊+明细) PlanBar(平台切换器)
+                    PlanCopyPane(方案文案+规格映射) PlanSkuPane(规格上架子集)
+                    PlanImagePane(方案图片组) AssetPackagePane(素材包导出/传回)
+                    AuditPane(图片体检+文案合规) OffersPane(备选货源)
+  src/utils/        currency.tsx(三币种上下文) format.ts(金额/利润率配色/方案币种换算/就绪度档位)
   src/styles/       tokens.css(设计令牌) prototype.css(原型样式表) antd.css(antd 桥接) theme.ts(antd 主题令牌)
-  src/index.css     本站专属样式（关键指标配色/行内编辑/图片卡片/矩阵芯片/工具栏下拉）
+  src/index.css     本站专属样式（关键指标配色/行内编辑/图片卡片/矩阵芯片/工具栏下拉
+                    + V2.1：平台切换条/就绪度/规格子集/货源涨跌/概览条/跨境分组）
   dist/             构建产物，由后端托管（git 忽略，克隆后需先构建）
 
 backend/app/
   main.py           FastAPI 入口：lifespan 初始化、CORS、/files 静态托管、SPA fallback
                     （SPA catch-all 必须最后注册，且拦截 api/files/assets/docs 前缀）
-  config.py         全部路径常量（PROJECT_ROOT/data/...）、端口 8000、默认运营参数
+  config.py         全部路径常量（PROJECT_ROOT/data/...）、端口 8000、版本号读取、默认运营参数
   db.py             SQLAlchemy 引擎与 SessionLocal（SQLite，CNY 分存储）
   models/           catalog.py(Product/ProductSku/ProductImage/Category/Supplier)
                     imports.py(ImportJob/ImportJobItem/SourceSnapshot)
                     pricing.py(规则定义/商品级覆盖)  base.py
+                    platform.py(V2.1 九张新表 + 平台定义 + 状态/类型常量)
   api/              路由层：products skus images categories import_jobs settings_api
+                    drafts(V2.1 平台方案/规格子集/图片组/就绪度/素材包/上架包)
+                    sources(V2.1 货源监看/变更记录/重采/备选货源/供应商)
   services/         业务层：import_service(任务编排/限速) product_service
                     pricing_service pricing 无关的 settings_service
                     exchange_rate_service(每日抓汇率) backup_service(每日备份)
                     code_service(商品编码 A001…)
+                    draft_service(V2.1 平台方案 CRUD/规格子集/图片组/就绪度评分)
+                    image_asset_service(V2.1 素材包导出与传回归位/命名净化/撤销)
+                    source_service(V2.1 货源快照与变更留痕/重采队列/备选货源/供应商)
+                    audit_service(V2.1 图片体检/文案合规/同款重复/概览条计数)
   pricing/engine.py 定价引擎（核心口径见 README §4.4，改动必须跑 pytest）
   scrapers/
     alibaba1688/    browser.py(Playwright 持久化 profile+有头接管) scraper.py(就绪等待+PC detailUrl)
@@ -48,6 +63,7 @@ backend/app/
     common.py       parse_sales_count 等跨平台工具
   images/downloader.py   图片本地落盘（规格图防盗链必须本地化）
   migrations.py     启动时 SQLite 加列迁移（改已有表必须在此登记，勿只靠 create_all）
+  ui_check_v21.py   V2.1 浏览器实机检查（前端没有单测，这是前端的验证手段；会自己清场）
   logging_setup.py  日志到 data/logs/app.log
 ```
 
@@ -188,13 +204,43 @@ Modal/Drawer/Popconfirm/Tooltip/message）。**新增界面元素时优先照原
    商品改到设了字母的分类时 `renumber_product` 自动重编（SKU 码/图片目录/快照路径同步改名）
 
 ### 2.3 定价流程
-- 口径红线：**成本加成率 = 利润 ÷ 总成本**；建议最低价用二分搜索 + 按步长向上取整
+- 口径红线：**成本加成率 = 利润 ÷ 总成本**；建议最低价用二分搜索 + 按取整策略向上取整
 - 总成本含**源运费**（商品级 `source_shipping_fee_cents`，2026-09-13 起计入；真实运费 = 源运费 + 运费叠加）。
   引擎各函数带该可选参数（不传=不计，向后兼容），调用方（商品序列化 / 建议价试算 / 批量自动定价 / 导出表格）
   都要透传；建议价缓存键需含运费（导出用 (货源价, 运费) 元组）
 - 全局规则（设置页）+ 商品级覆盖（RuleOverrides）；改 `pricing/engine.py` 必须跑 `python -m pytest`
+- **V2.1 取整策略**（`round_price()`）：step（步长，默认）/ integer（整元）/ x99 / x9 /
+  currency_tier（按货币档位，`CURRENCY_TIERS`）。**所有策略都只会向上取整**——向下取会破坏目标加成率
+- **V2.1 成本新基准**：`weight`（按重量分段，`basis_config_json.tiers`，超出最大档封顶）、
+  `market`（按市场费率表）、`platform`（按平台费率表）。要用到商品上下文时传 `CostContext`
+  （weight_kg / market / platform），不传则市场/平台按 0 计、重量项不计入并写进 `errors`
 
-### 2.4 日常启停
+### 2.4 平台方案与素材包流程（V2.1）
+- **建方案**（`draft_service.create_draft`）：从基础素材复制一份 → 文案取自 work_/source_ 标题描述、
+  规格子集默认「本平台全部上架」（`is_listed=True`）、图片组复制「记录」（主图/详情图存 `image_id`
+  指向基础素材 = 共享文件；规格图按规格值登记 `spec_value`）、方案价默认取该 SKU 的 `list_price_cents`
+- **规格子集生效规则**：款式级 `ProductSku.manual_sale_status` 是兜底（全局下架→所有平台都不上）；
+  全局允许时由各平台 `DraftSku.is_listed` 决定。批量勾选走 `bulk_listed_by_rule`
+  （rule = all / spec_value（按颜色或尺码）/ out_of_stock）
+- **就绪度**（`draft_service.compute_ready_score`）：9 项加权合计 100。**列表页、概览条数字、
+  筛选结果必须用同一份计算**（`ready_summary` 只对当前选中平台现算，其他平台用落库的
+  `ready_score`，否则 100 个商品 × 3 个方案会把列表拖慢三倍）
+- **素材包导出**（`image_asset_service.build_asset_package`）：按「序号-类型」目录 + `商品信息.txt`；
+  文件名由 `sanitize_spec_value()` 生成（**导出与传回必须同一套**，见 §4 排查表）
+- **传回归位**（`import_asset_folder`）：主图/详情图按文件名自然排序重建（数量自由增减、少了不提示）；
+  规格图按 `sanitize_spec_value(规格值)` 匹配（缺哪个只警告不阻断）；原图移 `data/trash/assets/{批次}/`；
+  批次快照存 `asset_import_batches.snapshot_json` 支撑「撤销本次导入」
+- 传回目标可为「基础素材」或「某个平台方案」：**传回到方案时，基础素材与其他平台完全不动**
+
+### 2.5 货源监看与重新采集流程（V2.1）
+- `apply_scrape_to_product`：**只写 `source_*` 字段，绝不覆盖 `work_*`**；SKU 按 `source_sku_id` 匹配，
+  已存在的只更新 source 价/库存；新出现的补建 SKU；**本地有而源站已无的保留不删**（可能已人工整理）
+- 每次刷新写一条 `SourcePriceHistory` 快照，并 `diff_and_log` 比对上一次生成 `SourceChangeLog`
+  （price_up/price_down/shipping_change/out_of_stock/restocked/delisted/relisted + spec_added/spec_removed）
+- 批量刷新走 `RefreshRunner`（内存单例）：**串行 + 每条间隔 10 秒**，进度由前端轮询
+  `/api/sources/refresh/status`；不做定时任务、不弹窗推送
+
+### 2.6 日常启停
 - 启动：双击桌面「爬货小站」快捷方式（或项目根 `启动爬货小站.bat`）→ 服务窗口保持开启，浏览器自动打开 http://127.0.0.1:8000
 - 停止：关闭服务黑窗口即可；重复双击脚本不会起第二个实例（健康检测后只开页面）
 
@@ -211,6 +257,10 @@ cd frontend ; npm run dev        # http://localhost:5173
 
 # 后端单元测试（engine / parsers / services / API）
 cd backend ; python -m pytest
+
+# 浏览器实机检查（V2.1 界面；前端没有单测，这是前端的验证手段）
+# 需先启动后端；脚本会自己清场，跑完不留残留数据；截图落在 ../ui_verify/（git 忽略）
+cd backend ; python ui_check_v21.py
 
 # API 自文档
 # 浏览器打开 http://127.0.0.1:8000/docs（FastAPI Swagger）
@@ -260,6 +310,13 @@ cd backend ; python -m pytest
 | 图片破图 | 1688 规格图有防盗链，必须走本地落盘 `/files/`；详情抽屉里点「补下载缺失图片」 |
 | 价格显示异常 / 换算不对 | 确认汇率方向：外币 = CNY × rate（乘法）；设置页切手动汇率后分别填 AUD/USD |
 | 库存/价格改了没保存 | 价格单元格失焦后才提交；详情抽屉内改动即时保存，注意看右上角提示 |
+| **新建平台方案后，界面又跳回「基础素材」** | `ProductDetailDrawer` 里有个「方案不存在就退回基础素材」的副作用；新建方案那一刻本地的 `plans` 还是旧数据（不含新方案），副作用会把刚切过去的平台又打回去。修法是**等列表刷新完再判断**（`!plansFetching` 才做判断）。改动那段逻辑时务必保留这个保护 |
+| **某平台换的图「跑到」了其他平台 / 基础素材** | 方案图的优先序在 `draft_service.draft_image_for_sku`：**方案专属图优先**（`local_path` 带 `/platform/`），其次方案里登记的共享图，最后回退基础素材。若直接按 `spec_value` 取第一条命中，会拿到从基础素材复制来的那条记录（实测踩过） |
+| **规格图传回后对不上号 / 全部没归位** | 净化规则必须导出与传回**同一套**（都是 `sanitize_spec_value()`）。曾经只在导出端做了净化，传回按原名匹配 → 含 `/ \ : * ?` 的规格值全对不上。改这一处时两边一起改，并用 `tests/test_platform_v21.py::test_spec_name_sanitization_is_symmetric` 兜底 |
+| **概览条的数字和「点进去筛选出的条数」对不上** | 概览条、就绪度列、筛选结果必须共用 `ready_summary()` 的同一份计算结果。曾经列表用现算、概览条读落库缓存，出现「概览说 3 个未就绪、点进去只有 1 个」。`tests/test_sources_v21.py::test_overview_not_ready_matches_list_filter` 专门守这条 |
+| **打开商品库明显变慢** | 就绪度要按 SKU 算建议价（二分搜索），很贵。`ready_summary()` 现在只对**当前选中平台**现算，其他平台读落库的 `ready_score`——别改回「每个方案都现算」，100 个商品 × 3 个方案会慢三倍。量法：`GET /api/products?library=domestic&page_size=13&platform=xiaohongshu` 的耗时（正常 < 1.5s） |
+| **改完某个前端文件，git diff 把整篇都标成改动** | 行尾被改写了（仓库里前端文件是 CRLF）。**不要用 `sed -i` 改这些文件**（会把 CRLF 翻成 LF，diff 冒出几千行噪音，2026-09-18 踩过）。已经改坏了就二进制模式补回来：`raw.replace(b'\r\n', b'\n').replace(b'\n', b'\r\n')`。核对办法：比对 `git show HEAD:<文件>` 与当前文件的 CRLF 行数 |
+| 浏览器实机检查脚本点不动按钮 / 断言拿到别的元素 | 三条固定坑：①antd 按钮用 Playwright `locator.click()` 常 actionability 超时 → 用页面内 `element.click()`；②**同名 class 在外围表格和抽屉里都有**（`.tbl tbody tr` 会同时命中抽屉里的表和背后商品库的表）→ 涉及抽屉的断言必须 scope 到 `.ant-drawer-open`；③规格表第 1 列是「批量选择」框、「本平台上架」在第 9 列 → 想改上架状态就点行尾的「上架/不上架」按钮最稳。`ui_check_v21.py` 里这些都已按此写好，加检查项时照抄 |
 | 数据库损坏 / 误删 | 设置页备份列表点「还原」即可恢复到该时点（还原前自动做 pre-restore 安全备份）；也可从备份目录手动取 zip；删除的商品在 `data/trash/` |
 | 还原报「文件被占用」 | Windows 下还原需要替换 app.db，正在采集/导出时句柄未释放会失败（服务端已自动回滚，数据不变）。等采集结束再还原。还原前服务端会 `engine.dispose()` 释放连接池（backup_service.`_dispose_engine`） |
 | 点「选择…」没弹文件夹窗口 | 目录选择走 tkinter 原生对话框（`system_dialogs.pick_folder`，在线程池线程里建临时 Tk root 置顶弹出）。窗口已开时再点返回 409（同一时刻只允许一个）；报 500 检查 Python 是否带 tkinter |
@@ -275,11 +332,15 @@ cd backend ; python -m pytest
 
 1. `cd backend && python -m pytest` —— 单元测试全部通过
 2. 前端有改动时：`cd frontend && npm run build` —— 构建成功（顺带做 TS 类型检查）
-3. 触及主流程/界面：按 README §8 手工回归要点过一遍（建议价试算、三币种编辑、成本明细展开、SKU 增删改、图片导出）
-4. 触及采集：触发一次真实导入回归（注意配额）
-5. `git add -A && git commit`（中文一句话）；可用版本打 tag（见 §6）
-6. 涉及架构/流程/使用方式变化：同步更新 README.md / DEVELOPMENT.md / AGENTS.md
-7. 对外可见的功能变化：在 CHANGELOG.md 顶部新增一条版本记录
+3. **界面有改动时**：起后端后跑 `cd backend && python ui_check_v21.py` —— 浏览器实机检查全绿
+   （前端没有单测，这一步就是前端的回归；它覆盖概览条/就绪度/平台切换/规格子集/素材包/货源/设置页）
+4. 触及主流程/界面：按 README §8 手工回归要点过一遍（**V2.1 重点**：改某平台文案或图后，
+   切回「基础素材」确认没被改到；取消勾选规格后基础 SKU 池数量不变；素材包传回后能撤销）
+5. 触及采集：触发一次真实导入回归（注意配额）；触及重采：先拿 1 个商品试单个「重新采集」
+6. 触及 `pricing/engine.py`：必须确认现有商品利润数字没变（`tests/test_pricing_v21.py` 里有基准回归）
+7. `git add -A && git commit`（中文一句话）；可用版本打 tag（见 §6）
+8. 涉及架构/流程/使用方式变化：同步更新 README.md / DEVELOPMENT.md / AGENTS.md
+9. 对外可见的功能变化：在 CHANGELOG.md 顶部新增一条版本记录
 
 ---
 

@@ -428,6 +428,27 @@ class ImportRunner:
             try:
                 job.current_stage = "保存商品数据"
                 db.commit()
+                # V2.1 F18：入库前先提示「疑似已导入」（标题高度相似的同款），
+                # 只做提示不阻断——用户自己判断是不是同一个货
+                try:
+                    from app.models import Product as _P
+                    from app.services.audit_service import similar_titles
+                    new_title = scraped.title
+                    if new_title:
+                        others = db.execute(select(_P)).scalars().all()
+                        for other in others:
+                            if other.source_product_id == scraped.source_product_id \
+                                    and other.source_platform == detect_platform(item.source_url):
+                                continue
+                            if similar_titles(new_title,
+                                              other.work_title or other.source_title):
+                                item.duplicate_hint = (
+                                    f"疑似已导入过：与 {other.product_code}"
+                                    f"（{other.work_title or other.source_title}）标题高度相似")
+                                db.commit()
+                                break
+                except Exception:  # noqa: BLE001 — 提示失败不影响导入本身
+                    logger.exception("疑似同款检测失败")
                 product = save_product_from_scrape(db, scraped, item.source_url)
                 job.current_stage = "下载图片"
                 db.commit()
@@ -553,5 +574,6 @@ def serialize_job(job: ImportJob) -> dict:
             "product_code": (i.product.product_code if i.product else None),
             "error_code": i.error_code,
             "error_message": i.error_message,
+            "duplicate_hint": getattr(i, "duplicate_hint", None),
         } for i in sorted(job.items, key=lambda x: x.id)],
     }

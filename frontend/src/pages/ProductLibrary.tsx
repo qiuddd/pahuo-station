@@ -7,16 +7,25 @@ import {
   SearchOutlined, TableOutlined,
 } from '@ant-design/icons'
 import {
-  useAutoPrice, useBulkUpdate, useCategories, useDeleteProduct, usePatchProduct,
-  useProducts, type ProductFilters,
+  useAutoPrice, useBulkUpdate, useCategories, useDeleteProduct, useOverview,
+  usePatchProduct, usePlatformTemplates, useProducts, useSettings,
+  type ProductFilters,
 } from '../api/hooks'
 import type { Product, Sku } from '../api/types'
 import { SALE_STATUS_LABELS } from '../api/types'
 import HoverScroll from '../components/HoverScroll'
+import { ReadyPill } from '../components/Readiness'
 import { StockTag } from '../components/StatusTag'
-import { fmtMargin, marginColor, marginTone } from '../utils/format'
+import { fmtMargin, marginColor, marginTone, readyTone } from '../utils/format'
 import { useCurrency } from '../utils/currency'
 import ProductDetailDrawer from './ProductDetailDrawer'
+
+/** 平台短名（表头/概览条里的紧凑标签用） */
+const PLATFORM_SHORT: Record<string, string> = {
+  xiaohongshu: '小红书',
+  xianyu: '闲鱼',
+  ebay: 'eBay',
+}
 
 /** 行：父行（商品汇总，默认每个货号就一行）+ 子行（展开后每个 SKU 一行） */
 interface Row {
@@ -50,7 +59,9 @@ const PAGE_SIZE = 13
 const W = {
   sel: 34, img: 52, code: 108, title: 176, cat: 100, status: 116, supplier: 112, src: 64,
   sku: 190, stock: 74, sales: 74, source: 84, freight: 78, list: 84, landed: 80, discount: 72,
-  cost: 84, costItem: 72, profit: 84, margin: 78, suggest: 88, below: 70, act: 92,
+  cost: 84, costItem: 72, profit: 84, margin: 78, suggest: 88, below: 70,
+  ready: 76,      // V2.1：就绪度（当前选中平台的分数）
+  act: 92,
 }
 /** 冻结列的 left 偏移 = 前面所有列宽之和（规范坑 #5：表头与表体必须一致） */
 const LEFT_IMG = W.sel
@@ -86,6 +97,17 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const { currency, setCurrency, fmt } = useCurrency()
 
   const [filters, setFilters] = useState<ProductFilters>({ sort: 'created_desc', page: 1, page_size: PAGE_SIZE, library })
+  /** V2.1：就绪度列与「只看未就绪」筛选都按这个平台算；初值取设置页的默认平台 */
+  const [activePlatform, setActivePlatform] = useState<string>('')
+  const { data: settings } = useSettings()
+  const { data: templates } = usePlatformTemplates()
+  const { data: overview } = useOverview(library)
+  useEffect(() => {
+    if (!activePlatform && settings?.default_platform) setActivePlatform(settings.default_platform)
+  }, [settings?.default_platform, activePlatform])
+  useEffect(() => {
+    if (activePlatform) setFilters((f) => ({ ...f, platform: activePlatform, page: 1 }))
+  }, [activePlatform])
   const [searchText, setSearchText] = useState('')
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
   const [drawerId, setDrawerId] = useState<number | null>(null)
@@ -294,9 +316,20 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
             </div>
           )
         }
-        return row.product.work_title
-          ? <span className="line2">{row.product.work_title}</span>
-          : <span className="line2" style={{ color: 'var(--label-4)' }}><i>未填写</i></span>
+        return (
+          <div className="cellwrap">
+            {row.product.stale_source && (
+              <Tooltip title={`超过 ${overview?.stale_days ?? 15} 天没有重新采集过货源，价格可能已经变了`}>
+                <span className="tag" style={{
+                  background: 'var(--orange-soft)', color: 'var(--orange-ink)', flex: 'none',
+                }}>陈旧</span>
+              </Tooltip>
+            )}
+            {row.product.work_title
+              ? <span className="line2">{row.product.work_title}</span>
+              : <span className="line2" style={{ color: 'var(--label-4)' }}><i>未填写</i></span>}
+          </div>
+        )
       },
     },
     {
@@ -647,6 +680,40 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       },
     },
     {
+      // V2.1 F10：就绪度（当前选中平台的分数）；点分数打开抽屉看差哪一项
+      key: 'ready',
+      title: (
+        <span>
+          就绪度
+          <span className="tag" style={{ marginLeft: 4, fontSize: 9.5 }}>
+            {PLATFORM_SHORT[activePlatform] ?? activePlatform}
+          </span>
+        </span>
+      ),
+      width: W.ready,
+      align: 'right',
+      render: (row) => {
+        if (row.kind !== 'parent') {
+          return <span className="mute">—</span>
+        }
+        const score = row.product.readiness?.[activePlatform]?.score ?? null
+        const tone = readyTone(score)
+        return (
+          <button
+            type="button"
+            className="btn sm ghost"
+            style={{ padding: 0, height: 'auto' }}
+            title={score === null
+              ? `还没有「${PLATFORM_SHORT[activePlatform] ?? activePlatform}」方案——点开抽屉新建`
+              : '点开抽屉看就绪度差哪一项'}
+            onClick={() => setDrawerId(row.product.id)}
+          >
+            <ReadyPill score={score} />
+          </button>
+        )
+      },
+    },
+    {
       key: 'actions',
       title: '操作',
       width: W.act,
@@ -815,6 +882,60 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
 
   return (
     <div className="scroller tight">
+      {/* ── 顶部概览条（V2.1 F19）：点数字直接落到对应筛选结果，不另做首页 ── */}
+      {overview && (
+        <div className="overview-bar">
+          <span className="ov" style={{ background: 'transparent', paddingLeft: 0, color: 'var(--label-3)' }}>
+            共 <b>{overview.total}</b> 个商品
+          </span>
+          <button
+            type="button"
+            className={`ov${filters.not_ready ? ' on' : ''}${overview.not_ready ? ' warn' : ''}`}
+            title={`没有「${PLATFORM_SHORT[activePlatform] ?? activePlatform}」方案、或该平台方案不足 ${overview.ready_threshold} 分`}
+            onClick={() => setFilter({ not_ready: !filters.not_ready })}
+          >
+            未就绪 <b>{overview.not_ready}</b>
+          </button>
+          <button
+            type="button"
+            className={`ov${filters.stale_source ? ' on' : ''}${overview.stale ? ' warn' : ''}`}
+            title={`超过 ${overview.stale_days} 天没重新采集过的货源`}
+            onClick={() => setFilter({ stale_source: !filters.stale_source })}
+          >
+            数据陈旧 <b>{overview.stale}</b>
+          </button>
+          <button
+            type="button"
+            className={`ov${filters.loss ? ' on' : ''}${overview.loss ? ' bad' : ''}`}
+            title="有规格算出来是亏的（利润 < 0）"
+            onClick={() => setFilter({ loss: !filters.loss })}
+          >
+            亏损 <b>{overview.loss}</b>
+          </button>
+          <button
+            type="button"
+            className={`ov${filters.missing_images ? ' on' : ''}${overview.missing_images ? ' warn' : ''}`}
+            title="缺主图或缺规格图的商品"
+            onClick={() => setFilter({ missing_images: !filters.missing_images })}
+          >
+            缺图 <b>{overview.missing_images}</b>
+          </button>
+          <div className="sp">
+            <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>就绪度按</span>
+            <Select
+              size="small"
+              style={{ width: 104 }}
+              value={activePlatform || undefined}
+              placeholder="平台"
+              onChange={(v) => setActivePlatform(v)}
+              options={(templates ?? []).filter((t) => t.enabled)
+                .map((t) => ({ value: t.code, label: t.label }))}
+            />
+            <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>算</span>
+          </div>
+        </div>
+      )}
+
       {/* ── 筛选工具栏（原型 .toolbar） ── */}
       <div className="toolbar">
         <label className="search">
@@ -862,16 +983,19 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
               { value: 'margin', label: '加成率低于目标' },
               { value: 'override', label: '有参数覆盖' },
               { value: 'unorganized', label: '未整理' },
+              { value: 'duplicate', label: '疑似同款重复' },
             ]}
             value={[
               filters.margin_below_target ? 'margin' : null,
               filters.has_override ? 'override' : null,
               filters.unorganized ? 'unorganized' : null,
+              filters.duplicate ? 'duplicate' : null,
             ].filter(Boolean) as string[]}
             onChange={(vals) => setFilter({
               margin_below_target: vals.includes('margin'),
               has_override: vals.includes('override'),
               unorganized: vals.includes('unorganized'),
+              duplicate: vals.includes('duplicate'),
             })}
           />
           <Select
@@ -885,7 +1009,10 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
             className="chip label-only"
             onClick={() => {
               setSearchText('')
-              setFilters({ sort: 'created_desc', page: 1, page_size: PAGE_SIZE, library })
+              setFilters({
+                sort: 'created_desc', page: 1, page_size: PAGE_SIZE, library,
+                platform: activePlatform || undefined,   // 重置保留当前就绪度平台
+              })
             }}
           >
             重置

@@ -8,8 +8,9 @@ import {
 import {
   useBulkDeleteSkus, useBulkSkuStatus, useBulkStock, useCategories, useCreateSku,
   useDeleteSku, useDownloadSkuImages, useDownloadSourceImages, useImageMutations,
-  usePatchProduct, usePatchSku, useProduct, useReplaceVideo, useSettings,
-  useSuggestPrices,
+  usePatchProduct, usePatchSku, useProduct, useProductOffers, useProductPlans,
+  useProductReadiness, useReplaceVideo, useSettings, useSuggestPrices,
+  useTextAudit,
 } from '../api/hooks'
 import type { Sku, SpecItem } from '../api/types'
 import { SALE_STATUS_LABELS } from '../api/types'
@@ -17,6 +18,13 @@ import EditablePrice from '../components/EditablePrice'
 import EditableText from '../components/EditableText'
 import RuleOverrides from '../components/RuleOverrides'
 import { StockTag } from '../components/StatusTag'
+import PlanBar from '../components/PlanBar'
+import PlanCopyPane from '../components/PlanCopyPane'
+import PlanSkuPane from '../components/PlanSkuPane'
+import PlanImagePane from '../components/PlanImagePane'
+import AssetPackagePane from '../components/AssetPackagePane'
+import AuditPane from '../components/AuditPane'
+import OffersPane from '../components/OffersPane'
 import { fmtMargin, marginColor, marginTone } from '../utils/format'
 import { useCurrency } from '../utils/currency'
 
@@ -83,7 +91,37 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
   const { data: categories } = useCategories()
   const suggestPrices = useSuggestPrices()
 
-  const [tab, setTab] = useState<'info' | 'skus' | 'images' | 'rules'>('info')
+  // V2.1：平台方案（基础素材 = 'base'，行为与以前完全一致）
+  const { data: plans, isFetching: plansFetching } = useProductPlans(productId)
+  const [platform, setPlatform] = useState<string>('base')
+  const planMode = platform !== 'base'
+  const activeDraft = planMode
+    ? (plans?.drafts.find((d) => d.platform === platform) ?? null) : null
+  const { data: allReadiness } = useProductReadiness(productId)
+  const planScores = useMemo(() => {
+    const out: Record<number, number> = {}
+    for (const r of allReadiness?.results ?? []) {
+      if (r.draft_id !== undefined) out[r.draft_id] = r.score
+    }
+    return out
+  }, [allReadiness])
+  const { data: textAudit } = useTextAudit(activeDraft ? productId : null,
+    activeDraft?.id ?? null)
+  const { data: offers } = useProductOffers(productId)
+  const readyScore = (activeDraft ? planScores[activeDraft.id] : undefined)
+    ?? activeDraft?.ready_score ?? null
+  const offersCount = (offers ?? []).length
+  /**
+   * 方案被删掉/切走后自动退回基础素材。
+   * 必须等列表刷新完再判断：新建方案后本地这份 plans 还是旧数据（不含新方案），
+   * 这时立刻判断会把刚切过去的平台又打回基础素材（实测踩到过）。
+   */
+  useEffect(() => {
+    if (planMode && plans && !activeDraft && !plansFetching) setPlatform('base')
+  }, [planMode, plans, activeDraft, plansFetching])
+
+  const [tab, setTab] = useState<
+    'info' | 'skus' | 'images' | 'assets' | 'audit' | 'offers' | 'rules'>('info')
   const tabsRef = useRef<HTMLDivElement>(null)
   const [ink, setInk] = useState({ left: 0, width: 0 })
 
@@ -209,16 +247,17 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
       setMatrixFilter(null)
       setGroupedView(true)
       setTab('info')
+      setPlatform('base')      // V2.1：下次打开回到「基础素材」
       setCostDetailOpen(false)
       setSelectedSkuIds([])
     }
   }, [productId])
 
-  // 页签下划线跟着当前页签走（原型的 .tabs .ink）
+  // 页签下划线跟着当前页签走（原型的 .tabs .ink）；方案模式下页签集合会变，也要跟着重算
   useEffect(() => {
     const btn = tabsRef.current?.querySelector<HTMLButtonElement>('button.on')
     if (btn) setInk({ left: btn.offsetLeft + 6, width: btn.offsetWidth - 12 })
-  }, [tab, productId, p?.skus.length])
+  }, [tab, productId, platform, p?.skus.length, activeDraft?.listed_count])
   useEffect(() => {
     const onResize = () => {
       const btn = tabsRef.current?.querySelector<HTMLButtonElement>('button.on')
@@ -830,7 +869,8 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
               <button
                 type="button"
                 className={`btn sm${costDetailOpen ? ' tinted' : ''}`}
-                onClick={() => { setTab('skus'); setCostDetailOpen((v) => !v) }}
+                title="成本明细是基础素材的列，会自动切回「基础素材」"
+                onClick={() => { setPlatform('base'); setTab('skus'); setCostDetailOpen((v) => !v) }}
               >
                 成本明细
               </button>
@@ -838,21 +878,72 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
           </div>
 
           <div className="dmain">
+            {/* ── 平台方案切换器（V2.1 §5）：点「基础素材」= 现在这个界面，行为完全不变 ── */}
+            <PlanBar
+              productId={p.id}
+              plans={plans ?? { templates: [], drafts: [], spec_dims: [], default_platform: '' }}
+              platform={platform}
+              onChange={setPlatform}
+              scores={planScores}
+            />
+
             {/* ── 页签（原型 .tabs + .ink） ── */}
             <div className="tabs" ref={tabsRef}>
-              <button type="button" className={tab === 'info' ? 'on' : ''} onClick={() => setTab('info')}>基本信息</button>
-              <button type="button" className={tab === 'skus' ? 'on' : ''} onClick={() => setTab('skus')}>
-                SKU 与定价<span className="cnt">{p.skus.length}</span>
+              {planMode ? (
+                <>
+                  <button type="button" className={tab === 'info' ? 'on' : ''} onClick={() => setTab('info')}>
+                    {activeDraft?.platform_label} 文案
+                  </button>
+                  <button type="button" className={tab === 'skus' ? 'on' : ''} onClick={() => setTab('skus')}>
+                    规格上架<span className="cnt">{activeDraft?.listed_count ?? 0}/{activeDraft?.total_count ?? 0}</span>
+                  </button>
+                  <button type="button" className={tab === 'images' ? 'on' : ''} onClick={() => setTab('images')}>
+                    图片组<span className="cnt">{activeDraft?.images.length ?? 0}</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <button type="button" className={tab === 'info' ? 'on' : ''} onClick={() => setTab('info')}>基本信息</button>
+                  <button type="button" className={tab === 'skus' ? 'on' : ''} onClick={() => setTab('skus')}>
+                    SKU 与定价<span className="cnt">{p.skus.length}</span>
+                  </button>
+                  <button type="button" className={tab === 'images' ? 'on' : ''} onClick={() => setTab('images')}>
+                    图片<span className="cnt">{mainImages.length + detailImages.length}</span>
+                  </button>
+                </>
+              )}
+              <button type="button" className={tab === 'assets' ? 'on' : ''} onClick={() => setTab('assets')}>
+                素材包
               </button>
-              <button type="button" className={tab === 'images' ? 'on' : ''} onClick={() => setTab('images')}>
-                图片<span className="cnt">{mainImages.length + detailImages.length}</span>
+              <button type="button" className={tab === 'audit' ? 'on' : ''} onClick={() => setTab('audit')}>
+                体检
+                {readyScore !== null && (
+                  <span className="cnt" style={{
+                    color: readyScore >= 80 ? 'var(--green-ink)' : 'var(--orange-ink)',
+                  }}>{readyScore}</span>
+                )}
+              </button>
+              <button type="button" className={tab === 'offers' ? 'on' : ''} onClick={() => setTab('offers')}>
+                货源<span className="cnt">{offersCount}</span>
               </button>
               <button type="button" className={tab === 'rules' ? 'on' : ''} onClick={() => setTab('rules')}>参数覆盖</button>
               <span className="ink" style={{ left: ink.left, width: ink.width }} />
             </div>
 
             {/* ── 基本信息（原型 .kv 键值网格） ── */}
-            {tab === 'info' && (
+            {planMode && !activeDraft && (
+              <div className="scroller">
+                <div className="empty" style={{ padding: '48px 20px' }}>
+                  <b>方案加载中…</b>
+                  <div>如果一直停在这里，说明这个方案已被删除</div>
+                </div>
+              </div>
+            )}
+            {tab === 'info' && planMode && activeDraft && plans && (
+              <PlanCopyPane productId={p.id} draft={activeDraft} plans={plans}
+                settings={settings} audit={textAudit} />
+            )}
+            {tab === 'info' && !planMode && (
               <div className="scroller">
                 <div style={{ maxWidth: 1080, margin: '0 auto' }}>
                   <div className="card">
@@ -1018,8 +1109,12 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
               </div>
             )}
 
-            {/* ── SKU 与定价 ── */}
-            {tab === 'skus' && (
+            {/* ── SKU 与定价（基础素材）/ 规格上架子集（平台方案） ── */}
+            {tab === 'skus' && planMode && activeDraft && plans && (
+              <PlanSkuPane productId={p.id} draft={activeDraft} plans={plans}
+                settings={settings} />
+            )}
+            {tab === 'skus' && !planMode && (
               <div className="scroller tight">
                 <div className="toolbar">
                   <button type="button" className="btn sm tinted" onClick={() => setAddSkuOpen(true)}>
@@ -1219,8 +1314,11 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
               </div>
             )}
 
-            {/* ── 图片 ── */}
-            {tab === 'images' && (
+            {/* ── 图片（基础素材）/ 图片组（平台方案） ── */}
+            {tab === 'images' && planMode && activeDraft && (
+              <PlanImagePane productId={p.id} draft={activeDraft} />
+            )}
+            {tab === 'images' && !planMode && (
               <div className="scroller" style={paneScroll}>
                 <div style={{ maxWidth: 1240, margin: '0 auto' }}>
                   {(p.local_video_url || p.source_video_url) && (
@@ -1390,6 +1488,21 @@ export default function ProductDetailDrawer({ productId, onClose }: Props) {
                   </div>
                 </div>
               </div>
+            )}
+
+            {/* ── 素材包（导出 / 批量传回 / 清空上传，V2.1 §7） ── */}
+            {tab === 'assets' && plans && (
+              <AssetPackagePane product={p} plans={plans} draft={activeDraft} />
+            )}
+
+            {/* ── 体检（就绪度 / 图片体检 / 文案合规，V2.1 F10/F16/F17） ── */}
+            {tab === 'audit' && (
+              <AuditPane product={p} draft={activeDraft} />
+            )}
+
+            {/* ── 货源（备选货源管理，V2.1 §8） ── */}
+            {tab === 'offers' && (
+              <OffersPane product={p} />
             )}
 
             {/* ── 参数覆盖 ── */}

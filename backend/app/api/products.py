@@ -62,6 +62,13 @@ def list_products(
     has_override: bool = False,
     unorganized: bool = False,
     library: Optional[str] = None,
+    # V2.1 F10/F19：就绪度 / 数据陈旧 / 亏损 / 缺图 / 疑似同款
+    not_ready: bool = False,
+    stale_source: bool = False,
+    loss: bool = False,
+    missing_images: bool = False,
+    duplicate: bool = False,
+    platform: Optional[str] = None,
     sort: str = "created_desc",
     page: int = 1,
     page_size: int = 50,
@@ -71,7 +78,18 @@ def list_products(
                             stock=stock, margin_below_target=margin_below_target,
                             has_override=has_override, unorganized=unorganized,
                             library=library,
+                            not_ready=not_ready, stale_source=stale_source,
+                            loss=loss, missing_images=missing_images,
+                            duplicate=duplicate, platform=platform,
                             sort=sort, page=page, page_size=page_size)
+
+
+@router.get("/overview")
+def overview(library: Optional[str] = None, platform: Optional[str] = None,
+             db: Session = Depends(get_db)):
+    """V2.1 F19：商品库顶部概览条（未就绪 / 数据陈旧 / 亏损 / 缺图），点击跳筛选。"""
+    from app.services.audit_service import overview_counts
+    return overview_counts(db, library=library, platform=platform)
 
 
 @router.get("/export")
@@ -87,6 +105,17 @@ def export_products(library: Optional[str] = None, db: Session = Depends(get_db)
         media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         headers={"Content-Disposition":
                  f"attachment; filename*=UTF-8''{encoded}"})
+
+
+@router.get("/duplicates")
+def duplicates(library: Optional[str] = None, db: Session = Depends(get_db)):
+    """F18：疑似同款（主图内容相同 / 标题高度相似）。
+
+    注意：必须注册在 /{product_id} 之前，否则 "duplicates" 会被当成 product_id。
+    """
+    from app.services.audit_service import find_duplicate_groups
+    groups = find_duplicate_groups(db, library)
+    return {"groups": groups, "total": len(groups)}
 
 
 @router.post("", status_code=201)
@@ -174,3 +203,27 @@ def clear_override(product_id: int, rule_definition_id: int,
         db.delete(ov)
         db.commit()
     return {"ok": True}
+
+
+# ---------- V2.1 F16/F17 体检与合规 ----------
+
+@router.get("/{product_id}/image-audit")
+def image_audit(product_id: int, draft_id: Optional[int] = None,
+                db: Session = Depends(get_db)):
+    """F16：图片体检（含中文疑似 / 尺寸不足 / 重复 / 缺失）。"""
+    from app.models import PlatformDraft
+    from app.services.audit_service import image_audit as do_audit
+    product = _get_product(db, product_id)
+    draft = db.get(PlatformDraft, draft_id) if draft_id else None
+    return do_audit(db, product, draft)
+
+
+@router.get("/{product_id}/text-audit")
+def text_audit(product_id: int, draft_id: Optional[int] = None,
+               db: Session = Depends(get_db)):
+    """F17：标题与文案合规检查（极限词 / 违禁词 / 海外残留中文 / 字数超限）。"""
+    from app.models import PlatformDraft
+    from app.services.audit_service import text_audit as do_audit
+    product = _get_product(db, product_id)
+    draft = db.get(PlatformDraft, draft_id) if draft_id else None
+    return do_audit(db, product, draft)

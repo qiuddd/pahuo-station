@@ -47,6 +47,8 @@ class ImportJobItem(TimestampMixin, Base):
         ForeignKey("products.id", ondelete="SET NULL"))
     error_code: Mapped[Optional[str]] = mapped_column(Text)
     error_message: Mapped[Optional[str]] = mapped_column(Text)
+    # V2.1 F18：疑似已导入的提示（不阻断导入，只在导入页标出来让用户自己决定）
+    duplicate_hint: Mapped[Optional[str]] = mapped_column(Text)
 
     job: Mapped["ImportJob"] = relationship(back_populates="items")
     product: Mapped[Optional["Product"]] = relationship()

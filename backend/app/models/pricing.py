@@ -10,6 +10,11 @@ from app.models.base import TimestampMixin
 RULE_GROUPS = ("discount", "cost")
 CALCULATION_TYPES = ("fixed_amount", "percentage", "system_formula")
 CALCULATION_BASES = ("list_price", "sale_price", "none")
+# V2.1 §11：新增三种计算基准（按重量 / 按市场 / 按平台），多值配置存 basis_config_json
+BASIS_WEIGHT = "weight"
+BASIS_MARKET = "market"
+BASIS_PLATFORM = "platform"
+EXTENDED_BASES = CALCULATION_BASES + (BASIS_WEIGHT, BASIS_MARKET, BASIS_PLATFORM)
 
 # 系统规则 key（普通用户新增的项目 system_key = null）
 SYSTEM_KEYS = (
@@ -19,6 +24,20 @@ SYSTEM_KEYS = (
     "expected_return_loss",   # 预计退货损失（公式：退货率×退货亏损/单）
     "advertising",            # 广告预算
     "business_tax",           # 企业税负
+    # V2.1 §11 跨境成本（默认关闭，关闭时不参与计算也不显示在成本明细）
+    "payment_fee",            # 支付 / 提现手续费
+    "cross_border_shipping",  # 跨境物流费（按重量分段）
+    "tariff_vat",             # 关税 / 增值税（按市场）
+    "packaging",              # 包装耗材
+    "fx_buffer",              # 汇率缓冲
+    "refund_loss",            # 仅退款 / 售后损耗
+    "overseas_warehouse",     # 海外仓储费
+)
+
+# V2.1 §11：跨境成本项默认关闭——关闭时完全不参与计算，现有利润数字一分钱不变
+CROSS_BORDER_KEYS = (
+    "payment_fee", "cross_border_shipping", "tariff_vat", "packaging",
+    "fx_buffer", "refund_loss", "overseas_warehouse",
 )
 
 
@@ -29,11 +48,18 @@ class PricingRuleDefinition(TimestampMixin, Base):
     name: Mapped[str] = mapped_column(Text)
     rule_group: Mapped[str] = mapped_column(Text)          # discount | cost
     calculation_type: Mapped[str] = mapped_column(Text)    # fixed_amount | percentage | system_formula
-    calculation_basis: Mapped[str] = mapped_column(Text, default="none")  # list_price | sale_price | none
+    calculation_basis: Mapped[str] = mapped_column(Text, default="none")  # list_price|sale_price|none|weight|market|platform
     default_value: Mapped[int] = mapped_column(Integer, default=0)  # 分 或 bps
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)
     sort_order: Mapped[int] = mapped_column(Integer, default=0)
     system_key: Mapped[Optional[str]] = mapped_column(Text)
+    # 多值基准配置（V2.1 §11）：
+    #   weight   → {"tiers": [{"max_kg": 0.5, "value": 1500}, ...]}   分
+    #   market   → {"AU": 1000, "US": 0, "EU": 1900}                  bps
+    #   platform → {"xiaohongshu": 500, "ebay": 1200}                 bps
+    basis_config_json: Mapped[Optional[str]] = mapped_column(Text)
+    # 标记为跨境成本（设置页放进可折叠的「跨境成本（未启用）」分组，默认收起）
+    is_cross_border: Mapped[bool] = mapped_column(Boolean, default=False)
 
 
 class ProductRuleOverride(TimestampMixin, Base):
@@ -74,3 +100,8 @@ class AppSettings(TimestampMixin, Base):
     backup_dir: Mapped[Optional[str]] = mapped_column(Text)  # 备份目录；空 = data/backups
     firecrawl_fallback_1688: Mapped[bool] = mapped_column(Boolean, default=True)  # 1688 本地失败后用 Firecrawl 兜底（消耗配额）
     skip_1688_human_verification: Mapped[bool] = mapped_column(Boolean, default=False)  # 跳过人工验证弹窗，直接走云端（风控拉黑浏览器时自动置真）
+    # V2.1 §13 唯一需要改现有表的地方（两处，已写迁移）
+    price_rounding_strategy: Mapped[str] = mapped_column(Text, default="step")  # step|integer|x99|x9|currency_tier
+    stale_source_days: Mapped[int] = mapped_column(Integer, default=15)  # 超过 N 天未刷新 → 标「数据陈旧」
+    # V2.1 §9/F10：商品库「就绪度」列默认展示哪个平台方案的分数
+    default_platform: Mapped[str] = mapped_column(Text, default="xiaohongshu")

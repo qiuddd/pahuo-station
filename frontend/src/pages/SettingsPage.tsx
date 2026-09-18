@@ -5,9 +5,20 @@ import {
 import {
   useBackups, useCategories, useCategoryMutations, useCreateBackup, useCreateRule,
   useDeleteRule, usePatchRule, usePickFolder, usePricingRules, usePutSettings,
-  useRestoreBackup, useSettings,
+  useRestoreBackup, useSettings, usePlatformTemplates,
 } from '../api/hooks'
-import type { BackupInfo, PricingRule } from '../api/types'
+import { usePatchPlatformTemplate } from '../api/planHooks'
+import type { BackupInfo, BasisConfig, PricingRule } from '../api/types'
+import { ROUNDING_LABELS, type PriceRoundingStrategy } from '../api/types'
+
+const BASIS_LABELS: Record<string, string> = {
+  list_price: '挂牌价',
+  sale_price: '到手价',
+  none: '-',
+  weight: '按重量',
+  market: '按市场',
+  platform: '按平台',
+}
 
 /** 规则表的一行（成本 / 优惠），DOM 照原型的 .tbl 写 */
 function RuleRows({
@@ -20,39 +31,68 @@ function RuleRows({
   message: ReturnType<typeof App.useApp>['message']
 }) {
   const groupLabel = group === 'discount' ? '优惠' : '成本'
+  const [cfgRule, setCfgRule] = useState<PricingRule | null>(null)
+  /** 是否配了多值（按重量档位 / 按市场 / 按平台）——这类行数值列改在弹窗里配 */
+  const isMulti = (r: PricingRule) =>
+    ['weight', 'market', 'platform'].includes(r.calculation_basis)
+  const multiCount = (r: PricingRule) => {
+    const cfg = (r.basis_config ?? {}) as Record<string, unknown>
+    if (r.calculation_basis === 'weight') {
+      return ((cfg.tiers as unknown[]) ?? []).length
+    }
+    return Object.keys(cfg).length
+  }
+
   return (
     <>
       {rows.map((r, i) => (
         <tr key={r.id} className={i === rows.length - 1 ? 'grp-end' : ''}>
-          <td style={{ paddingLeft: 18, fontWeight: 500 }}>{r.name}</td>
+          <td style={{ paddingLeft: 18, fontWeight: 500 }}>
+            {r.name}
+            {r.is_cross_border && (
+              <span className="tag" style={{ marginLeft: 6, color: 'var(--purple-ink)', background: 'var(--purple-soft)' }}>
+                跨境
+              </span>
+            )}
+          </td>
           <td><span className="tag">{r.calculation_type === 'fixed_amount' ? '固定金额' : r.calculation_type === 'percentage' ? '百分比' : '系统公式'}</span></td>
           <td className="mute" style={{ fontSize: 12 }}>
-            {r.calculation_basis === 'list_price' ? '挂牌价' : r.calculation_basis === 'sale_price' ? '到手价' : '-'}
+            {BASIS_LABELS[r.calculation_basis] ?? r.calculation_basis}
           </td>
           <td className="right">
-            <InputNumber
-              size="small"
-              value={r.default_value}
-              disabled={!r.enabled}
-              formatter={(val) => (r.calculation_type === 'percentage' ? `${((val ?? 0) / 100).toFixed(2)}%` : `${((val ?? 0) / 100).toFixed(2)}元`)}
-              parser={(text) => {
-                const n = parseFloat((text || '0').replace(/[^\d.-]/g, ''))
-                return Number.isNaN(n) ? 0 : Math.round(n * (r.calculation_type === 'percentage' ? 10000 : 100))
-              }}
-              onBlur={(e) => {
-                const raw = parseFloat((e.target as HTMLInputElement).value.replace(/[^\d.-]/g, ''))
-                if (!Number.isNaN(raw)) {
-                  const cents = Math.round(raw * (r.calculation_type === 'percentage' ? 10000 : 100))
-                  if (cents !== r.default_value) {
-                    patchRule.mutate(
-                      { id: r.id, data: { default_value: cents } },
-                      { onSuccess: () => message.success('已保存'), onError: (err) => message.error(err.message) },
-                    )
+            {isMulti(r) ? (
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => setCfgRule(r)}
+              >
+                配置（{multiCount(r)} {r.calculation_basis === 'weight' ? '档' : '项'}）
+              </button>
+            ) : (
+              <InputNumber
+                size="small"
+                value={r.default_value}
+                disabled={!r.enabled}
+                formatter={(val) => (r.calculation_type === 'percentage' ? `${((val ?? 0) / 100).toFixed(2)}%` : `${((val ?? 0) / 100).toFixed(2)}元`)}
+                parser={(text) => {
+                  const n = parseFloat((text || '0').replace(/[^\d.-]/g, ''))
+                  return Number.isNaN(n) ? 0 : Math.round(n * (r.calculation_type === 'percentage' ? 10000 : 100))
+                }}
+                onBlur={(e) => {
+                  const raw = parseFloat((e.target as HTMLInputElement).value.replace(/[^\d.-]/g, ''))
+                  if (!Number.isNaN(raw)) {
+                    const cents = Math.round(raw * (r.calculation_type === 'percentage' ? 10000 : 100))
+                    if (cents !== r.default_value) {
+                      patchRule.mutate(
+                        { id: r.id, data: { default_value: cents } },
+                        { onSuccess: () => message.success('已保存'), onError: (err) => message.error(err.message) },
+                      )
+                    }
                   }
-                }
-              }}
-              style={{ width: 110 }}
-            />
+                }}
+                style={{ width: 110 }}
+              />
+            )}
           </td>
           <td className="colsel">
             <Switch
@@ -82,7 +122,132 @@ function RuleRows({
           </td>
         </tr>
       ))}
+      {cfgRule && (
+        <BasisConfigModal
+          rule={cfgRule}
+          onClose={() => setCfgRule(null)}
+          patchRule={patchRule}
+        />
+      )}
     </>
+  )
+}
+
+/** 多值基准配置弹窗：按重量分段 / 按市场费率 / 按平台费率（V2.1 §11）。 */
+function BasisConfigModal({
+  rule, onClose, patchRule,
+}: {
+  rule: PricingRule
+  onClose: () => void
+  patchRule: ReturnType<typeof usePatchRule>
+}) {
+  const { message } = App.useApp()
+  const basis = rule.calculation_basis
+  const cfg = (rule.basis_config ?? {}) as Record<string, unknown>
+
+  const [tiers, setTiers] = useState<{ max_kg: number; value: number }[]>(
+    basis === 'weight'
+      ? (((cfg.tiers as { max_kg: number; value: number }[]) ?? []).map((t) => ({
+        max_kg: Number(t.max_kg), value: Number(t.value),
+      })))
+      : [])
+  const [maps, setMaps] = useState<{ key: string; bps: number }[]>(
+    basis === 'weight' ? []
+      : Object.entries(cfg).map(([k, v]) => ({ key: k, bps: Number(v) })))
+
+  const save = () => {
+    let payload: BasisConfig
+    if (basis === 'weight') {
+      // 分 → 元展示，存回分钟（后端按分存档位金额）
+      payload = { tiers: tiers.filter((t) => t.max_kg > 0).map((t) => ({ max_kg: t.max_kg, value: t.value })) }
+    } else {
+      const obj: Record<string, number> = {}
+      maps.forEach((m) => { if (m.key.trim()) obj[m.key.trim().toUpperCase()] = m.bps })
+      payload = obj
+    }
+    patchRule.mutate(
+      { id: rule.id, data: { basis_config: payload } },
+      {
+        onSuccess: () => { message.success('已保存配置'); onClose() },
+        onError: (e) => message.error(e.message),
+      },
+    )
+  }
+
+  const hint = basis === 'weight'
+    ? '按包裹重量取档位金额（元）。超出最大档按最大档封顶；商品没有重量时这项不计入，并会在成本明细里提示。'
+    : basis === 'market'
+      ? '按市场填费率（%）。配置里没有的市场按 0 计（例如国内平台不收关税）。'
+      : '按平台填费率（%）。配置里没有的平台按 0 计。'
+
+  return (
+    <Modal
+      open
+      title={`配置 · ${rule.name}`}
+      onCancel={onClose}
+      onOk={save}
+      okText="保存"
+      cancelText="取消"
+      width={520}
+    >
+      <div style={{ fontSize: 12, color: 'var(--label-2)', marginBottom: 12 }}>{hint}</div>
+
+      {basis === 'weight' ? (
+        <div className="basis-cfg">
+          {tiers.map((t, i) => (
+            <div className="basis-cfg-row" key={i}>
+              <span className="k">不超过</span>
+              <InputNumber size="small" min={0} step={0.1} value={t.max_kg}
+                addonAfter="kg" style={{ width: 130 }}
+                onChange={(v) => setTiers(tiers.map((x, j) =>
+                  j === i ? { ...x, max_kg: (v as number) ?? 0 } : x))} />
+              <span className="k" style={{ textAlign: 'right' }}>收</span>
+              <InputNumber size="small" min={0} step={1} value={t.value / 100}
+                prefix="¥" style={{ width: 120 }}
+                onChange={(v) => setTiers(tiers.map((x, j) =>
+                  j === i ? { ...x, value: Math.round(((v as number) ?? 0) * 100) } : x))} />
+              <button type="button" className="txt"
+                style={{ color: 'var(--red)', background: 'var(--red-soft)' }}
+                onClick={() => setTiers(tiers.filter((_, j) => j !== i))}>删除</button>
+            </div>
+          ))}
+          <button type="button" className="btn sm"
+            onClick={() => setTiers([...tiers, { max_kg: 0.5, value: 0 }])}>
+            + 加一档
+          </button>
+          {tiers.length === 0 && (
+            <div className="hint">还没有档位——不配档位这项就不参与计算</div>
+          )}
+        </div>
+      ) : (
+        <div className="basis-cfg">
+          {maps.map((m, i) => (
+            <div className="basis-cfg-row" key={i}>
+              <span className="k">{basis === 'market' ? '市场' : '平台'}</span>
+              <Input size="small" value={m.key} style={{ width: 150 }}
+                placeholder={basis === 'market' ? 'AU / US / EU' : 'xiaohongshu / xianyu / ebay'}
+                onChange={(e) => setMaps(maps.map((x, j) =>
+                  j === i ? { ...x, key: e.target.value } : x))} />
+              <span className="k" style={{ textAlign: 'right' }}>费率</span>
+              <InputNumber size="small" min={0} step={0.1} value={m.bps / 100}
+                addonAfter="%" style={{ width: 120 }}
+                onChange={(v) => setMaps(maps.map((x, j) =>
+                  j === i ? { ...x, bps: Math.round(((v as number) ?? 0) * 100) } : x))} />
+              <button type="button" className="txt"
+                style={{ color: 'var(--red)', background: 'var(--red-soft)' }}
+                onClick={() => setMaps(maps.filter((_, j) => j !== i))}>删除</button>
+            </div>
+          ))}
+          <button type="button" className="btn sm"
+            onClick={() => setMaps([...maps, {
+              key: basis === 'market' ? 'AU' : 'ebay',
+              bps: 0,
+            }])}>
+            + 加一项
+          </button>
+        </div>
+      )}
+    </Modal>
   )
 }
 
@@ -180,8 +345,12 @@ export default function SettingsPage() {
 
   const [addRuleOpen, setAddRuleOpen] = useState(false)
   const [addRuleGroup, setAddRuleGroup] = useState<'discount' | 'cost'>('cost')
+  const [crossOpen, setCrossOpen] = useState(false)   // 跨境成本分组默认收起
   const [newCatName, setNewCatName] = useState('')
   const [newCatPrefix, setNewCatPrefix] = useState('')
+
+  const { data: templates } = usePlatformTemplates()
+  const patchTemplate = usePatchPlatformTemplate()
 
   useEffect(() => {
     if (settings) {
@@ -211,6 +380,9 @@ export default function SettingsPage() {
           backup_dir: v.backup_dir ?? '',
           firecrawl_fallback_1688: v.firecrawl_fallback_1688,
           skip_1688_human_verification: v.skip_1688_human_verification,
+          price_rounding_strategy: v.price_rounding_strategy,
+          stale_source_days: v.stale_source_days,
+          default_platform: v.default_platform,
         },
         { onSuccess: () => message.success('设置已保存'), onError: (e) => message.error(e.message) },
       )
@@ -236,6 +408,8 @@ export default function SettingsPage() {
   }
 
   const costRules = (rules ?? []).filter((r) => r.rule_group === 'cost')
+  const normalCostRules = costRules.filter((r) => !r.is_cross_border)
+  const crossCostRules = costRules.filter((r) => r.is_cross_border)
   const promoRules = (rules ?? []).filter((r) => r.rule_group === 'discount')
 
   return (
@@ -302,6 +476,35 @@ export default function SettingsPage() {
                     </div>
                   </Form.Item>
                 </div>
+
+                {/* ── V2.1 新增：取整策略 / 数据陈旧阈值 / 就绪度默认平台 ── */}
+                <Form.Item
+                  label="售价取整方式"
+                  name="price_rounding_strategy"
+                  tooltip="建议最低价按这个方式向上取整（只会往上取，不会低于算出来的最低价）。"
+                >
+                  <Select
+                    options={(Object.keys(ROUNDING_LABELS) as PriceRoundingStrategy[])
+                      .map((k) => ({ value: k, label: ROUNDING_LABELS[k] }))}
+                  />
+                </Form.Item>
+                <Form.Item
+                  label="数据陈旧阈值（天）"
+                  name="stale_source_days"
+                  tooltip="超过这么多天没重新采集的货源，会在商品库和货源监看页标「数据陈旧」。"
+                >
+                  <InputNumber min={1} max={365} style={{ width: '100%' }} />
+                </Form.Item>
+                <Form.Item
+                  label="就绪度默认平台"
+                  name="default_platform"
+                  tooltip="商品库「就绪度」列与「只看未就绪」筛选默认按这个平台算（商品库顶部可临时切换）。"
+                >
+                  <Select
+                    options={(templates ?? []).filter((t) => t.enabled)
+                      .map((t) => ({ value: t.code, label: t.label }))}
+                  />
+                </Form.Item>
               </div>
 
               <div className="divider" />
@@ -394,10 +597,128 @@ export default function SettingsPage() {
             </div>
           </div>
           <div className="card-bd flush">
-            <div className="sect-t" style={{ padding: '14px 18px 0' }}>成本准则 · {costRules.length}</div>
-            <RuleTable title="成本值" rows={costRules} group="cost" patchRule={patchRule} deleteRule={deleteRule} message={message} />
+            <div className="sect-t" style={{ padding: '14px 18px 0' }}>成本准则 · {normalCostRules.length}</div>
+            <RuleTable title="成本值" rows={normalCostRules} group="cost" patchRule={patchRule} deleteRule={deleteRule} message={message} />
+
+            {/* V2.1 §11：跨境成本项默认全部关闭，收进可折叠分组，不干扰日常 */}
+            <div style={{ padding: '16px 18px 0' }}>
+              <div className="cross-group">
+                <div
+                  className="hd"
+                  onClick={() => setCrossOpen((v) => !v)}
+                >
+                  <span>{crossOpen ? '▾' : '▸'}</span>
+                  <b>跨境成本（未启用）</b>
+                  <span className="n">{crossCostRules.length} 项</span>
+                  <span style={{ color: 'var(--label-4)', fontSize: 11.5 }}>
+                    默认全部关闭；关闭时不参与计算、也不显示在成本明细里，现有利润数字一分钱不变
+                  </span>
+                  <span style={{ marginLeft: 'auto', fontSize: 11.5, color: 'var(--label-4)' }}>
+                    {crossCostRules.filter((r) => r.enabled).length > 0
+                      ? `已启用 ${crossCostRules.filter((r) => r.enabled).length} 项`
+                      : '全部关闭'}
+                  </span>
+                </div>
+                {crossOpen && (
+                  <div style={{ marginTop: 10 }}>
+                    <div style={{ fontSize: 11.5, color: 'var(--label-3)', padding: '0 0 8px 18px' }}>
+                      支付/提现手续费、跨境物流费（按重量分段）、关税/增值税（按市场）、平台佣金（可切「按平台」）、
+                      包装耗材、汇率缓冲、仅退款损耗、海外仓储费。
+                    </div>
+                    <RuleTable title="成本值" rows={crossCostRules} group="cost"
+                      patchRule={patchRule} deleteRule={deleteRule} message={message} />
+                  </div>
+                )}
+              </div>
+            </div>
+
             <div className="sect-t" style={{ padding: '20px 18px 0' }}>优惠准则 · {promoRules.length}</div>
             <RuleTable title="优惠值" rows={promoRules} group="discount" patchRule={patchRule} deleteRule={deleteRule} message={message} />
+          </div>
+        </div>
+
+        {/* ── 平台定义（V2.1：字数/张数上限按可配置处理，不硬编码） ── */}
+        <div className="card">
+          <div className="card-hd">
+            <div>
+              <h3>平台方案定义</h3>
+              <div className="sub">
+                各平台的标题字数上限、图片张数要求、币种与市场 —— 就绪度体检按这里的标准打分
+              </div>
+            </div>
+          </div>
+          <div className="card-bd flush">
+            <table className="tbl auto">
+              <thead>
+                <tr>
+                  <th style={{ paddingLeft: 18 }}>平台</th>
+                  <th>标题上限</th>
+                  <th>主图下限</th>
+                  <th>详情图下限</th>
+                  <th>币种</th>
+                  <th>市场</th>
+                  <th className="c">要求英文规格</th>
+                  <th className="c">启用</th>
+                </tr>
+              </thead>
+              <tbody>
+                {(templates ?? []).map((t) => (
+                  <tr key={t.code}>
+                    <td style={{ paddingLeft: 18, fontWeight: 500 }}>{t.label}</td>
+                    <td>
+                      <InputNumber size="small" min={1} value={t.title_max} addonAfter="字"
+                        style={{ width: 108 }}
+                        onBlur={(e) => {
+                          const v = parseInt((e.target as HTMLInputElement).value, 10)
+                          if (!Number.isNaN(v) && v !== t.title_max) {
+                            patchTemplate.mutate({ code: t.code, data: { title_max: v } },
+                              { onSuccess: () => message.success(`${t.label} 标题上限已改为 ${v} 字`) })
+                          }
+                        }} />
+                    </td>
+                    <td>
+                      <InputNumber size="small" min={0} value={t.main_image_min} addonAfter="张"
+                        style={{ width: 108 }}
+                        onBlur={(e) => {
+                          const v = parseInt((e.target as HTMLInputElement).value, 10)
+                          if (!Number.isNaN(v) && v !== t.main_image_min) {
+                            patchTemplate.mutate({ code: t.code, data: { main_image_min: v } })
+                          }
+                        }} />
+                    </td>
+                    <td>
+                      <InputNumber size="small" min={0} value={t.detail_image_min} addonAfter="张"
+                        style={{ width: 108 }}
+                        onBlur={(e) => {
+                          const v = parseInt((e.target as HTMLInputElement).value, 10)
+                          if (!Number.isNaN(v) && v !== t.detail_image_min) {
+                            patchTemplate.mutate({ code: t.code, data: { detail_image_min: v } })
+                          }
+                        }} />
+                    </td>
+                    <td className="mute">{t.currency}</td>
+                    <td className="mute">{t.market}</td>
+                    <td className="c">
+                      <Switch size="small" checked={t.require_latin_spec}
+                        onChange={(v) => patchTemplate.mutate(
+                          { code: t.code, data: { require_latin_spec: v } },
+                          { onSuccess: () => message.success(
+                            v ? `${t.label} 的规格值要求英文（就绪度会检查残留中文）` : `${t.label} 不再要求英文规格`) },
+                        )} />
+                    </td>
+                    <td className="c">
+                      <Switch size="small" checked={t.enabled}
+                        onChange={(v) => patchTemplate.mutate({
+                          code: t.code, data: { enabled: v },
+                        })} />
+                    </td>
+                  </tr>
+                ))}
+                {(templates ?? []).length === 0 && (
+                  <tr><td colSpan={8}><div className="empty">平台定义还没初始化</div></td></tr>
+                )}
+              </tbody>
+            </table>
           </div>
         </div>
 

@@ -18,6 +18,9 @@ def to_engine_settings(row: AppSettings) -> EngineSettings:
         price_rounding_step_cents=row.price_rounding_step_cents,
         return_rate_bps=row.return_rate_bps,
         return_loss_per_order_cents=row.return_loss_per_order_cents,
+        # V2.1 F15：取整策略可配置（老库缺列时 getattr 兜底，不因设置行损坏而报错）
+        price_rounding_strategy=getattr(row, "price_rounding_strategy", None) or "step",
+        currency="CNY",
     )
 
 
@@ -53,7 +56,9 @@ def resolve_rules(db: Session, product_id: int | None = None,
             calculation_type=d.calculation_type,
             calculation_basis=d.calculation_basis, value=value,
             enabled=enabled, sort_order=d.sort_order,
-            system_key=d.system_key, overridden=overridden))
+            system_key=d.system_key, overridden=overridden,
+            basis_config_json=getattr(d, "basis_config_json", None),
+            is_cross_border=bool(getattr(d, "is_cross_border", False))))
 
     settings = to_engine_settings(get_settings_row(db))
     return resolved, settings

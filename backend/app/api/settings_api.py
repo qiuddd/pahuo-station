@@ -1,4 +1,5 @@
 """设置 / 规则 / 自动定价 / 备份 API。"""
+import json
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -7,7 +8,9 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import AppSettings, PricingRuleDefinition, Product, ProductSku
+from app.models import (AppSettings, PRICE_ROUNDING_STRATEGIES,
+                        PricingRuleDefinition, Product, ProductSku)
+from app.models.pricing import EXTENDED_BASES, BASIS_WEIGHT
 from app.pricing.engine import suggest_min_list_price, yuan_to_cents
 from app.services import backup_service, exchange_rate_service
 from app.services.pricing_service import get_settings_row, resolve_rules
@@ -29,6 +32,10 @@ class SettingsIn(BaseModel):
     backup_dir: Optional[str] = None              # 备份目录；空 = data/backups
     firecrawl_fallback_1688: Optional[bool] = None  # 1688 Firecrawl 兜底开关
     skip_1688_human_verification: Optional[bool] = None  # 跳过人工验证弹窗
+    # V2.1：取整策略 / 数据陈旧阈值 / 商品库就绪度默认平台
+    price_rounding_strategy: Optional[str] = None
+    stale_source_days: Optional[int] = None
+    default_platform: Optional[str] = None
 
 
 @router.get("/settings")
@@ -48,6 +55,9 @@ def get_settings(db: Session = Depends(get_db)):
         "backup_dir": s.backup_dir,
         "firecrawl_fallback_1688": getattr(s, "firecrawl_fallback_1688", True),
         "skip_1688_human_verification": getattr(s, "skip_1688_human_verification", False),
+        "price_rounding_strategy": getattr(s, "price_rounding_strategy", None) or "step",
+        "stale_source_days": getattr(s, "stale_source_days", None) or 15,
+        "default_platform": getattr(s, "default_platform", None) or "xiaohongshu",
     }
 
 
@@ -57,6 +67,11 @@ def put_settings(payload: SettingsIn, db: Session = Depends(get_db)):
     data = payload.model_dump(exclude_none=True)
     if data.get("exchange_rate_mode") not in (None, "auto", "manual"):
         raise HTTPException(400, "汇率模式只能是 auto 或 manual")
+    if data.get("price_rounding_strategy") not in (None, *PRICE_ROUNDING_STRATEGIES):
+        raise HTTPException(400, "取整策略不合法")
+    if (data.get("stale_source_days") is not None
+            and not 1 <= int(data["stale_source_days"]) <= 365):
+        raise HTTPException(400, "数据陈旧阈值需在 1~365 天之间")
     for k, v in data.items():
         if k in ("exchange_rate", "exchange_rate_usd"):
             continue
@@ -82,6 +97,7 @@ class RuleIn(BaseModel):
     calculation_type: str      # fixed_amount | percentage | system_formula
     calculation_basis: str = "none"
     default_value: int = 0
+    basis_config: Optional[dict] = None   # 按重量档位 / 按市场 / 按平台 的多值配置
 
 
 class RulePatch(BaseModel):
@@ -91,6 +107,7 @@ class RulePatch(BaseModel):
     default_value: Optional[int] = None
     enabled: Optional[bool] = None
     sort_order: Optional[int] = None
+    basis_config: Optional[dict] = None   # 传 {} 表示清空
 
 
 def _validate_rule(group: str, ctype: str, basis: str):
@@ -98,8 +115,38 @@ def _validate_rule(group: str, ctype: str, basis: str):
         raise HTTPException(400, "规则组只能是 discount 或 cost")
     if ctype not in ("fixed_amount", "percentage", "system_formula"):
         raise HTTPException(400, "计算类型不合法")
-    if basis not in ("list_price", "sale_price", "none"):
+    # V2.1 §11：新增 weight（按重量）/ market（按市场）/ platform（按平台）三种基准
+    if basis not in EXTENDED_BASES:
         raise HTTPException(400, "计算基准不合法")
+    if basis == BASIS_WEIGHT and ctype != "fixed_amount":
+        raise HTTPException(400, "按重量计费只能是固定金额（按重量分段取值）")
+
+
+def _validate_basis_config(basis: str, cfg: Optional[dict]) -> Optional[str]:
+    """把多值配置序列化成 JSON；顺带校验结构，避免把坏数据写进库。"""
+    if cfg is None:
+        return None
+    if basis == "weight":
+        tiers = cfg.get("tiers") or []
+        if not isinstance(tiers, list):
+            raise HTTPException(400, "重量档位必须是列表")
+        for t in tiers:
+            if not isinstance(t, dict) or t.get("max_kg") is None:
+                raise HTTPException(400, "每个重量档位都要有 max_kg（千克上限）")
+            try:
+                float(t["max_kg"])
+                int(t.get("value") or 0)
+            except (TypeError, ValueError):
+                raise HTTPException(400, "重量档位数值格式不对")
+    elif basis in ("market", "platform"):
+        if not isinstance(cfg, dict):
+            raise HTTPException(400, "按市场/按平台的配置必须是「键→费率」对象")
+        for k, v in cfg.items():
+            try:
+                int(v or 0)
+            except (TypeError, ValueError):
+                raise HTTPException(400, f"{k} 的费率必须是整数（bps）")
+    return json.dumps(cfg, ensure_ascii=False)
 
 
 @router.get("/pricing-rules")
@@ -111,8 +158,20 @@ def list_rules(db: Session = Depends(get_db)):
              "calculation_type": r.calculation_type,
              "calculation_basis": r.calculation_basis,
              "default_value": r.default_value, "enabled": r.enabled,
-             "sort_order": r.sort_order, "system_key": r.system_key}
+             "sort_order": r.sort_order, "system_key": r.system_key,
+             "basis_config": _parse_basis_config(r.basis_config_json),
+             "is_cross_border": bool(getattr(r, "is_cross_border", False))}
             for r in rules]
+
+
+def _parse_basis_config(raw: Optional[str]) -> Optional[dict]:
+    if not raw:
+        return None
+    try:
+        data = json.loads(raw)
+        return data if isinstance(data, dict) else None
+    except (ValueError, TypeError):
+        return None
 
 
 @router.post("/pricing-rules", status_code=201)
@@ -127,7 +186,9 @@ def create_rule(payload: RuleIn, db: Session = Depends(get_db)):
         name=payload.name.strip(), rule_group=payload.rule_group,
         calculation_type=payload.calculation_type,
         calculation_basis=payload.calculation_basis,
-        default_value=payload.default_value, system_key=None)
+        default_value=payload.default_value, system_key=None,
+        basis_config_json=_validate_basis_config(payload.calculation_basis,
+                                                 payload.basis_config))
     db.add(rule)
     db.commit()
     return {"id": rule.id}
@@ -142,12 +203,19 @@ def patch_rule(rule_id: int, payload: RulePatch,
     data = payload.model_dump(exclude_none=True)
     if "calculation_type" in data and rule.system_key:
         raise HTTPException(400, "系统规则的计算类型不可修改")
+    has_basis_cfg = "basis_config" in data
+    basis_cfg = data.pop("basis_config", None)
+    new_basis = data.get("calculation_basis", rule.calculation_basis)
     if {"calculation_type", "calculation_basis"} & data.keys():
         _validate_rule(rule.rule_group,
                        data.get("calculation_type", rule.calculation_type),
-                       data.get("calculation_basis", rule.calculation_basis))
+                       new_basis)
     for k, v in data.items():
         setattr(rule, k, v)
+    if has_basis_cfg:
+        # 传 {} 或空档位 = 清空配置（该成本项在有重量/市场时按 0 计）
+        rule.basis_config_json = _validate_basis_config(new_basis or "none",
+                                                        basis_cfg or {})
     db.commit()
     return {"ok": True}
 

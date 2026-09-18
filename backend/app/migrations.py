@@ -19,6 +19,13 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("app_settings", "skip_1688_human_verification", "BOOLEAN DEFAULT 0"),
     ("categories", "code_prefix", "TEXT"),
     ("product_skus", "manual_sale_status", "TEXT DEFAULT 'unlisted'"),
+    # ---- V2.1 上架前准备工作台 ----
+    ("app_settings", "price_rounding_strategy", "TEXT DEFAULT 'step'"),
+    ("app_settings", "stale_source_days", "INTEGER DEFAULT 15"),
+    ("app_settings", "default_platform", "TEXT DEFAULT 'xiaohongshu'"),
+    ("pricing_rule_definitions", "basis_config_json", "TEXT"),
+    ("pricing_rule_definitions", "is_cross_border", "BOOLEAN DEFAULT 0"),
+    ("import_job_items", "duplicate_hint", "TEXT"),
 ]
 
 

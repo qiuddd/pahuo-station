@@ -217,3 +217,108 @@
 /* ── 详情抽屉：内容区结构（原型的 .dmain + .scroller） ── */
 .drawer-pane{flex:1;min-height:0;display:flex;flex-direction:column}
 .drawer-pane.fill{overflow:hidden}
+
+/* ══════════════════════════════════════════════════════════════
+   V2.1 上架前准备工作台
+   风格沿用原型语言：语义色只用 -soft/-ink 配对，底色归中性
+   ══════════════════════════════════════════════════════════════ */
+
+/* ── 详情抽屉顶部的平台方案切换器（原型 .detail-head 下方一条） ── */
+.plan-bar{
+  flex:none;display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:8px 16px;background:var(--bg-card-sunk);border-bottom:1px solid var(--hairline);
+}
+.plan-bar .lbl{font-size:11.5px;color:var(--label-3);flex:none}
+.plan-bar .chip{cursor:pointer}
+.plan-bar .chip .cnt-num{font-size:10.5px;color:var(--label-3);margin-left:5px}
+.plan-bar .chip.on .cnt-num{color:var(--accent)}
+.plan-bar .sp{margin-left:auto;display:flex;align-items:center;gap:7px;flex:none}
+
+/* ── 就绪度：分数胶囊（<80 橙、>=80 绿、无方案灰） ── */
+.ready-pill{
+  display:inline-flex;align-items:center;gap:4px;height:19px;padding:0 7px;border-radius:999px;
+  font-size:11px;font-weight:600;font-variant-numeric:tabular-nums;
+}
+.ready-pill.good{background:var(--green-soft);color:var(--green-ink)}
+.ready-pill.warn{background:var(--orange-soft);color:var(--orange-ink)}
+.ready-pill.bad{background:var(--red-soft);color:var(--red-ink)}
+.ready-pill.none{background:var(--fill-1);color:var(--label-3);font-weight:400}
+
+/* ── 就绪度明细（点分数展开的检查项列表） ── */
+.ready-list{display:flex;flex-direction:column;gap:6px}
+.ready-row{display:flex;align-items:flex-start;gap:8px;font-size:12px;line-height:1.5}
+.ready-row .ico{flex:none;width:15px;text-align:center}
+.ready-row.ok .ico{color:var(--green-ink)}
+.ready-row.no .ico{color:var(--red-ink)}
+.ready-row .nm{flex:none;min-width:132px;color:var(--label)}
+.ready-row .dt{color:var(--label-3);flex:1}
+.ready-row .wt{flex:none;font-size:11px;color:var(--label-4);font-variant-numeric:tabular-nums}
+
+/* ── 规格上架子集：三个视图切换 + 勾选列 ── */
+.subset-bar{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:8px 12px;margin-bottom:10px;background:var(--bg-card-sunk);border-radius:10px;
+  box-shadow:0 0 0 .5px var(--sep-soft);font-size:12px;
+}
+.subset-bar .seg{display:flex;gap:2px;background:var(--fill-1);border-radius:7px;padding:2px}
+.subset-bar .seg button{
+  height:22px;padding:0 10px;border-radius:5px;font-size:11.5px;color:var(--label-2);
+  transition:var(--t-fast);
+}
+.subset-bar .seg button.on{background:var(--bg-card);color:var(--label);font-weight:600;box-shadow:var(--sh-btn)}
+.subset-bar .sp{margin-left:auto;display:flex;align-items:center;gap:7px}
+
+/* 未上架行灰显（不删除，随时能勾回来） */
+tr.sku-unlisted td{opacity:.5}
+tr.sku-unlisted:hover td{opacity:.75}
+/* 断货规格标红提醒 */
+tr.sku-dead td{background:var(--red-soft)}
+tr.sku-dead:hover td{background:var(--red-soft)}
+
+/* ── 方案文案 / 规格映射编辑区 ── */
+.plan-fields{display:flex;flex-direction:column;gap:14px}
+.plan-fields .fld>label{display:block;font-size:11.5px;color:var(--label-2);margin-bottom:5px}
+.plan-fields .hint{font-size:11px;color:var(--label-4);margin-top:4px}
+.spec-map{display:flex;flex-direction:column;gap:6px}
+.spec-map-row{display:flex;align-items:center;gap:8px}
+.spec-map-row .src{
+  flex:0 0 190px;font-size:12px;color:var(--label-2);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+}
+.spec-map-row .arrow{flex:none;color:var(--label-4);font-size:11px}
+
+/* ── 素材包传回结果 / 体检问题清单 ── */
+.issue-list{display:flex;flex-direction:column;gap:5px;max-height:260px;overflow:auto}
+.issue-row{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.5}
+.issue-row .lv{flex:none;width:6px;height:6px;border-radius:50%;margin-top:6px}
+.issue-row.red .lv{background:var(--red)}
+.issue-row.note .lv{background:var(--orange)}
+.issue-row .lb{flex:none;min-width:120px;color:var(--label)}
+.issue-row .dt{color:var(--label-3);flex:1}
+
+/* ── 货源监看 / 供应商页的表格与涨跌配色 ── */
+.delta-up{color:var(--red-ink);font-weight:600}
+.delta-down{color:var(--green-ink);font-weight:600}
+.delta-flat{color:var(--label-3)}
+.overview-bar{
+  display:flex;align-items:center;gap:8px;flex-wrap:wrap;
+  padding:8px 16px;background:var(--bg-card);border-bottom:1px solid var(--hairline);
+}
+.overview-bar .ov{
+  display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 10px;border-radius:999px;
+  font-size:11.5px;background:var(--fill-1);color:var(--label-2);transition:var(--t-fast);
+}
+.overview-bar .ov:hover{background:var(--fill-2)}
+.overview-bar .ov.on{background:var(--accent-soft);color:var(--accent);font-weight:600}
+.overview-bar .ov b{font-variant-numeric:tabular-nums}
+.overview-bar .ov.warn b{color:var(--orange-ink)}
+.overview-bar .ov.bad b{color:var(--red-ink)}
+.overview-bar .sp{margin-left:auto;display:flex;align-items:center;gap:8px}
+
+/* ── 跨境成本分组（默认收起，不干扰） ── */
+.cross-group{border:1px dashed var(--sep-strong);border-radius:10px;padding:10px 12px;background:var(--bg-card-sunk)}
+.cross-group>.hd{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--label-2);cursor:pointer}
+.cross-group>.hd .n{font-variant-numeric:tabular-nums}
+.basis-cfg{display:flex;flex-direction:column;gap:5px;margin-top:4px}
+.basis-cfg-row{display:flex;align-items:center;gap:6px;font-size:11.5px}
+.basis-cfg-row .k{flex:0 0 74px;color:var(--label-3)}

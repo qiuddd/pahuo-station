@@ -7,7 +7,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.api import categories, images, import_jobs, products, settings_api, skus
+from app.api import (categories, drafts, images, import_jobs, products,
+                     settings_api, skus, sources)
 from app.config import APP_VERSION, DATA_DIR, ensure_dirs
 from app.db import Base, SessionLocal, engine
 from app.logging_setup import init_logging
@@ -59,6 +60,8 @@ app.include_router(images.router)
 app.include_router(categories.router)
 app.include_router(import_jobs.router)
 app.include_router(settings_api.router)
+app.include_router(drafts.router)
+app.include_router(sources.router)
 
 
 @app.get("/api/health")

@@ -26,6 +26,20 @@ export interface PricingResult {
   errors: string[]
 }
 
+// V2.1 §11：成本/优惠项新增三种计算基准（按重量 / 按市场 / 按平台）
+export type CalculationBasis =
+  | 'list_price' | 'sale_price' | 'none' | 'weight' | 'market' | 'platform'
+
+export interface WeightTier {
+  max_kg: number | string
+  value: number
+}
+
+export type BasisConfig = {
+  tiers?: WeightTier[]
+  [key: string]: number | WeightTier[] | undefined
+}
+
 export interface TierPrice {
   min_qty: number | null
   max_qty: number | null
@@ -128,6 +142,12 @@ export interface Product {
   skus: Sku[]
   images?: ImageInfo[]
   effective_rules?: EffectiveRule[]
+  // V2.1：就绪度列 + 数据陈旧标记（列表接口会带）
+  readiness?: Record<string, ReadinessBrief> & { not_ready?: boolean }
+  active_platform?: string
+  stale_source?: boolean
+  /** 当前商品是否有可撤销的素材传回批次（由 latest-undo 接口单独查询） */
+  undo_batch?: string | null
 }
 
 export interface ProductListResponse {
@@ -151,11 +171,13 @@ export interface PricingRule {
   name: string
   rule_group: 'discount' | 'cost'
   calculation_type: 'fixed_amount' | 'percentage' | 'system_formula'
-  calculation_basis: 'list_price' | 'sale_price' | 'none'
+  calculation_basis: CalculationBasis
   default_value: number
   enabled: boolean
   sort_order: number
   system_key: string | null
+  basis_config?: BasisConfig | null
+  is_cross_border?: boolean
 }
 
 export interface AppSettings {
@@ -172,6 +194,21 @@ export interface AppSettings {
   backup_dir: string | null
   firecrawl_fallback_1688: boolean
   skip_1688_human_verification: boolean
+  // V2.1
+  price_rounding_strategy: PriceRoundingStrategy
+  stale_source_days: number
+  default_platform: string
+}
+
+export type PriceRoundingStrategy =
+  | 'step' | 'integer' | 'x99' | 'x9' | 'currency_tier'
+
+export const ROUNDING_LABELS: Record<PriceRoundingStrategy, string> = {
+  step: '按价格步长取整',
+  integer: '取整元',
+  x99: '.99 结尾',
+  x9: '.9 结尾',
+  currency_tier: '按货币档位',
 }
 
 export interface ImportJobItem {
@@ -182,6 +219,8 @@ export interface ImportJobItem {
   product_code: string | null
   error_code: string | null
   error_message: string | null
+  /** V2.1 F18：疑似已导入的提示（不阻断导入） */
+  duplicate_hint: string | null
 }
 
 export interface ImportJob {
@@ -222,4 +261,338 @@ export const SALE_STATUS_LABELS: Record<string, string> = {
   delisted: '下架',
   paused: '暂停销售',
   out_of_stock: '缺货',
+}
+
+// ============ V2.1 上架前准备工作台 ============
+
+/** 平台定义与字段限制（可配置，不硬编码） */
+export interface PlatformTemplate {
+  id: number
+  code: string
+  label: string
+  title_max: number
+  subtitle_max: number
+  description_max: number
+  main_image_min: number
+  detail_image_min: number
+  currency: string
+  market: string
+  require_latin_spec: boolean
+  enabled: boolean
+  sort_order: number
+}
+
+export type DraftStatus = 'draft' | 'ready' | 'exported' | 'listed'
+
+export const DRAFT_STATUS_LABELS: Record<DraftStatus, string> = {
+  draft: '草稿',
+  ready: '已就绪',
+  exported: '已导出',
+  listed: '已上架',
+}
+
+export const ASSET_TYPE_LABELS: Record<string, string> = {
+  main: '主图',
+  detail: '详情图',
+  spec: '规格图',
+  video: '视频',
+}
+
+/** 方案里的图片记录（image_id=引用基础素材共享文件；local_path 在 platform/ 下=方案专属） */
+export interface DraftImage {
+  id: number
+  image_type: 'main' | 'detail' | 'spec' | 'video'
+  image_id: number | null
+  local_path: string | null
+  spec_value: string | null
+  sort_order: number
+  url: string | null
+  own: boolean
+}
+
+/** 方案里的规格行：在基础 SKU 上叠加「本平台要不要上、卖多少钱、怎么写规格」 */
+export interface DraftSku extends Sku {
+  draft_sku_id: number | null
+  is_listed: boolean
+  draft_price_cents: number | null
+  draft_stock: number | null
+  spec_text_override: string | null
+  platform_sku_code: string | null
+  draft_note: string | null
+  localized_spec: SpecItem[]
+  spec_image_url: string | null
+  source_out_of_stock: boolean
+  draft_suggested_cents: number | null
+  draft_below_min: boolean
+}
+
+export interface PlatformDraft {
+  id: number
+  product_id: number
+  platform: string
+  platform_label: string
+  title: string | null
+  subtitle: string | null
+  description: string | null
+  spec_text: Record<string, string>
+  default_price_cents: number | null
+  currency: string
+  default_stock: number | null
+  status: DraftStatus
+  ready_score: number | null
+  note: string | null
+  skus: DraftSku[]
+  images: DraftImage[]
+  listed_count: number
+  total_count: number
+}
+
+export interface SpecDim {
+  name: string
+  values: string[]
+}
+
+export interface ProductPlans {
+  templates: PlatformTemplate[]
+  drafts: PlatformDraft[]
+  spec_dims: SpecDim[]
+  default_platform: string
+}
+
+/** 就绪度体检（V2.1 §10） */
+export interface ReadinessItem {
+  key: string
+  passed: boolean
+  weight: number
+  detail: string
+}
+
+export interface ReadinessResult {
+  score: number
+  items: ReadinessItem[]
+  listed_count: number
+  total_count: number
+  draft_id?: number
+  platform: string
+  platform_label: string
+}
+
+export const READINESS_LABELS: Record<string, string> = {
+  title: '有标题',
+  description: '有详情描述',
+  spec_localized: '规格文案已平台化',
+  has_listed: '有上架规格',
+  spec_images: '上架规格都有规格图',
+  priced: '有定价',
+  price_ok: '定价不低于建议价',
+  main_images: '主图数量达标',
+  detail_replaced: '详情图已替换',
+}
+
+export interface ReadinessBrief {
+  score: number
+  status: DraftStatus
+  listed: number
+  total: number
+}
+
+/** 货源监看一行（一行一个货源） */
+export interface MonitorRow {
+  product_id: number
+  product_code: string
+  title: string | null
+  library: 'domestic' | 'overseas'
+  offer_id: number
+  is_primary: boolean
+  is_cheapest: boolean
+  supplier_name: string | null
+  source_url: string | null
+  source_price_cents: number | null
+  price_delta_cents: number | null
+  shipping_fee_cents: number | null
+  shipping_delta_cents: number | null
+  stock: number | null
+  upstream_status: string | null
+  last_captured_at: string | null
+  stale: boolean
+  out_of_stock: boolean
+}
+
+export interface MonitorResponse {
+  items: MonitorRow[]
+  total: number
+  stale_days: number
+}
+
+export interface ChangeLogRow {
+  id: number
+  product_id: number
+  product_code: string
+  title: string | null
+  library: 'domestic' | 'overseas'
+  changed_at: string | null
+  change_type: string
+  change_label: string
+  severity: 'important' | 'notice' | 'good'
+  severity_label: string
+  before: string | null
+  after: string | null
+  note: string | null
+}
+
+export interface RefreshResult {
+  product_id: number
+  product_code: string
+  old_price_cents: number | null
+  new_price_cents: number | null
+  old_shipping_cents: number | null
+  new_shipping_cents: number | null
+  old_status: string | null
+  new_status: string | null
+  added_skus: number
+  spec_count_before: number
+  spec_count_after: number
+  changes: string[]
+  change_labels: string[]
+  missing_fields?: string[]
+}
+
+export interface RefreshStatus {
+  status: 'idle' | 'running' | 'done' | 'cancelled'
+  total: number
+  done: number
+  current_code: string | null
+  stage: string
+  remaining: number
+  eta_minutes: number
+  results: RefreshResult[]
+  errors: { product_id: number; product_code: string; error: string }[]
+  started_at: string | null
+  finished_at: string | null
+}
+
+/** 备选货源（V2.1 §8） */
+export interface SupplierOffer {
+  id: number
+  product_id: number
+  supplier_id: number | null
+  supplier_name: string | null
+  source_url: string | null
+  source_price_cents: number | null
+  shipping_fee_cents: number | null
+  stock: number | null
+  is_primary: boolean
+  is_cheapest: boolean
+  last_captured_at: string | null
+  note: string | null
+}
+
+export interface SupplierRow {
+  id: number
+  shop_name: string | null
+  company_name: string | null
+  shop_url: string | null
+  shop_id: string | null
+  product_count: number
+  capture_count: number
+  price_up_30d: number
+  out_of_stock_30d: number
+  notes: string | null
+}
+
+/** 图片体检（F16） */
+export interface ImageAuditIssue {
+  kind: 'missing' | 'small' | 'duplicate' | 'chinese_suspect'
+  level: 'red' | 'note'
+  label: string
+  detail: string
+}
+
+export interface ImageAuditResult {
+  product_id: number
+  product_code: string
+  overseas: boolean
+  platform: string | null
+  total_images: number
+  counts: {
+    missing: number
+    small: number
+    duplicate: number
+    chinese_suspect: number
+  }
+  problems: number
+  issues: ImageAuditIssue[]
+  note: string
+}
+
+/** 文案合规检查（F17） */
+export interface TextAuditIssue {
+  kind: 'extreme' | 'sensitive' | 'cjk_left' | 'title_too_long'
+  level: 'red' | 'note'
+  field: string
+  detail: string
+  word?: string
+}
+
+export interface TextAuditResult {
+  product_id: number
+  product_code: string
+  overseas: boolean
+  platform: string | null
+  title_length: number
+  title_max: number | null
+  extreme_count: number
+  sensitive_count: number
+  cjk_count: number
+  issues: TextAuditIssue[]
+  ok: boolean
+}
+
+/** 同款重复（F18） */
+export interface DuplicateGroup {
+  reason: 'main_image' | 'title'
+  reason_label: string
+  products: {
+    id: number
+    product_code: string
+    title: string | null
+    library: string
+    main_image_url: string | null
+    sku_count: number
+  }[]
+}
+
+/** 商品库概览条（F19） */
+export interface OverviewCounts {
+  total: number
+  not_ready: number
+  stale: number
+  loss: number
+  missing_images: number
+  platform: string
+  stale_days: number
+  ready_threshold: number
+}
+
+/** 素材包传回预览（F5） */
+export interface AssetPreview {
+  product_code: string
+  target: 'base' | 'draft'
+  main: number
+  detail: number
+  spec: number
+  video: number
+  total: number
+  missing_spec_values: string[]
+  warnings: string[]
+  ok: boolean
+}
+
+export interface AssetImportResult {
+  batch_id: string
+  target: string
+  imported: { main: number; detail: number; spec: number; video: number }
+  missing_spec_values: string[]
+  trashed: number
+  messages: string[]
 }

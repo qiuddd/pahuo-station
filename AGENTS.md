@@ -6,6 +6,7 @@
 
 ```powershell
 cd backend  ; python -m pytest          # 单元测试（改代码必跑）
+cd backend  ; python ui_check_v21.py    # 浏览器实机检查（改界面必跑；需先起后端，脚本自己清场）
 cd backend  ; python -m uvicorn app.main:app --host 127.0.0.1 --port 8000   # 后端
 cd frontend ; npm run build             # 前端构建（含 tsc 类型检查）
 cd frontend ; npm run dev               # 前端热更新调试（5173，代理到 8000）
@@ -21,12 +22,18 @@ cd frontend ; npm run dev               # 前端热更新调试（5173，代理�
 ## 开发红线（历史教训，动代码前先看）
 
 1. 定价口径：**加成率 = 利润 ÷ 总成本**（不是 ÷ 到手价）；改 `pricing/engine.py` 必跑 pytest
-2. 汇率方向：CNY→外币是**乘法**；金额一律 CNY 分（int cents）存储
+2. 汇率方向：CNY→外币是**乘法**；金额一律 CNY 分（int cents）存储（平台方案的币种只影响展示）
 3. 商品库 / 海外商品库共用 `ProductLibrary`，Route 必须加 key 防串库
 4. 详情抽屉与商品库表格**列序必须一致**；SKU 规格逐字段分行编辑，禁止拼接一行文本
 5. 1688 规格图防盗链必须本地落盘走 `/files/`；PC 详情组件取不到，走移动端 SSR detailUrl
 6. 采集一律限速（条间隔 10s），Firecrawl 配额 1000 次/月要珍惜；人机验证保留弹窗等人工接管，不自动关闭
 7. 改已有数据库表结构需写迁移（勿只靠 create_all）
+8. **「基础素材」行为必须完全不变**：新增平台能力只写 `draft_*` 表，不动 Product/ProductSku/ProductImage 记录
+9. **规格永不因某平台不上架而被删除**：平台方案只做 `is_listed` 勾选；删图只删记录、文件进回收站
+10. **素材包文件名净化规则，导出与传回必须同一套**（`sanitize_spec_value()`），否则归位全对不上
+11. **重新采集绝不覆盖 `work_*` 工作数据**：只写 `source_*`；源站已无的规格只记变更、不删本地 SKU
+12. **跨境成本项默认全部关闭**：关闭时不参与计算也不显示；动了成本规则要确认现有利润数字没变
+13. 前端文件是 **CRLF 行尾**：**别用 `sed -i` 改**（会整篇翻成 LF、diff 冒出几千行噪音）
 
 ## 环境与版本管理
 

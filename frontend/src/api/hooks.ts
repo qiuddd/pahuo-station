@@ -1,8 +1,11 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, qs } from './client'
 import type {
-  AppSettings, AutoPriceRow, BackupInfo, Category, ImportJob, PricingRule, Product,
-  ProductListResponse,
+  AppSettings, AssetPreview, AssetImportResult, AutoPriceRow, BackupInfo,
+  Category, ChangeLogRow, DuplicateGroup, ImageAuditResult, ImportJob,
+  MonitorResponse, OverviewCounts, PlatformDraft, PlatformTemplate,
+  PricingRule, Product, ProductListResponse, ProductPlans, ReadinessResult,
+  RefreshResult, RefreshStatus, SupplierOffer, SupplierRow, TextAuditResult,
 } from './types'
 
 // ---------- 查询 ----------
@@ -16,6 +19,13 @@ export interface ProductFilters {
   has_override?: boolean
   unorganized?: boolean
   library?: string
+  // V2.1 F10/F19：就绪度 / 数据陈旧 / 亏损 / 缺图 / 疑似同款
+  not_ready?: boolean
+  stale_source?: boolean
+  loss?: boolean
+  missing_images?: boolean
+  duplicate?: boolean
+  platform?: string
   sort?: string
   page?: number
   page_size?: number
@@ -101,6 +111,129 @@ export function useBackups() {
   })
 }
 
+// ---------- V2.1 平台方案 / 就绪度 ----------
+
+export function usePlatformTemplates() {
+  return useQuery({
+    queryKey: ['platforms'],
+    queryFn: () => api.get<PlatformTemplate[]>('/api/platforms'),
+    staleTime: 60_000,
+  })
+}
+
+export function useProductPlans(productId: number | null) {
+  return useQuery({
+    queryKey: ['plans', productId],
+    queryFn: () => api.get<ProductPlans>(`/api/products/${productId}/plans`),
+    enabled: productId !== null,
+  })
+}
+
+export function useReadiness(draftId: number | null) {
+  return useQuery({
+    queryKey: ['readiness', draftId],
+    queryFn: () => api.get<ReadinessResult>(`/api/drafts/${draftId}/readiness`),
+    enabled: draftId !== null,
+  })
+}
+
+/** 商品各平台方案的现算就绪度（抽屉里方案芯片上的分数用，保证刚建的方案也有分） */
+export function useProductReadiness(productId: number | null) {
+  return useQuery({
+    queryKey: ['readiness-all', productId],
+    queryFn: () => api.get<{ platform: string | null; results: ReadinessResult[] }>(
+      `/api/products/${productId}/readiness`),
+    enabled: productId !== null,
+  })
+}
+
+export function useProductOffers(productId: number | null) {
+  return useQuery({
+    queryKey: ['offers', productId],
+    queryFn: () => api.get<SupplierOffer[]>(`/api/products/${productId}/offers`),
+    enabled: productId !== null,
+  })
+}
+
+export function useOverview(library: string | undefined) {
+  return useQuery({
+    queryKey: ['overview', library],
+    queryFn: () => api.get<OverviewCounts>(`/api/products/overview${qs({ library })}`),
+  })
+}
+
+export function useDuplicates(library: string | undefined) {
+  return useQuery({
+    queryKey: ['duplicates', library],
+    queryFn: () => api.get<{ groups: DuplicateGroup[]; total: number }>(
+      `/api/products/duplicates${qs({ library })}`),
+  })
+}
+
+export function useImageAudit(productId: number | null, draftId?: number | null) {
+  return useQuery({
+    queryKey: ['image-audit', productId, draftId ?? null],
+    queryFn: () => api.get<ImageAuditResult>(
+      `/api/products/${productId}/image-audit${qs({ draft_id: draftId ?? undefined })}`),
+    enabled: productId !== null,
+  })
+}
+
+export function useTextAudit(productId: number | null, draftId?: number | null) {
+  return useQuery({
+    queryKey: ['text-audit', productId, draftId ?? null],
+    queryFn: () => api.get<TextAuditResult>(
+      `/api/products/${productId}/text-audit${qs({ draft_id: draftId ?? undefined })}`),
+    enabled: productId !== null,
+  })
+}
+
+// ---------- V2.1 货源监看 / 变更记录 ----------
+
+export function useSourceMonitor(library: string | undefined, q?: string) {
+  return useQuery({
+    queryKey: ['source-monitor', library, q],
+    queryFn: () => api.get<MonitorResponse>(
+      `/api/sources/monitor${qs({ library, q })}`),
+  })
+}
+
+export function useSourceChanges(library: string | undefined) {
+  return useQuery({
+    queryKey: ['source-changes', library],
+    queryFn: () => api.get<{ items: ChangeLogRow[] }>(
+      `/api/sources/changes${qs({ library })}`),
+  })
+}
+
+export function useSuppliers() {
+  return useQuery({
+    queryKey: ['suppliers'],
+    queryFn: () => api.get<SupplierRow[]>('/api/suppliers'),
+  })
+}
+
+export function useSupplierProducts(supplierId: number | null) {
+  return useQuery({
+    queryKey: ['supplier-products', supplierId],
+    queryFn: () => api.get<{
+      id: number; product_code: string; title: string | null
+      library: string; sku_count: number; min_source_price_cents: number | null
+    }[]>(`/api/suppliers/${supplierId}/products`),
+    enabled: supplierId !== null,
+  })
+}
+
+export function useRefreshStatus(enabled = true) {
+  return useQuery({
+    queryKey: ['refresh-status'],
+    queryFn: () => api.get<RefreshStatus>('/api/sources/refresh/status'),
+    enabled,
+    refetchInterval: (query) =>
+      query.state.data?.status === 'running' ? 2000 : false,
+  })
+}
+
 // ---------- 变更 ----------
 
 function useInvalidator() {
@@ -125,6 +258,28 @@ function useInvalidator() {
       qc.invalidateQueries({ queryKey: ['products'] })
     },
     invalidateJobs: () => qc.invalidateQueries({ queryKey: ['import-jobs'] }),
+    // V2.1：方案/就绪度改动会连带影响商品库的就绪度列与概览条
+    invalidatePlans: (productId: number) => {
+      qc.invalidateQueries({ queryKey: ['plans', productId] })
+      qc.invalidateQueries({ queryKey: ['readiness'] })
+      qc.invalidateQueries({ queryKey: ['product', productId] })
+      qc.invalidateQueries({ queryKey: ['products'] })
+      qc.invalidateQueries({ queryKey: ['overview'] })
+    },
+    invalidateSources: () => {
+      qc.invalidateQueries({ queryKey: ['source-monitor'] })
+      qc.invalidateQueries({ queryKey: ['source-changes'] })
+      qc.invalidateQueries({ queryKey: ['products'] })
+      qc.invalidateQueries({ queryKey: ['overview'] })
+      qc.invalidateQueries({ queryKey: ['refresh-status'] })
+    },
+    invalidateAssets: (productId: number) => {
+      qc.invalidateQueries({ queryKey: ['product', productId] })
+      qc.invalidateQueries({ queryKey: ['plans', productId] })
+      qc.invalidateQueries({ queryKey: ['products'] })
+      qc.invalidateQueries({ queryKey: ['overview'] })
+      qc.invalidateQueries({ queryKey: ['image-audit'] })
+    },
   }
 }
 

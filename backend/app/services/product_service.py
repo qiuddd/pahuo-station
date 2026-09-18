@@ -338,6 +338,9 @@ def list_products(db: Session, *, q: str | None = None,
                   stock: str | None = None, margin_below_target: bool = False,
                   has_override: bool = False, unorganized: bool = False,
                   library: str | None = None,
+                  not_ready: bool = False, stale_source: bool = False,
+                  loss: bool = False, missing_images: bool = False,
+                  duplicate: bool = False, platform: str | None = None,
                   sort: str = "created_desc", page: int = 1,
                   page_size: int = 50) -> dict:
     stmt = (select(Product)
@@ -368,8 +371,37 @@ def list_products(db: Session, *, q: str | None = None,
             }
 
     from app.services.pricing_service import get_settings_row
-    threshold = get_settings_row(db).low_stock_threshold
+    settings_row = get_settings_row(db)
+    threshold = settings_row.low_stock_threshold
     target = esettings.target_margin_bps / 10000
+
+    # V2.1 F10/F19：就绪度（当前选中平台）+ 数据陈旧标记，商品库列与筛选共用同一份计算，
+    # 保证「概览条的数字」与「点进去筛选出的条数」一致。
+    from app.services import draft_service as dsvc
+    active_platform = (platform or getattr(settings_row, "default_platform", None)
+                       or "xiaohongshu")
+    ready_map = dsvc.ready_summary(db, products, active_platform)
+
+    from datetime import timedelta
+
+    from app.models import SourcePriceHistory
+    stale_days = getattr(settings_row, "stale_source_days", 15) or 15
+    cutoff = datetime.now() - timedelta(days=stale_days)
+    latest_refresh: dict[int, datetime] = {}
+    if products:
+        for pid, ts in db.execute(select(SourcePriceHistory.product_id,
+                                         SourcePriceHistory.captured_at).where(
+                SourcePriceHistory.product_id.in_([p.id for p in products]))).all():
+            if ts and (pid not in latest_refresh or ts > latest_refresh[pid]):
+                latest_refresh[pid] = ts
+    stale_ids = {p.id for p in products
+                 if latest_refresh.get(p.id) is None
+                 or latest_refresh[p.id] < cutoff}
+
+    dup_ids: set[int] = set()
+    if duplicate:
+        from app.services.audit_service import duplicate_product_ids
+        dup_ids = duplicate_product_ids(db, library)
 
     q_lower = (q or "").strip().lower()
     items = []
@@ -403,9 +435,32 @@ def list_products(db: Session, *, q: str | None = None,
                 continue
         if has_override and p.id not in override_product_ids:
             continue
+        # V2.1 新筛选（口径与概览条、就绪度列完全一致）
+        if stale_source and p.id not in stale_ids:
+            continue
+        if duplicate and p.id not in dup_ids:
+            continue
+        if missing_images:
+            no_main = not any(i.image_type == "main" and i.local_path
+                              for i in p.images)
+            no_spec = any(not s.local_sku_image_path for s in p.skus)
+            if not (no_main or no_spec or not p.images):
+                continue
+        if not_ready:
+            if not ready_map.get(p.id, {}).get("not_ready"):
+                continue
 
         serialized = serialize_product(db, p, rules, esettings, threshold,
                                        override_map=override_map)
+        # 就绪度列 / 数据陈旧标记（V2.1 F10、§9）
+        serialized["readiness"] = ready_map.get(p.id, {})
+        serialized["active_platform"] = active_platform
+        serialized["stale_source"] = p.id in stale_ids
+        if loss:
+            if not any(s["pricing"]["profit_cents"] is not None
+                       and s["pricing"]["profit_cents"] < 0
+                       for s in serialized["skus"]):
+                continue
         if stock == "low":
             ss = serialized["stock_summary"]
             if not (ss["out_count"] == 0 and ss["min_stock"] is not None

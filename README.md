@@ -1,20 +1,25 @@
-# 爬货小站 — 第一阶段开发完毕 README
+# 爬货小站 — README
 
-> 1688 / 亚马逊 / eBay 商品采集、成本预估与小红书铺货工具
-> 需求唯一标准：《1688 商品采集、成本预估与小红书铺货工具 — 完整 PRD - 技术实施规格 V1.0.md》
-> 第二阶段需求依据：[需求规格说明书-V2.1-定稿.html](需求规格说明书-V2.1-定稿.html)（上架前准备工作台：平台方案 / 规格上架子集 / 素材包，定稿可交付开发）
+> 1688 / 亚马逊 / eBay 商品采集、成本预估与上架前准备工作台
+> 第一阶段需求唯一标准：《1688 商品采集、成本预估与小红书铺货工具 — 完整 PRD - 技术实施规格 V1.0.md》
+> 第二阶段需求依据：[需求规格说明书-V2.1-定稿.html](需求规格说明书-V2.1-定稿.html)（上架前准备工作台：平台方案 / 规格上架子集 / 素材包 / 就绪度体检）
 > 界面视觉唯一标准：[设计规范ui原型/output/design-system.md](设计规范ui原型/output/design-system.md)（macOS 视觉规范，配套可交互原型 `index.html`）
-> **当前版本：v0.1.0**（版本号见 [VERSION](VERSION)，改动记录见 [CHANGELOG.md](CHANGELOG.md)，打版本流程见 [DEVELOPMENT.md](DEVELOPMENT.md) §6）
-> 文档版本：2026-09-14（前端界面改为 macOS 视觉规范；采集稳定性改造 + eBay 平台 + 销量/导出/备份目录）
+> **当前版本：v0.2.0**（版本号见 [VERSION](VERSION)，改动记录见 [CHANGELOG.md](CHANGELOG.md)，打版本流程见 [DEVELOPMENT.md](DEVELOPMENT.md) §6）
+> 文档版本：2026-09-18（**上架前准备工作台**：平台方案 + 规格上架子集 + 素材包往返 + 就绪度体检 + 货源监看 + 跨境成本）
 > 开发与维护问题以 [DEVELOPMENT.md](DEVELOPMENT.md) 为唯一权威
 
 ---
 
 ## 1. 项目简介
 
-本地单机运行的选品工具：从 1688 采集商品（标题/主图/详情图/规格图/SKU/阶梯价/运费/销量等），
+本地单机运行的选品与上架准备工具：从 1688 采集商品（标题/主图/详情图/规格图/SKU/阶梯价/运费/销量等），
 从亚马逊、eBay 采集海外商品（标题/主图/详情图/视频/变体规格与价格/销量），
-本地图片落盘、成本预估与定价建议、多币种展示（CNY/AUD/USD），为后续小红书铺货做数据准备。
+本地图片落盘、成本预估与定价建议、多币种展示（CNY/AUD/USD）。
+
+**核心模型：一个商品 = 基础素材池 + N 份平台方案。**
+基础素材是采集回来的客观事实（完整 SKU 池、原始图片）；每份平台方案（小红书/闲鱼/eBay）
+是围绕它做的经营决策——各自的文案、规格写法、图片组、**规格上架子集**和定价。
+再把「导出素材包 → 本地改图 → 批量传回」这条日常工作流做通，为手工上架做好准备。
 
 - 后端：Python 3.11 + FastAPI + SQLAlchemy（SQLite）+ Playwright（chromium）+ Firecrawl API
 - 前端：React 18 + TypeScript + Ant Design 5 + Vite + TanStack Query + React Router
@@ -72,26 +77,37 @@ cd frontend ; npm install
 爬货小站/
 ├─ backend/app/
 │  ├─ main.py                  # FastAPI 入口、CORS、静态托管、SPA fallback
-│  ├─ config.py                # 数据目录、端口、默认运营参数
-│  ├─ db.py / logging_setup.py
-│  ├─ api/                     # 路由：products skus images categories import_jobs settings_api
-│  ├─ models/                  # catalog(Product/Sku/Image/Category/Supplier) imports pricing
-│  ├─ pricing/engine.py        # 定价引擎（加成率、成本、利润、建议价）
+│  ├─ config.py                # 数据目录、端口、版本号、默认运营参数
+│  ├─ db.py / logging_setup.py / migrations.py
+│  ├─ api/                     # 路由：products skus images categories import_jobs
+│  │                           #        settings_api drafts sources
+│  ├─ models/                  # catalog(Product/Sku/Image/Category/Supplier)
+│  │                           # imports pricing platform(V2.1 新增表)
+│  ├─ pricing/engine.py        # 定价引擎（加成率、成本、利润、建议价、取整策略）
 │  ├─ scrapers/alibaba1688/    # browser(无头+接管) scraper parsers selectors models
 │  ├─ images/downloader.py     # 主图/详情图/规格图本地落盘
 │  └─ services/                # product import pricing settings exchange_rate backup code
+│                              # draft(V2.1 平台方案/规格子集/就绪度)
+│                              # image_asset(素材包导出传回) source(货源监看/重采)
+│                              # audit(图片体检/文案合规/同款重复/概览条)
 ├─ frontend/src/
-│  ├─ App.tsx                  # 布局 + 路由（商品库 / 商品导入 / 设置）
+│  ├─ App.tsx                  # 布局 + 路由（商品库 / 导入 / 货源监看 / 供应商 / 设置）
 │  ├─ pages/                   # ProductLibrary ImportPage SettingsPage
-│  │  └─ ProductDetailDrawer.tsx  # 详情抽屉（查看+整理一体）
-│  ├─ components/              # EditablePrice EditableText RuleOverrides StatusTag
-│  └─ utils/currency.tsx       # 三币种上下文（CNY/AUD/USD）
+│  │                           # SourceMonitorPage(货源监看+变更记录) SuppliersPage(供应商)
+│  │  └─ ProductDetailDrawer.tsx  # 详情抽屉（查看+整理+按平台做方案）
+│  ├─ components/              # EditablePrice EditableText RuleOverrides StatusTag HoverScroll
+│  │                           # PlanBar(平台切换器) PlanCopyPane PlanSkuPane PlanImagePane
+│  │                           # AssetPackagePane AuditPane OffersPane Readiness
+│  ├─ api/                     # client hooks types planHooks(V2.1 写操作)
+│  └─ utils/currency.tsx       # 三币种上下文（CNY/AUD/USD）；format.ts 含方案币种换算
 ├─ data/                       # 运行数据（勿手动改动，不进 git）
 │  ├─ app.db                   # SQLite 主库
 │  ├─ products/{domestic|overseas}/{货号}/  # 图片落盘（按库分桶）
+│  │  └─ platform/{平台}/      # V2.1：平台方案专属图（换过的图才落这里，其余共享基础素材）
 │  ├─ raw/{domestic|overseas}/{货号}/       # 采集原始快照
 │  ├─ browser/1688/            # Playwright 持久化 profile（保留登录态）
 │  ├─ backups/ logs/ trash/
+│  └─ trash/assets/{批次}/     # V2.1：传回时被替换下来的原图（不物理删除）
 ├─ 启动爬货小站.bat            # 一键启动（检测已运行→只开页面；自动开浏览器）
 ├─ VERSION                     # 版本号唯一来源（打 tag 前先改这里）
 ├─ CHANGELOG.md                # 更新日志（每个版本改了什么）
@@ -99,6 +115,129 @@ cd frontend ; npm install
 ├─ DEVELOPMENT.md              # 开发维护手册（架构/流程/调试/排查/发布清单）
 └─ AGENTS.md                   # 协作约定（红线、命令、版本管理）
 ```
+
+---
+
+## 3.5 上架前准备工作台（v0.2.0 起）
+
+「基础素材」页签就是第一阶段那个界面，**行为完全没变**；下面这些都是新增的能力。
+
+### 一个商品 = 基础素材池 + N 份平台方案
+
+打开任意商品 → 详情抽屉顶部：
+
+```
+平台方案  [ 基础素材 ] [ 小红书 15/16 ] [ + 新建方案 ]
+```
+
+- 点「基础素材」= 采集原始数据 + 通用素材（就是以前那套）
+- 点「小红书」= 整个抽屉切到该方案：文案 / 规格写法 / 图片组 / 上架规格 / 定价全跟着切
+- 「+ 新建方案」默认从基础素材复制一份，你在这个副本上改；**改方案不影响基础素材和其他平台**
+
+每份方案独立维护：标题（带平台字数上限校验）、副标题/卖点、详情描述、
+**规格文案映射**（「黑色 → Black」）、图片组、**规格上架子集**、定价（可按规格单独定价）、库存、状态、备注。
+
+### 规格上架子集：12 个规格只上 6 个怎么办
+
+**既不要隐藏，也不要删除——在平台方案里做勾选标记。**
+
+- 12 个规格永远完整躺在「基础 SKU 池」里，每个平台各维护一份「我要上哪几个」的勾选清单
+- 未勾选的行**灰显 + 标「本平台未上架」**，不是删掉，随时能勾回来
+- 表头显示「本平台已上架 8 / 12 个规格」+ 全选 / 反选；顶部三视图 `[全部 12] [已上架 8] [未上架 4]`
+- **整组勾选**（复用颜色芯片）：点某个颜色芯片 → 「整组上架 / 整组下架」，一下处理该颜色全部尺码
+- 三个批量快捷方式：**按颜色整组**、**按尺码跨颜色批量**（如「所有 XXL 全部不上架」）、
+  **一键排除断货规格**（把货源库存为 0 的规格在全部平台方案里取消勾选）
+- 货源断货的规格在表里**标红**；勾选了要上架但没有规格图的规格，会在就绪度里扣分并提示
+
+**三层状态互不干扰**（这是设计的关键）：
+
+| 层级 | 存在哪 | 含义 |
+|---|---|---|
+| 商品级 | `Product.manual_sale_status` | 这个货整体在不在卖 |
+| 款式级 | `ProductSku.manual_sale_status` | 全局兜底：这个规格整体要不要做 |
+| 方案级 | `DraftSku.is_listed` | **本平台**要不要上这个规格（三个平台各自独立） |
+
+生效规则：款式级是兜底（全局下架 → 所有平台都不上）；全局允许时，由各平台方案自己的勾选决定。
+
+### 素材包：导出 → 本地改图 → 批量传回
+
+1. **导出素材包**（抽屉「素材包」页签）：解压后是这样，按类型分好目录，改完才能自动归位
+   ```
+   A0001-宠物毛绒玩具/
+   ├─ 01-主图/    main-01.jpg  main-02.jpg …    数量自由增减
+   ├─ 02-详情图/  detail-01.jpg …               数量自由增减
+   ├─ 03-规格图/  spec-黑色.jpg …               按规格值命名，必须齐
+   ├─ 04-视频/    video-01.mp4                  0~1 个
+   └─ 商品信息.txt  标题、规格清单、SKU、货源价、运费、来源链接、规格图对照表
+   ```
+2. **本地改图**（程序外）：重做主图与详情图（中文版/英文版），规格图只换样式
+3. **批量传回**：选改好的目录 → **先预览**（影响 N 张主图 / M 张详情图 / 缺哪些规格图）→
+   确认后归位。**主图/详情图数量自由增减**（少了不提示），**规格图按规格值匹配、缺了警告但不阻断**
+4. **多个商品一起传回**：选总目录，程序扫描子目录按货号匹配，一次性全部归位并出结果清单
+
+安全机制：传回前自动备份原图清单、原图移入 `data/trash/assets/`（不物理删除）、
+传回后**可一键撤销**（保留最近一次）。另外支持「全部清空 + 批量上传」（基础素材与方案都支持）。
+
+> **改图时只改图片内容，别改文件名**（除非删除）；要调顺序就改文件名前面的数字。
+> 规格值里的 `/ \ : * ? " < > |` 等非法字符导出时会变成下划线（如「黑色/带帽」→ `spec-黑色_带帽.jpg`），
+> 传回按**同一套规则**匹配，所以别手改规格图的名字。
+
+### 就绪度体检：每天的待办清单
+
+每个平台方案单独打分（0~100，9 项），**同一个商品在闲鱼可能 100 分、在 eBay 可能只有 40 分**：
+
+| 检查项 | 通过标准 | 分值 |
+|---|---|---|
+| 有标题 | 已填且不超该平台字数上限 | 15 |
+| 有详情描述 | 已填 | 10 |
+| 规格文案已平台化 | 海外方案要求规格值已是英文 | 10 |
+| 有上架规格 | 至少勾选 1 个 | 5 |
+| 上架规格都有规格图 | 已勾选的规格全部有规格图 | 10 |
+| 有定价 | 按规格或方案默认价 | 15 |
+| 定价不低于建议价 | 不低于建议最低价 | 10 |
+| 主图数量达标 | ≥ 平台要求张数且本地无破图 | 15 |
+| 详情图已替换 | ≥ N 张且不含源站原图 | 10 |
+
+- 商品库加「就绪度」列（顶部可切按哪个平台算）+ 工具栏「只看未就绪」筛选
+- 点分数展开就能看到**差哪一项、具体差什么**（如「缺规格图：8 个规格」）
+
+### 货源监看与重新采集
+
+- 新增「货源监看」页：**一行一个货源**，展示货源价 / 运费 / 库存 / 上游状态 / 上次采集时间，涨红降绿；
+  「变更记录」页签按时间倒序记录涨价、降价、运费变动、断货、上下架、规格增删，
+  分级为**重要 / 注意 / 利好**
+- **重新采集**（单个 + 批量）：批量走现有 **10 秒/条限速队列**，刷新前会提示将刷新几条、
+  预计几分钟、可能消耗 Firecrawl 额度多少次
+- **重新采集只更新采集数据，绝不覆盖你整理的工作数据**（标题/描述/备注/规格一个字都不动）
+- 设置页可配「超过 N 天未刷新」（默认 15 天），命中就在货源监看页和商品库标**数据陈旧**；
+  不做定时任务、不做弹窗推送——这就是全部的提醒
+
+### 备选货源与供应商
+
+- 抽屉「货源」页签：一个商品挂 2~3 家货源，其中一家标「**主货源**」（定价与成本的依据）；
+  切换主货源后会提示「成本变了，建议重算定价」；多家货源自动标出最便宜的
+- 「供应商」页：名下商品数、累计采集次数、**近 30 天涨价/断货次数**、备注可编辑
+  （专门记「这家发货快」「这家包装差」这类只有脑子里才有的经验）
+
+### 跨境成本（默认全部关闭）
+
+设置页 →「跨境成本（未启用）」折叠分组，默认收起。8 项：
+支付/提现手续费(3%)、跨境物流费(**按重量分段**)、关税/增值税(**按市场**)、
+平台佣金(可切**按平台**)、包装耗材、汇率缓冲(2%)、仅退款/售后损耗、海外仓储费。
+
+**默认全部关闭：关闭时完全不参与计算、也不显示在成本明细列，现有利润数字一分钱不变。**
+
+### 其它
+
+- **导出上架包**（方案右上角）：导出该平台的完整发布素材（文案 + 已上架规格的图 + 定价），
+  规格**重新连续编号**（A0001-001、A0001-002…，避免断号），括号里保留原编码做追溯
+- **售价取整方式**（设置页）：按步长 / 取整元 / .99 结尾 / .9 结尾 / 按货币档位
+- **图片体检**：缺失 / 尺寸不足 / 重复（内容 hash）/ 疑似含中文（海外方案才提示；
+  按文件名·规格值·来源链接判定为**疑似**，不是图像识别，界面上明确标了要人工过一眼）
+- **文案合规检查**：极限词违禁词 / 海外方案残留中文 / 标题超平台字数
+- **同款重复检测**：主图内容相同或标题高度相似 → 商品库可筛「疑似同款重复」；
+  导入时对新货给「疑似已导入」提示（只提示不阻断）
+- **商品库顶部概览条**：未就绪 / 数据陈旧 / 亏损 / 缺图，点数字直接落到对应筛选结果
 
 ---
 
@@ -237,12 +376,20 @@ cd frontend ; npm install
 | Product | 商品（**货号规则见下节**、标题/工作标题、类目、状态、运费、来源平台与 URL、供应商、**销量 sales_text/sales_count**） |
 | ProductSku | SKU（**编码=货号-序号，商品内唯一**、规格 JSON、货源价、库存、**list_price_cents=定价**、规格图） |
 | ProductImage | 图片记录（类型 / 本地路径 / 原始 URL） |
-| Category / Supplier | 分类（**可设货号字母代码 A-Z**）/ 供应商 |
-| ImportJob / ImportJobItem / SourceSnapshot | 导入任务 / 明细 / 源数据快照 |
-| PricingRuleDefinition / ProductRuleOverride | 全局成本规则 / 商品级覆盖 |
-| AppSettings | 运营参数（含 exchange_rate=AUD、**exchange_rate_usd**） |
+| Category / Supplier | 分类（**可设货号字母代码 A-Z**）/ 供应商（含**备注 notes**：记发货快/包装差这类经验） |
+| ImportJob / ImportJobItem / SourceSnapshot | 导入任务 / 明细（含 `duplicate_hint` 疑似已导入提示）/ 源数据快照 |
+| PricingRuleDefinition / ProductRuleOverride | 全局成本规则（含 `basis_config_json` 多值配置、`is_cross_border`）/ 商品级覆盖 |
+| AppSettings | 运营参数（汇率、加成率、**取整策略 price_rounding_strategy**、**数据陈旧阈值 stale_source_days**、**就绪度默认平台 default_platform**、备份） |
+| **PlatformTemplate** | 平台定义与字段限制（标题字数上限、主图/详情图张数下限、币种、市场、是否要求英文规格）——**按可配置处理，不硬编码** |
+| **PlatformDraft** | 平台方案（平台、标题/副标题/描述、规格文案映射、方案默认价与库存、币种、状态、备注） |
+| **DraftSku** | 方案级规格上架子集（`is_listed`、该平台价、该平台库存、规格文案覆盖、`platform_sku_code` 导出编号） |
+| **DraftImage** | 方案图片组（类型、引用基础素材的 image_id、方案专属图 local_path、规格图对应的 spec_value、顺序） |
+| **AssetBackup / AssetImportBatch** | 素材传回的原图清单 / 整批快照（支撑「撤销本次导入」） |
+| **SourcePriceHistory / SourceChangeLog** | 每次刷新的货源快照 / 变更记录（涨价、降价、运费变动、断货、上下架、规格增删 + 严重度） |
+| **SupplierOffer** | 备选货源（同一商品 2~3 家，`is_primary` 标主货源） |
+| **ProductListing** | 自动化上架预留（F20：只建表，不实现发布逻辑） |
 
-所有金额以 **CNY 分（int cents）** 存储，展示层再按币种换算。
+所有金额以 **CNY 分（int cents）** 存储，展示层再按币种换算。**平台方案的币种只影响展示**，不改存储口径。
 
 ### 5.1 货号规则（2026-09-13 起）
 
@@ -261,11 +408,21 @@ cd frontend ; npm install
 | 模块 | 端点 |
 |---|---|
 | 商品 | `GET/POST /products`、`GET/PATCH/DELETE /products/{id}`、批量删除、自动定价、`GET /products/export?library=domestic|overseas`（xlsx 导出） |
+| 商品（V2.1） | `GET /products/overview`（概览条）、`GET /products/duplicates`、`GET /products/{id}/image-audit`、`GET /products/{id}/text-audit` |
 | SKU | `GET /skus`、`PATCH /skus/{id}`、`POST /skus/by-product/{pid}`、`DELETE /skus/{id}` |
 | 图片 | 上传 / 删除 / 补下载 / 全部导出 zip |
 | 分类 | `GET/POST /categories` 等 |
 | 导入 | `POST /import-jobs`、暂停 / 继续 / 取消、状态轮询、`GET /import-jobs/firecrawl-usage`（配额） |
-| 设置 | `GET/PUT /settings`、`POST /pricing/suggest`（批量试算建议价，margin_bps 0~1,000,000）、`POST /backup`、`GET /backups` |
+| 设置 | `GET/PUT /settings`、`POST /pricing/suggest`（批量试算建议价）、`POST /backup`、`GET /backups` |
+| **平台方案** | `GET /platforms`、`PATCH /platforms/{code}`（字段限制可配）、`GET /products/{id}/plans`、`POST /products/{id}/plans`（新建）、`PATCH/DELETE /drafts/{id}` |
+| **规格上架子集** | `PUT /drafts/{id}/skus`（逐规格）、`POST /drafts/{id}/skus/bulk`（全部/按规格值/断货）、`POST /products/{id}/plans/exclude-out-of-stock`（全部平台一起排除断货） |
+| **方案图片组** | `POST/DELETE /drafts/{id}/images`、`PUT /drafts/{id}/images/order`、`POST /drafts/{id}/images/copy-from-base` |
+| **就绪度** | `GET /drafts/{id}/readiness`、`GET /products/{id}/readiness`（各平台现算） |
+| **素材包** | `GET /products/{id}/asset-package`、`GET /products/asset-package/batch`、`POST /products/{id}/asset-package/preview|import|import-batch`、`POST /assets/undo/{batch_id}`、`GET /assets/undo/latest`、`POST /products/{id}/assets/clear`、`POST /assets/upload` |
+| **上架包** | `GET /drafts/{id}/listing-package`（含连续编号） |
+| **货源** | `GET /sources/monitor`、`GET /sources/changes`、`POST /sources/refresh`（批量）、`GET /sources/refresh/status`、`POST /sources/refresh/cancel`、`POST /sources/refresh/{id}`（单个）、`GET /sources/history/{id}` |
+| **备选货源** | `GET/POST /products/{id}/offers`、`PATCH/DELETE /products/{id}/offers/{offer_id}`、`POST /products/{id}/offers/primary`（切主货源） |
+| **供应商** | `GET /suppliers`、`GET /suppliers/{id}/products`、`PUT /suppliers/{id}/notes` |
 
 静态：`/files/products/...`（本地图片）、`/`（前端 SPA）。
 
@@ -288,34 +445,62 @@ cd frontend ; npm install
 13. **eBay 无头直连 403**：eBay 主通道走 Firecrawl，本地 Playwright 仅回退；销量锚点在 `qtyAvailability` 容器
 14. **完整性缺失必须可见**：采集缺主图/SKU/规格图/详情图/运费时导入页必须标「数据不完整」（partial），禁止静默标成功；平台差异按 `check_completeness` 注释处理（eBay 描述常无图，不查详情图）
 15. **1688 风控页会伪装成「机翻英文商品页」**：命中风控时 1688 按海外访客返回全球版页面，标题/规格被机翻成英文、币种变 USD，页面里仍带完整商品数据，**照常解析就会把英文标题和英文规格入库**（2026-09-13 事故：A0005~A0007、A0009~A0013 共 8 条）。识别特征是 HTML 含 `x5secdata` / `_____tmd_____/punish`；两道防线见 DEVELOPMENT §4「国内商品标题/规格变成英文」。**国内商品标题无中文 = 异常，一律拒绝入库，不要人工翻译后当成原文**
+16. **「基础素材」的行为必须完全不变**（V2.1 红线）：加了平台方案不能改变商品库与基础素材的体验。新增平台能力一律走 `draft_*` 表，不动 Product/ProductSku/ProductImage 的记录
+17. **规格永不因某个平台不上架而被删除**（V2.1 红线）：平台方案只做 `is_listed` 勾选标记；删图只删记录，文件进回收站。基础 SKU 池永远是全量事实
+18. **素材包文件名的净化规则，导出与传回必须是同一套**（V2.1 红线）：都走 `sanitize_spec_value()`。导出成 `spec-黑色_带帽.jpg` 而传回按别的规则匹配，归位会全对不上
+19. **重新采集绝不覆盖 work_\* 工作数据**（V2.1 红线）：人工整理的标题/描述/备注/规格是命根子。重采只写 `source_*` 字段；源站已无的规格只记变更、不删本地 SKU
+20. **跨境成本项默认全部关闭**（V2.1 红线）：关闭时完全不参与计算、也不出现在成本明细里。新增成本项后必须逐项核对现有商品的利润数字没有变化（`tests/test_pricing_v21.py` 有专门的回归）
+21. **金额一律 CNY 分（int cents）**；平台方案的币种只影响展示，不改存储口径
+22. **平台字段限制（字数/张数/规格数上限）按可配置处理**，不要硬编码在代码里（存在 `platform_templates` 表，设置页可改）
+23. **批量刷新一律走限速队列（10 秒/条）**，刷新前必须提示额度消耗；批量传回/清空前必须自动备份且可撤销
 
 ## 8. 测试与验证
 
 ```powershell
 cd backend
 python -m pytest                    # 单元测试：engine / parsers（含 2026-09 新版页面 + 风控英文页 fixture）/ services / 导出
+                                    #            + V2.1：定价扩展 / 平台方案与素材包 / 货源与体检（共 170 项）
 ```
+
+**前端没有单元测试，靠「构建 + 浏览器实机检查」两层**：
+
+```powershell
+cd frontend ; npm run build         # 含 tsc 类型检查
+cd backend  ; python ui_check_v21.py   # 浏览器实机检查（需先启动后端；覆盖 69 项界面断言）
+```
+
+`ui_check_v21.py` 会真开一个 Chromium 把 v0.2.0 的功能点走一遍：概览条、就绪度列、平台切换器、
+规格上架子集（三视图 / 整组勾选 / 灰显不删除 / 断点）、就绪度 9 项明细、素材包四个环节、
+货源页签、货源监看、变更记录、供应商、设置页跨境分组与平台定义。**它会自己清场**（先删测试商品上已有的方案，
+跑完再删掉自己建的方案），不会留残留数据。截图落在 `ui_verify/`（已在 .gitignore 里）。
 
 - 手工回归要点：建议价试算随加成率单调递增且精确命中（如 100% → 实际加成 100.00%）、
   三币种切换后编辑价格保存回 CNY 分无损、成本明细列展开 / 折叠、SKU 增删改、图片导出 zip、
   两库「导出表格」下载的 xlsx 列序与表格一致
+- V2.1 手工回归要点：切到某平台改文案 → 切回「基础素材」确认没被改到；某平台换规格图 →
+  其他平台与基础素材仍是原图；取消勾选规格 → 基础 SKU 池数量不变；
+  导出素材包 → 改几张 → 传回 → 撤销，确认能回到传回前
 - 采集回归：1688 导入确认标题 / 规格图 / 详情图 / 销量落库；亚马逊确认变体价格与评分销量；
   eBay 确认主图与已售数（详情图无图属正常，描述是纯文本）
 
 ## 9. 已知限制与第二阶段待办
 
 - 无头模式较易触发 1688 人机验证（触发即弹有头接管，可接受；如频繁可加伪装参数）
-- 小红书铺货链路（发布 / 草稿 / 账号管理）尚未开发
-- 前端单 chunk 1.2MB，后续可做代码分割
+- **自动化上架（F20）只建了 `product_listings` 表，未实现发布逻辑**（eBay 的 API 授权、
+  类目映射、图片上传都是独立工程）
+- **eBay 英文文案不接翻译服务**：只留输入框给你自己写/粘（按讨论稿的取舍，③ 一键翻译以后加不难）
+- **图片「含中文」是按文件名/规格值/来源链接判定的疑似**，不是图像内容识别，海外图仍需人工过一眼
+- 前端单 chunk 约 1.2MB，后续可做代码分割
 - 汇率 API 失败时沿用历史汇率（日志有 warning）
 
 ## 10. 版本号与更新日志
 
-- **当前版本：v0.1.0**（第一阶段开发完毕的基线，2026-09-14）
+- **当前版本：v0.2.0**（上架前准备工作台，2026-09-18）
+- 上一个版本：**v0.1.0**（第一阶段开发完毕的基线，2026-09-14）
 - **版本号写在项目根目录的 [`VERSION`](VERSION) 文件里**，后端启动时自动读取并在
   <http://127.0.0.1:8000/api/health> 返回（`version` 字段可用来确认当前跑的是哪个版本）
 - 每个版本改了什么，看 [CHANGELOG.md](CHANGELOG.md)
-- 想回到某个历史版本：在 GitHub 仓库的 Releases / Tags 里找到对应版本（如 `v0.1.0`），
-  本地执行 `git checkout v0.1.0` 即可回到那次的代码状态（`data/` 数据不受影响，不会被动）
+- 想回到某个历史版本：在 GitHub 仓库的 Releases / Tags 里找到对应版本（如 `v0.2.0`），
+  本地执行 `git checkout v0.2.0` 即可回到那次的代码状态（`data/` 数据不受影响，不会被动）
 
 > 改版本号、打标签、推送的完整流程见 [DEVELOPMENT.md](DEVELOPMENT.md) §6，**不要手改 `backend/app/main.py` 里的版本字符串**。

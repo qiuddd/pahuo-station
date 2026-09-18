@@ -4,16 +4,22 @@ import {
   CloudDownloadOutlined,
   GlobalOutlined,
   SettingOutlined,
+  ShopOutlined,
+  MonitorOutlined,
 } from '@ant-design/icons'
 import { CurrencyProvider } from './utils/currency'
 import ProductLibrary from './pages/ProductLibrary'
 import ImportPage from './pages/ImportPage'
 import SettingsPage from './pages/SettingsPage'
+import SourceMonitorPage from './pages/SourceMonitorPage'
+import SuppliersPage from './pages/SuppliersPage'
 
 const MENU_ITEMS = [
   { key: '/library', icon: <AppstoreOutlined />, label: '国内商品库' },
   { key: '/overseas', icon: <GlobalOutlined />, label: '海外商品库' },
   { key: '/import', icon: <CloudDownloadOutlined />, label: '商品导入' },
+  { key: '/sources', icon: <MonitorOutlined />, label: '货源监看' },
+  { key: '/suppliers', icon: <ShopOutlined />, label: '供应商' },
   { key: '/settings', icon: <SettingOutlined />, label: '设置' },
 ]
 
@@ -68,6 +74,8 @@ function AppInner() {
           <Route path="/library" element={<ProductLibrary key="domestic" library="domestic" />} />
           <Route path="/overseas" element={<ProductLibrary key="overseas" library="overseas" />} />
           <Route path="/import" element={<ImportPage />} />
+          <Route path="/sources" element={<SourceMonitorPage />} />
+          <Route path="/suppliers" element={<SuppliersPage />} />
           <Route path="/settings" element={<SettingsPage />} />
         </Routes>
       </main>

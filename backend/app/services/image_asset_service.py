@@ -1,0 +1,912 @@
+"""素材包导出 / 批量传回 / 清空上传服务（V2.1 §7：F4 导出 / F5 传回 / F6 清空上传 / F14 上架包）。
+
+归位规则按类型区分（V2.1 §7 修正的核心）：
+  主图    main-NN.jpg          自由增减，按文件名自然排序重建顺序，少了不提示
+  详情图  detail-NN.jpg        自由增减，同上
+  规格图  spec-{规格值}.jpg     按规格值一一对应、必须齐；缺哪个警告并列出规格名（不阻断）
+  视频    video-NN.mp4         0~1 个，直接替换
+
+**净化规则导出与传回必须用同一套**（V2.1 红线）：都走 sanitize_spec_value()，
+否则「黑色/带帽」导出成 spec-黑色_带帽.jpg 后传回会匹配不上。
+"""
+import io
+import json
+import re
+import shutil
+import zipfile
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
+
+from sqlalchemy import select
+from sqlalchemy.orm import Session
+
+from app.config import DATA_DIR, PRODUCTS_DIR, TRASH_DIR
+from app.logging_setup import init_logging
+from app.models import (AppSettings, AssetBackup, AssetImportBatch, DraftImage,
+                        PlatformDraft, Product, ProductImage, ProductSku)
+from app.services.draft_service import draft_image_for_sku, localized_spec
+from app.services.product_service import parse_spec
+
+logger = init_logging()
+
+SPEC_NAME_MAX = 50           # 规格值截断上限（V2.1 §7）
+ASSET_TRASH_DIR = TRASH_DIR / "assets"
+IMAGE_EXTS = (".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp")
+VIDEO_EXTS = (".mp4", ".mov", ".webm", ".avi", ".mkv")
+
+_ILLEGAL = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+# ---------- 命名规则（导出与传回共用） ----------
+
+def sanitize_spec_value(value: str) -> str:
+    """规格值 → 文件名安全片段。
+
+    例：「黑色/带帽」→「黑色_带帽」。Windows 非法字符替换为下划线，
+    首尾的点和空格去掉（Windows 不允许文件名以点/空格结尾），
+    超长按 SPEC_NAME_MAX 截断。**导出与传回必须都调用本函数**。
+    """
+    s = (value or "").strip()
+    s = _ILLEGAL.sub("_", s)
+    s = s.strip(". ")
+    if len(s) > SPEC_NAME_MAX:
+        s = s[:SPEC_NAME_MAX]
+    return s or "未命名"
+
+
+def sanitize_dir_name(name: str) -> str:
+    s = _ILLEGAL.sub("_", (name or "").strip()).strip(". ")
+    return (s[:60] or "未命名")
+
+
+def spec_image_name(value: str, ext: str = ".jpg") -> str:
+    return f"spec-{sanitize_spec_value(value)}{ext}"
+
+
+def main_image_name(seq: int, ext: str = ".jpg") -> str:
+    return f"main-{seq:02d}{ext}"
+
+
+def detail_image_name(seq: int, ext: str = ".jpg") -> str:
+    return f"detail-{seq:02d}{ext}"
+
+
+def _kind_of_file(name: str) -> Optional[str]:
+    low = name.lower()
+    if low.startswith("main-"):
+        return "main"
+    if low.startswith("detail-"):
+        return "detail"
+    if low.startswith("spec-"):
+        return "spec"
+    if low.startswith("video-"):
+        return "video"
+    return None
+
+
+def _natural_key(name: str):
+    """按文件名里的数字自然排序（main-2 排在 main-10 前面）。"""
+    return [int(t) if t.isdigit() else t.lower()
+            for t in re.split(r"(\d+)", name)]
+
+
+def _product_lib(product: Product) -> str:
+    return "domestic" if product.source_platform == "1688" else "overseas"
+
+
+def product_dir(product: Product) -> Path:
+    return PRODUCTS_DIR / _product_lib(product) / product.product_code
+
+
+def platform_dir(product: Product, draft: PlatformDraft) -> Path:
+    """方案专属图的落盘目录：data/products/{库}/{货号}/platform/{平台}/（V2.1 §5）。"""
+    return product_dir(product) / "platform" / draft.platform
+
+
+def _spec_value_of_sku(sku: ProductSku) -> str:
+    spec = parse_spec(sku.work_specification_json) or parse_spec(
+        sku.source_specification_json)
+    return (spec[0].get("value") if spec else "") or ""
+
+
+def _rel(path: Path) -> str:
+    return str(path.relative_to(DATA_DIR)).replace("\\", "/")
+
+
+# ---------- 素材来源（基础素材 / 某个平台方案） ----------
+
+def asset_items(db: Session, product: Product,
+                draft: Optional[PlatformDraft]) -> dict:
+    """收集某目标的素材清单：{main: [...], detail: [...], spec: [...], video: [...]}。
+
+    每项含 name（导出文件名）、abs（绝对路径）、spec_value（规格图用）、
+    ref（基础素材：ProductImage id / sku id；方案：DraftImage id）。
+    """
+    out: dict[str, list[dict]] = {"main": [], "detail": [], "spec": [], "video": []}
+    if draft is None:
+        imgs = db.execute(select(ProductImage).where(
+            ProductImage.product_id == product.id).order_by(
+            ProductImage.image_type, ProductImage.sort_order, ProductImage.id)
+        ).scalars().all()
+        counters = {"main": 0, "detail": 0}
+        for img in imgs:
+            if img.image_type not in ("main", "detail") or not img.local_path:
+                continue
+            counters[img.image_type] += 1
+            abs_path = DATA_DIR / img.local_path
+            ext = abs_path.suffix or ".jpg"
+            name = (main_image_name if img.image_type == "main"
+                    else detail_image_name)(counters[img.image_type], ext)
+            out[img.image_type].append({
+                "name": name, "abs": abs_path, "ref": ("image", img.id),
+                "local_path": img.local_path})
+        # 规格图：以 SKU 的规格图为准，文件名按规格值（导出与传回同一套净化）
+        seen_values: dict[str, int] = {}
+        for sku in sorted(product.skus, key=lambda s: s.id):
+            if not sku.local_sku_image_path:
+                continue
+            value = _spec_value_of_sku(sku)
+            key = sanitize_spec_value(value)
+            seen_values[key] = seen_values.get(key, 0) + 1
+            suffix = f"-{seen_values[key]}" if seen_values[key] > 1 else ""
+            path = DATA_DIR / sku.local_sku_image_path
+            out["spec"].append({
+                "name": f"spec-{key}{suffix}{path.suffix or '.jpg'}",
+                "abs": path, "spec_value": value, "ref": ("sku", sku.id),
+                "local_path": sku.local_sku_image_path})
+        if product.local_video_path:
+            path = DATA_DIR / product.local_video_path
+            out["video"].append({
+                "name": f"video-01{path.suffix or '.mp4'}", "abs": path,
+                "ref": ("product_video", product.id),
+                "local_path": product.local_video_path})
+    else:
+        base_images = {i.id: i for i in product.images}
+        counters = {"main": 0, "detail": 0, "video": 0}
+        for row in sorted(draft.images,
+                          key=lambda x: (x.image_type, x.sort_order, x.id)):
+            if row.image_type == "video":
+                path = DATA_DIR / row.local_path if row.local_path else None
+                counters["video"] += 1
+                if path:
+                    out["video"].append({
+                        "name": f"video-{counters['video']:02d}{path.suffix or '.mp4'}",
+                        "abs": path, "ref": ("draft_image", row.id),
+                        "local_path": row.local_path})
+                continue
+            local = row.local_path
+            if not local and row.image_id and row.image_id in base_images:
+                local = base_images[row.image_id].local_path
+            if not local:
+                continue
+            path = DATA_DIR / local
+            if row.image_type == "spec":
+                out["spec"].append({
+                    "name": spec_image_name(row.spec_value or "",
+                                            path.suffix or ".jpg"),
+                    "abs": path, "spec_value": row.spec_value or "",
+                    "ref": ("draft_image", row.id), "local_path": local,
+                    "own": bool(row.local_path)})
+            elif row.image_type in ("main", "detail"):
+                counters[row.image_type] += 1
+                name = (main_image_name if row.image_type == "main"
+                        else detail_image_name)(counters[row.image_type],
+                                                path.suffix or ".jpg")
+                out[row.image_type].append({
+                    "name": name, "abs": path, "ref": ("draft_image", row.id),
+                    "local_path": local, "own": bool(row.local_path)})
+    return out
+
+
+# ---------- F4 导出素材包 ----------
+
+def _info_txt(db: Session, product: Product, items: dict,
+              draft: Optional[PlatformDraft]) -> str:
+    lines: list[str] = []
+    lines.append(f"货号：{product.product_code}")
+    title = (draft.title if draft else None) or product.work_title or product.source_title or ""
+    lines.append(f"标题：{title}")
+    if draft is not None:
+        lines.append(f"平台方案：{draft.platform}")
+        if draft.subtitle:
+            lines.append(f"副标题/卖点：{draft.subtitle}")
+    lines.append(f"来源链接：{product.source_url or '—'}")
+    if product.source_shipping_fee_cents is not None:
+        lines.append(f"运费：¥{product.source_shipping_fee_cents / 100:.2f}")
+    lines.append("")
+    lines.append("规格清单（SKU）：")
+    for sku in sorted(product.skus, key=lambda s: s.id):
+        spec = parse_spec(sku.work_specification_json) or parse_spec(
+            sku.source_specification_json)
+        spec_txt = " / ".join(f"{i['name']}：{i['value']}" for i in spec) or "—"
+        price = sku.source_unit_price_cents
+        price_txt = f"¥{price / 100:.2f}" if price is not None else "待确认"
+        lines.append(f"  {sku.internal_sku_code}  {spec_txt}  货源价 {price_txt}")
+    lines.append("")
+    lines.append("规格图对照表（改图时请保持左侧文件名不变，否则传回无法自动归位）：")
+    for item in items["spec"]:
+        value = item.get("spec_value") or ""
+        lines.append(f"  {item['name']}  ←  规格值：{value}")
+    lines.append("")
+    lines.append("命名规则：")
+    lines.append("  主图   main-01.jpg main-02.jpg …   数量自由增减，按文件名排序")
+    lines.append("  详情图 detail-01.jpg …            数量自由增减")
+    lines.append("  规格图 spec-规格值.jpg            数量必须齐（缺哪个会提示）")
+    lines.append("  视频   video-01.mp4               0~1 个")
+    lines.append("")
+    lines.append("改图建议：只改图片内容，别改文件名（除非删除）。要调顺序就改文件名前面的数字。")
+    return "\n".join(lines) + "\n"
+
+
+def _package_zip(items: dict, info_txt: str,
+                 root_name: str, extra: Optional[dict[str, str]] = None) -> io.BytesIO:
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        folders = [("01-主图", "main"), ("02-详情图", "detail"),
+                   ("03-规格图", "spec"), ("04-视频", "video")]
+        for folder, kind in folders:
+            for item in items[kind]:
+                abs_path: Path = item["abs"]
+                if not abs_path.is_file():
+                    continue
+                arc = f"{root_name}/{folder}/{item['name']}"
+                zf.write(abs_path, arcname=arc)
+        zf.writestr(f"{root_name}/商品信息.txt", info_txt)
+        for name, content in (extra or {}).items():
+            zf.writestr(f"{root_name}/{name}", content)
+    buf.seek(0)
+    return buf
+
+
+def build_asset_package(db: Session, product: Product,
+                        draft: Optional[PlatformDraft] = None
+                        ) -> tuple[io.BytesIO, str]:
+    """F4：按「序号-类型」目录结构导出素材包，含商品信息.txt。"""
+    items = asset_items(db, product, draft)
+    title = (draft.title if draft else None) or product.work_title \
+        or product.source_title or ""
+    root = f"{product.product_code}-{sanitize_dir_name(title)}"
+    if draft is not None:
+        root = f"{root}-{draft.platform}"
+    info = _info_txt(db, product, items, draft)
+    buf = _package_zip(items, info, root)
+    return buf, f"{root}-素材包.zip"
+
+
+def build_asset_package_batch(db: Session, products: list[Product],
+                              draft_platform: Optional[str] = None
+                              ) -> tuple[io.BytesIO, str]:
+    """F4：批量导出多个商品的素材包（打成一个 zip）。"""
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        for product in products:
+            draft = None
+            if draft_platform:
+                draft = db.execute(select(PlatformDraft).where(
+                    PlatformDraft.product_id == product.id,
+                    PlatformDraft.platform == draft_platform)).scalars().first()
+            items = asset_items(db, product, draft)
+            title = (draft.title if draft else None) or product.work_title \
+                or product.source_title or ""
+            root = f"{product.product_code}-{sanitize_dir_name(title)}"
+            if draft is not None:
+                root = f"{root}-{draft.platform}"
+            info = _info_txt(db, product, items, draft)
+            folders = [("01-主图", "main"), ("02-详情图", "detail"),
+                       ("03-规格图", "spec"), ("04-视频", "video")]
+            for folder, kind in folders:
+                for item in items[kind]:
+                    if item["abs"].is_file():
+                        zf.write(item["abs"], arcname=f"{root}/{folder}/{item['name']}")
+            zf.writestr(f"{root}/商品信息.txt", info)
+    buf.seek(0)
+    stamp = datetime.now().strftime("%Y%m%d-%H%M")
+    return buf, f"素材包-{len(products)}个商品-{stamp}.zip"
+
+
+# ---------- F5 批量传回 ----------
+
+def _scan_folder(folder: Path) -> dict:
+    """扫描素材包目录，按文件名归类（支持多一层子目录）。"""
+    found: dict[str, list[Path]] = {"main": [], "detail": [], "spec": [], "video": []}
+    if not folder.is_dir():
+        raise ValueError(f"目录不存在：{folder}")
+    for path in folder.rglob("*"):
+        if not path.is_file():
+            continue
+        kind = _kind_of_file(path.name)
+        if kind:
+            found[kind].append(path)
+    for kind in found:
+        found[kind].sort(key=lambda p: _natural_key(p.name))
+    return found
+
+
+def _match_spec_files(product: Product, spec_files: list[Path]) -> tuple[dict, list[str]]:
+    """规格图按规格值匹配：返回（{规格值: 文件}，缺失的规格值列表）。"""
+    by_key: dict[str, Path] = {}
+    for path in spec_files:
+        stem = path.stem[len("spec-"):]
+        by_key[stem] = path
+    matched: dict[str, Path] = {}
+    missing: list[str] = []
+    used: set[str] = set()
+    for sku in sorted(product.skus, key=lambda s: s.id):
+        value = _spec_value_of_sku(sku)
+        if not value:
+            continue
+        key = sanitize_spec_value(value)
+        hit = by_key.get(key)
+        if hit is None:
+            # 容忍带序号后缀的重复规格值（spec-黑色-2.jpg）
+            for k, v in by_key.items():
+                if k.startswith(key) and k not in used:
+                    hit = v
+                    break
+        if hit is None:
+            if value not in missing:
+                missing.append(value)
+            continue
+        used.add(hit.stem[len("spec-"):])
+        matched[value] = hit
+    return matched, missing
+
+
+def preview_import(db: Session, product: Product, folder: str, target: str,
+                   draft: Optional[PlatformDraft]) -> dict:
+    """传回前预览：影响 N 个商品 / 各类图 M 张 / 规格图缺失项（V2.1 §7 安全机制）。"""
+    found = _scan_folder(Path(folder))
+    _, missing = _match_spec_files(product, found["spec"])
+    main_count = len([p for p in found["main"] if p.suffix.lower() in IMAGE_EXTS])
+    detail_count = len([p for p in found["detail"] if p.suffix.lower() in IMAGE_EXTS])
+    spec_count = len(found["spec"])
+    video_count = len([p for p in found["video"] if p.suffix.lower() in VIDEO_EXTS])
+    return {
+        "product_code": product.product_code,
+        "target": target,
+        "main": main_count, "detail": detail_count,
+        "spec": spec_count, "video": video_count,
+        "total": main_count + detail_count + spec_count + video_count,
+        "missing_spec_values": missing,
+        "warnings": ([f"规格图缺失 {len(missing)} 个规格："
+                      + "、".join(missing[:8])] if missing else []),
+        "ok": main_count + detail_count + spec_count + video_count > 0,
+    }
+
+
+def _snapshot_before_import(db: Session, product: Product,
+                            draft: Optional[PlatformDraft]) -> str:
+    """记录传回前的原图清单（供「撤销本次导入」精确还原）。"""
+    if draft is None:
+        images = [{"image_type": i.image_type, "source_url": i.source_url,
+                   "local_path": i.local_path, "sort_order": i.sort_order,
+                   "file_hash": i.file_hash}
+                  for i in db.execute(select(ProductImage).where(
+                      ProductImage.product_id == product.id)).scalars().all()]
+        skus = {str(s.id): s.local_sku_image_path for s in product.skus}
+        return json.dumps({"kind": "base", "images": images, "skus": skus,
+                           "video": product.local_video_path},
+                          ensure_ascii=False)
+    rows = [{"image_type": r.image_type, "image_id": r.image_id,
+             "local_path": r.local_path, "spec_value": r.spec_value,
+             "sort_order": r.sort_order} for r in draft.images]
+    return json.dumps({"kind": "draft", "images": rows}, ensure_ascii=False)
+
+
+def _trash_file(path: Path, batch_id: str) -> Optional[str]:
+    """原图不物理删除，移到 data/trash/assets/{批次}/，返回记录用的相对路径。"""
+    if not path.is_file():
+        return None
+    target_dir = ASSET_TRASH_DIR / batch_id
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target = target_dir / path.name
+    i = 1
+    while target.exists():
+        target = target_dir / f"{path.stem}-{i}{path.suffix}"
+        i += 1
+    shutil.move(str(path), str(target))
+    return _rel(target)
+
+
+def import_asset_folder(db: Session, product: Product, folder: str, target: str,
+                        draft: Optional[PlatformDraft] = None) -> dict:
+    """F5：把素材包目录传回并在本地归位。
+
+    主图/详情图：按文件名自然排序重建顺序（数量自由增减，少了不提示）；
+    规格图：按规格值匹配（缺失只警告不阻断）；视频：0~1 个直接替换。
+    """
+    src_dir = Path(folder)
+    found = _scan_folder(src_dir)
+    batch_id = f"{datetime.now():%Y%m%d%H%M%S}-{product.product_code}"
+    snapshot = _snapshot_before_import(db, product, draft)
+    batch = AssetImportBatch(batch_id=batch_id, product_id=product.id,
+                             draft_id=draft.id if draft else None,
+                             target=target, snapshot_json=snapshot)
+    db.add(batch)
+
+    matched_spec, missing = _match_spec_files(product, found["spec"])
+    moved = 0
+
+    if target == "base":
+        # 主图 / 详情图：只保留「传回来的那些」，其余原图进回收站
+        for image_type, files in (("main", found["main"]), ("detail", found["detail"])):
+            files = [f for f in files if f.suffix.lower() in IMAGE_EXTS]
+            if not files:
+                continue          # 该类没传 → 保持原样（不误删）
+            old = db.execute(select(ProductImage).where(
+                ProductImage.product_id == product.id,
+                ProductImage.image_type == image_type)).scalars().all()
+            for img in old:
+                if img.local_path:
+                    trashed = _trash_file(DATA_DIR / img.local_path, batch_id)
+                    if trashed:
+                        db.add(AssetBackup(
+                            batch_id=batch_id, product_id=product.id,
+                            draft_id=None, image_type=image_type,
+                            original_local_path=img.local_path))
+                        moved += 1
+                db.delete(img)
+            directory = product_dir(product) / image_type
+            directory.mkdir(parents=True, exist_ok=True)
+            # 目录里旧文件也清掉，避免残留与序号重复
+            for leftover in directory.iterdir():
+                if leftover.is_file():
+                    _trash_file(leftover, batch_id)
+            for seq, src in enumerate(files, start=1):
+                ext = src.suffix or ".jpg"
+                dest = directory / f"{seq:03d}{ext}"
+                shutil.copy2(src, dest)
+                db.add(ProductImage(
+                    product_id=product.id, image_type=image_type,
+                    source_url=None, local_path=_rel(dest), sort_order=seq))
+        # 视频
+        videos = [f for f in found["video"] if f.suffix.lower() in VIDEO_EXTS]
+        if videos:
+            directory = product_dir(product) / "video"
+            directory.mkdir(parents=True, exist_ok=True)
+            for leftover in directory.iterdir():
+                if leftover.is_file():
+                    _trash_file(leftover, batch_id)
+            dest = directory / f"video{videos[0].suffix}"
+            shutil.copy2(videos[0], dest)
+            if product.local_video_path and product.local_video_path != _rel(dest):
+                moved += 1
+            product.local_video_path = _rel(dest)
+        # 规格图：按规格值写回 SKU
+        sku_by_value = {}
+        for sku in product.skus:
+            value = _spec_value_of_sku(sku)
+            if value:
+                sku_by_value.setdefault(value, []).append(sku)
+        for value, src in matched_spec.items():
+            for sku in sku_by_value.get(value, []):
+                directory = product_dir(product) / "sku"
+                directory.mkdir(parents=True, exist_ok=True)
+                dest = directory / f"{sku.internal_sku_code}{src.suffix or '.jpg'}"
+                if sku.local_sku_image_path:
+                    old_path = DATA_DIR / sku.local_sku_image_path
+                    if old_path.resolve() != dest.resolve():
+                        trashed = _trash_file(old_path, batch_id)
+                        if trashed:
+                            db.add(AssetBackup(
+                                batch_id=batch_id, product_id=product.id,
+                                draft_id=None, image_type="spec",
+                                original_local_path=sku.local_sku_image_path))
+                            moved += 1
+                shutil.copy2(src, dest)
+                sku.local_sku_image_path = _rel(dest)
+    else:
+        if draft is None:
+            raise ValueError("传回到平台方案时必须指定 draft_id")
+        # 方案图片组：只改本方案记录，基础素材与其他平台完全不动（V2.1 红线）
+        own_dir = platform_dir(product, draft)
+        own_dir.mkdir(parents=True, exist_ok=True)
+        for image_type, files in (("main", found["main"]), ("detail", found["detail"])):
+            files = [f for f in files if f.suffix.lower() in IMAGE_EXTS]
+            if not files:
+                continue
+            old = [r for r in draft.images if r.image_type == image_type]
+            for row in old:
+                if row.local_path:
+                    db.add(AssetBackup(
+                        batch_id=batch_id, product_id=product.id,
+                        draft_id=draft.id, image_type=image_type,
+                        original_local_path=row.local_path))
+                db.delete(row)
+            db.flush()
+            for seq, src in enumerate(files, start=1):
+                ext = src.suffix or ".jpg"
+                dest = own_dir / f"{image_type}-{seq:03d}{ext}"
+                shutil.copy2(src, dest)
+                db.add(DraftImage(draft_id=draft.id, image_type=image_type,
+                                  local_path=_rel(dest), sort_order=seq * 10))
+        videos = [f for f in found["video"] if f.suffix.lower() in VIDEO_EXTS]
+        if videos:
+            for row in [r for r in draft.images if r.image_type == "video"]:
+                db.delete(row)
+            db.flush()
+            dest = own_dir / f"video{videos[0].suffix}"
+            shutil.copy2(videos[0], dest)
+            db.add(DraftImage(draft_id=draft.id, image_type="video",
+                              local_path=_rel(dest), sort_order=10))
+        for value, src in matched_spec.items():
+            old = [r for r in draft.images
+                   if r.image_type == "spec" and (r.spec_value or "") == value]
+            for row in old:
+                if row.local_path:
+                    db.add(AssetBackup(
+                        batch_id=batch_id, product_id=product.id,
+                        draft_id=draft.id, image_type="spec",
+                        original_local_path=row.local_path))
+                db.delete(row)
+            db.flush()
+            dest = own_dir / f"spec-{sanitize_spec_value(value)}{src.suffix or '.jpg'}"
+            shutil.copy2(src, dest)
+            db.add(DraftImage(draft_id=draft.id, image_type="spec",
+                              spec_value=value, local_path=_rel(dest),
+                              sort_order=10))
+
+    db.commit()
+    return {
+        "batch_id": batch_id,
+        "target": target,
+        "imported": {"main": len(found["main"]), "detail": len(found["detail"]),
+                     "spec": len(matched_spec), "video": len(found["video"])},
+        "missing_spec_values": missing,
+        "trashed": moved,
+        "messages": ([f"规格图缺失 {len(missing)} 个规格："
+                      + "、".join(missing[:8]) + "（其他图已传回）"]
+                     if missing else []),
+    }
+
+
+def import_asset_batch(db: Session, root: str, target: str,
+                       draft: Optional[PlatformDraft] = None) -> dict:
+    """F5：选总目录、扫描子目录、按货号匹配商品，一次性全部归位。"""
+    root_dir = Path(root)
+    if not root_dir.is_dir():
+        raise ValueError(f"目录不存在：{root}")
+    results = []
+    matched_products = 0
+    for sub in sorted(root_dir.iterdir()):
+        if not sub.is_dir():
+            continue
+        code = sub.name.split("-", 1)[0].strip()
+        if not code:
+            continue
+        product = db.execute(select(Product).where(
+            Product.product_code == code)).scalars().first()
+        if product is None:
+            results.append({"folder": sub.name, "product_code": code,
+                            "matched": False, "message": "没有匹配的货号"})
+            continue
+        sub_draft = draft
+        if draft is not None and draft.product_id != product.id:
+            sub_draft = db.execute(select(PlatformDraft).where(
+                PlatformDraft.product_id == product.id,
+                PlatformDraft.platform == draft.platform)).scalars().first()
+        single_target = "draft" if sub_draft is not None else "base"
+        try:
+            res = import_asset_folder(db, product, str(sub), single_target, sub_draft)
+            matched_products += 1
+            results.append({"folder": sub.name, "product_code": code,
+                            "matched": True, "imported": res["imported"],
+                            "missing_spec_values": res["missing_spec_values"],
+                            "messages": res["messages"]})
+        except Exception as e:  # noqa: BLE001 — 单个商品失败不影响其他商品
+            logger.exception("批量传回失败：%s", sub)
+            results.append({"folder": sub.name, "product_code": code,
+                            "matched": True, "error": str(e)})
+    return {"matched_products": matched_products,
+            "total_folders": len(results), "results": results}
+
+
+def undo_import(db: Session, batch_id: str) -> dict:
+    """F5：撤销本次导入（保留最近一次）。按快照还原图片清单与规格图指向。"""
+    batch = db.execute(select(AssetImportBatch).where(
+        AssetImportBatch.batch_id == batch_id)).scalars().first()
+    if batch is None:
+        raise ValueError("找不到这次导入的记录")
+    if batch.undone_at is not None:
+        raise ValueError("这次导入已经撤销过了")
+    snapshot = json.loads(batch.snapshot_json or "{}")
+    product = db.get(Product, batch.product_id)
+    if product is None:
+        raise ValueError("商品已不存在")
+    draft = db.get(PlatformDraft, batch.draft_id) if batch.draft_id else None
+
+    if snapshot.get("kind") == "base":
+        for img in db.execute(select(ProductImage).where(
+                ProductImage.product_id == product.id)).scalars().all():
+            db.delete(img)
+        db.flush()
+        for row in snapshot.get("images") or []:
+            db.add(ProductImage(
+                product_id=product.id, image_type=row["image_type"],
+                source_url=row.get("source_url"), local_path=row.get("local_path"),
+                sort_order=row.get("sort_order", 0), file_hash=row.get("file_hash")))
+        sku_paths = snapshot.get("skus") or {}
+        for sku in product.skus:
+            if str(sku.id) in sku_paths:
+                sku.local_sku_image_path = sku_paths[str(sku.id)]
+        product.local_video_path = snapshot.get("video")
+    else:
+        if draft is None:
+            raise ValueError("方案已删除，无法撤销")
+        for row in db.execute(select(DraftImage).where(
+                DraftImage.draft_id == draft.id)).scalars().all():
+            db.delete(row)
+        db.flush()
+        for row in snapshot.get("images") or []:
+            db.add(DraftImage(
+                draft_id=draft.id, image_type=row["image_type"],
+                image_id=row.get("image_id"), local_path=row.get("local_path"),
+                spec_value=row.get("spec_value"), sort_order=row.get("sort_order", 0)))
+
+    # 被移入回收站的原文件尽量搬回原位
+    restored = 0
+    trash_dir = ASSET_TRASH_DIR / batch_id
+    if trash_dir.is_dir():
+        for f in trash_dir.iterdir():
+            if not f.is_file():
+                continue
+            for row in db.execute(select(AssetBackup).where(
+                    AssetBackup.batch_id == batch_id,
+                    AssetBackup.image_type != "spec")).scalars().all():
+                if row.original_local_path and \
+                        Path(row.original_local_path).name == f.name:
+                    dest = DATA_DIR / row.original_local_path
+                    if not dest.exists():
+                        dest.parent.mkdir(parents=True, exist_ok=True)
+                        shutil.move(str(f), str(dest))
+                        restored += 1
+                    break
+    batch.undone_at = datetime.now()
+    db.commit()
+    return {"ok": True, "batch_id": batch_id, "restored_files": restored}
+
+
+def latest_undoable_batch(db: Session) -> dict:
+    row = db.execute(select(AssetImportBatch).where(
+        AssetImportBatch.undone_at.is_(None)).order_by(
+        AssetImportBatch.id.desc())).scalars().first()
+    if row is None:
+        return {"batch_id": None}
+    product = db.get(Product, row.product_id)
+    return {"batch_id": row.batch_id,
+            "product_code": product.product_code if product else None,
+            "product_id": row.product_id,
+            "target": row.target,
+            "created_at": row.created_at.isoformat() if row.created_at else None}
+
+
+# ---------- F6 全部清空 + 批量上传 ----------
+
+def clear_assets(db: Session, product: Product, target: str,
+                 draft: Optional[PlatformDraft],
+                 image_types: list[str]) -> dict:
+    """全部清空（先自动备份 + 可撤销；原图移回收站，不物理删除）。"""
+    kinds = [k for k in (image_types or ["main", "detail", "spec", "video"])
+             if k in ("main", "detail", "spec", "video")]
+    if not kinds:
+        raise ValueError("请选择要清空的图片类型")
+    batch_id = f"{datetime.now():%Y%m%d%H%M%S}-{product.product_code}-clear"
+    snapshot = _snapshot_before_import(db, product, draft)
+    db.add(AssetImportBatch(batch_id=batch_id, product_id=product.id,
+                            draft_id=draft.id if draft else None,
+                            target=target, snapshot_json=snapshot))
+    trashed = 0
+    if target == "base":
+        for kind in kinds:
+            if kind in ("main", "detail"):
+                for img in db.execute(select(ProductImage).where(
+                        ProductImage.product_id == product.id,
+                        ProductImage.image_type == kind)).scalars().all():
+                    if img.local_path:
+                        trashed += 1 if _trash_file(DATA_DIR / img.local_path,
+                                                    batch_id) else 0
+                    db.delete(img)
+            elif kind == "spec":
+                for sku in product.skus:
+                    if sku.local_sku_image_path:
+                        trashed += 1 if _trash_file(
+                            DATA_DIR / sku.local_sku_image_path, batch_id) else 0
+                        sku.local_sku_image_path = None
+            elif kind == "video":
+                if product.local_video_path:
+                    trashed += 1 if _trash_file(
+                        DATA_DIR / product.local_video_path, batch_id) else 0
+                    product.local_video_path = None
+    else:
+        if draft is None:
+            raise ValueError("清空平台方案时必须指定 draft_id")
+        for kind in kinds:
+            for row in [r for r in draft.images if r.image_type == kind]:
+                db.delete(row)
+    db.commit()
+    return {"batch_id": batch_id, "cleared": kinds, "trashed": trashed}
+
+
+def save_uploaded_files(db: Session, product: Product, target: str,
+                        draft: Optional[PlatformDraft], image_type: str,
+                        files: list[tuple[str, bytes]],
+                        spec_value: str = "") -> int:
+    """F6：按类型批量上传（基础素材或某个平台方案）。"""
+    if image_type not in ("main", "detail", "spec", "video"):
+        raise ValueError("不支持的图片类型")
+    if not files:
+        raise ValueError("没有选择文件")
+    saved = 0
+    if target == "base":
+        if image_type == "video":
+            directory = product_dir(product) / "video"
+            directory.mkdir(parents=True, exist_ok=True)
+            name, content = files[0]
+            ext = Path(name).suffix or ".mp4"
+            dest = directory / f"video{ext}"
+            dest.write_bytes(content)
+            product.local_video_path = _rel(dest)
+            saved = 1
+        elif image_type == "spec":
+            if not spec_value:
+                raise ValueError("上传规格图时必须选择对应的规格值")
+            value = _spec_value_of_sku_target(product, spec_value)
+            directory = product_dir(product) / "sku"
+            directory.mkdir(parents=True, exist_ok=True)
+            targets = [s for s in product.skus if _spec_value_of_sku(s) == value]
+            if not targets:
+                raise ValueError(f"没有找到规格值为「{value}」的规格")
+            for name, content in files:
+                ext = Path(name).suffix or ".jpg"
+                for sku in targets:
+                    dest = directory / f"{sku.internal_sku_code}{ext}"
+                    dest.write_bytes(content)
+                    sku.local_sku_image_path = _rel(dest)
+                    saved += 1
+        else:
+            directory = product_dir(product) / image_type
+            directory.mkdir(parents=True, exist_ok=True)
+            existing = db.execute(select(ProductImage).where(
+                ProductImage.product_id == product.id,
+                ProductImage.image_type == image_type)).scalars().all()
+            seq = max([i.sort_order for i in existing] or [0])
+            for name, content in files:
+                seq += 1
+                ext = Path(name).suffix or ".jpg"
+                dest = directory / f"{seq:03d}{ext}"
+                dest.write_bytes(content)
+                db.add(ProductImage(product_id=product.id, image_type=image_type,
+                                    local_path=_rel(dest), sort_order=seq))
+                saved += 1
+    else:
+        if draft is None:
+            raise ValueError("上传到平台方案时必须指定 draft_id")
+        directory = platform_dir(product, draft)
+        directory.mkdir(parents=True, exist_ok=True)
+        seq = max([r.sort_order for r in draft.images
+                   if r.image_type == image_type] or [0])
+        for name, content in files:
+            seq += 10
+            ext = Path(name).suffix or (".mp4" if image_type == "video" else ".jpg")
+            dest = directory / f"{image_type}-{seq:03d}{ext}"
+            dest.write_bytes(content)
+            db.add(DraftImage(draft_id=draft.id, image_type=image_type,
+                              local_path=_rel(dest),
+                              spec_value=spec_value or None,
+                              sort_order=seq))
+            saved += 1
+    db.commit()
+    return saved
+
+
+def _spec_value_of_sku_target(product: Product, value: str) -> str:
+    """上传规格图时允许传「维度名：值」或直接传值。"""
+    if "：" in value:
+        return value.split("：", 1)[1]
+    if ":" in value:
+        return value.split(":", 1)[1]
+    return value
+
+
+# ---------- F14 导出上架素材包 ----------
+
+def build_listing_package(db: Session, draft: PlatformDraft
+                          ) -> tuple[io.BytesIO, str]:
+    """导出某平台方案的完整发布素材：文案 + 已上架规格的图 + 定价，SKU 重新连续编号。
+
+    只包含「已勾选」的规格，并按顺序重新编号（A0001-001、A0001-002…），
+    避免出现 001、003、007 这种断号；内部仍保留原 SKU 编码做追溯。
+    """
+    product = db.get(Product, draft.product_id)
+    if product is None:
+        raise ValueError("商品不存在")
+    base_images = {i.id: i for i in product.images}
+    rows = {r.product_sku_id: r for r in draft.skus}
+    listed = [s for s in sorted(product.skus, key=lambda x: x.id)
+              if rows.get(s.id) and rows[s.id].is_listed]
+
+    # 重新连续编号（F14）
+    code_map: list[dict] = []
+    for idx, sku in enumerate(listed, start=1):
+        row = rows[sku.id]
+        row.platform_sku_code = f"{product.product_code}-{idx:03d}"
+        code_map.append({"platform_code": row.platform_sku_code,
+                         "internal_code": sku.internal_sku_code,
+                         "spec": " / ".join(
+                             f"{i['name']}：{i['value']}"
+                             for i in localized_spec(sku, draft)) or "—",
+                         "price_cents": (row.price_cents
+                                         if row.price_cents is not None
+                                         else draft.default_price_cents),
+                         "stock": (row.stock if row.stock is not None
+                                   else draft.default_stock)})
+    db.commit()
+
+    from app.models import PlatformTemplate
+    tpl = db.execute(select(PlatformTemplate).where(
+        PlatformTemplate.code == draft.platform)).scalars().first()
+
+    buf = io.BytesIO()
+    root = f"{product.product_code}-{sanitize_dir_name(draft.title or product.product_code)}-{draft.platform}"
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+        lines = [f"货号：{product.product_code}",
+                 f"平台：{tpl.label if tpl else draft.platform}",
+                 f"方案状态：{draft.status}",
+                 f"币种：{draft.currency or 'CNY'}（金额为人民币分，展示按方案币种换算）",
+                 "", "标题：" + (draft.title or ""),
+                 "副标题/卖点：" + (draft.subtitle or ""),
+                 "", "详情描述：", draft.description or "",
+                 "", "上架规格（已重新连续编号）："]
+        for row in code_map:
+            price = row["price_cents"]
+            price_txt = f"¥{price / 100:.2f}" if price is not None else "未定价"
+            lines.append(f"  {row['platform_code']}  {row['spec']}  "
+                         f"{price_txt}  库存 {row['stock'] if row['stock'] is not None else '—'}"
+                         f"   （原编码 {row['internal_code']}）")
+        lines.append("")
+        lines.append("规格文案映射：" if draft.spec_text_json else "规格文案映射：（未设置）")
+        try:
+            for k, v in (json.loads(draft.spec_text_json or "{}") or {}).items():
+                lines.append(f"  {k} → {v}")
+        except (ValueError, TypeError):
+            pass
+        zf.writestr(f"{root}/上架信息.txt", "\n".join(lines) + "\n")
+
+        # 已上架规格的规格图（沿用方案自己的选图规则：专属图优先）
+        for idx, sku in enumerate(listed, start=1):
+            row = rows[sku.id]
+            local = draft_image_for_sku(draft, sku, base_images)
+            if not local:
+                continue
+            path = DATA_DIR / local
+            if path.is_file():
+                zf.write(path, arcname=(f"{root}/规格图/"
+                                        f"{row.platform_sku_code}-"
+                                        f"{sanitize_spec_value(_spec_value_of_sku(sku))}"
+                                        f"{path.suffix or '.jpg'}"))
+        # 方案图片组里的主图与详情图（按方案自己的顺序）
+        counters = {"main": 0, "detail": 0}
+        for img in sorted(draft.images, key=lambda x: (x.sort_order, x.id)):
+            if img.image_type not in ("main", "detail"):
+                continue
+            local = img.local_path or (
+                base_images[img.image_id].local_path
+                if img.image_id in base_images else None)
+            if not local:
+                continue
+            path = DATA_DIR / local
+            if not path.is_file():
+                continue
+            counters[img.image_type] += 1
+            folder = "主图" if img.image_type == "main" else "详情图"
+            zf.write(path, arcname=(f"{root}/{folder}/"
+                                    f"{img.image_type}-{counters[img.image_type]:02d}"
+                                    f"{path.suffix or '.jpg'}"))
+        video_local = next((i.local_path for i in draft.images
+                            if i.image_type == "video" and i.local_path), None)
+        if video_local and (DATA_DIR / video_local).is_file():
+            path = DATA_DIR / video_local
+            zf.write(path, arcname=f"{root}/视频/video-01{path.suffix or '.mp4'}")
+    buf.seek(0)
+    return buf, f"{root}-上架包.zip"
