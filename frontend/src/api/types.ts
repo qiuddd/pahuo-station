@@ -582,6 +582,14 @@ export interface DuplicateGroup {
   }[]
 }
 
+/** 顶部「当前方案」切换条的数据源：本库**实际建过**方案的平台
+ *  （v0.2.3 用户口径：方案全部由用户自己新建，一个没建时切换条不出现） */
+export interface PlanPlatformSummary {
+  platform: string
+  label: string
+  count: number
+}
+
 /** 商品库概览条（F19） */
 export interface OverviewCounts {
   total: number
@@ -592,6 +600,7 @@ export interface OverviewCounts {
   platform: string
   stale_days: number
   ready_threshold: number
+  plan_platforms: PlanPlatformSummary[]
 }
 
 /** 素材包传回预览（F5） */

@@ -323,17 +323,17 @@ export function useDraftSkuMutations(productId: number | null, draftId: number |
     statusBySpec, uploadRowImage, replaceImage, removeImage, replaceVideo, syncFromBase }
 }
 
-/** 商品库外围：选中 N 个商品批量新建某个平台的方案。 */
+/** 商品库外围：选中 N 个商品批量新建方案（预设平台，或 name 传自定义名称）。 */
 export function useBatchCreatePlans() {
   const inv = usePlanInvalidator()
   return useMutation({
-    mutationFn: ({ productIds, platform, skipExisting = true }:
-      { productIds: number[]; platform: string; skipExisting?: boolean }) =>
+    mutationFn: ({ productIds, platform, name, skipExisting = true }:
+      { productIds: number[]; platform: string; name?: string; skipExisting?: boolean }) =>
       api.post<{ created_count: number; skipped_count: number
         created: { product_code: string }[]
         skipped: { product_code: string; reason: string }[] }>(
         '/api/products/plans/batch',
-        { product_ids: productIds, platform, skip_existing: skipExisting }),
+        { product_ids: productIds, platform, name, skip_existing: skipExisting }),
     onSuccess: () => {
       inv.plans(0)
       inv.sources()

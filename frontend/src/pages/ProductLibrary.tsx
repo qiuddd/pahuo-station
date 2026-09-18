@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  App, Button, Checkbox, Dropdown, Modal, Popconfirm, Select, Tooltip,
+  App, Button, Checkbox, Input, Modal, Popconfirm, Select, Tooltip,
 } from 'antd'
 import {
   CaretRightOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined,
@@ -20,13 +20,6 @@ import { StockTag } from '../components/StatusTag'
 import { fmtMargin, marginColor, marginTone, readyTone } from '../utils/format'
 import { useCurrency } from '../utils/currency'
 import ProductDetailDrawer from './ProductDetailDrawer'
-
-/** 平台短名（表头/概览条里的紧凑标签用） */
-const PLATFORM_SHORT: Record<string, string> = {
-  xiaohongshu: '小红书',
-  xianyu: '闲鱼',
-  ebay: 'eBay',
-}
 
 /** 行：父行（商品汇总，默认每个货号就一行）+ 子行（展开后每个 SKU 一行） */
 interface Row {
@@ -125,6 +118,20 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       platform: activePlatform === 'base' ? undefined : activePlatform,
     }))
   }, [activePlatform])
+  /** 本库**实际建过**方案的平台（v0.2.3 用户口径：方案全部由用户自己新建，
+   *  一个都没建时顶部不显示「当前方案」切换条，进来只看到 1688 原方案） */
+  const planPlatforms = useMemo(() => overview?.plan_platforms ?? [], [overview])
+  useEffect(() => {
+    // 选中的方案被删掉后自动回到底座，避免整表停在「未建该方案」的空视图
+    if (activePlatform !== 'base'
+        && !planPlatforms.some((p) => p.platform === activePlatform)) {
+      setActivePlatform('base')
+    }
+  }, [planPlatforms, activePlatform])
+  /** 新建方案弹窗：选预设平台，或自己起一个方案名 */
+  const [createOpen, setCreateOpen] = useState(false)
+  const [presetCode, setPresetCode] = useState<string | null>(null)
+  const [customName, setCustomName] = useState('')
   const [searchText, setSearchText] = useState('')
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
   const [drawerId, setDrawerId] = useState<number | null>(null)
@@ -904,24 +911,26 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   }
   useEffect(syncScrollShadow, [rows.length, costDetailOpen, columns.length])
 
-  /** 给选中的商品批量新建某个平台的方案（方案就是底座的整套副本） */
-  const createPlansForSelected = (platform: string) => {
-    const label = (templates ?? []).find((t) => t.code === platform)?.label ?? platform
-    const n = selectedProductIds.length
-    if (!n) { message.warning('先勾选商品（勾一个商品 = 它整行连规格一起选中）'); return }
-    modal.confirm({
-      title: `给选中的 ${n} 个商品建「${label}」方案？`,
-      content: '每个方案会把该商品的基础素材整套复制一份（标题/描述/全部规格行/图片组），'
-        + '之后在那个方案里想怎么改都行（改价、换图、改规格、删行），都不影响基础素材。'
-        + '已经有该平台方案的会被跳过。',
-      okText: '开始建', cancelText: '取消',
-      onOk: () => batchCreatePlans.mutateAsync({
-        productIds: selectedProductIds, platform, skipExisting: true,
-      }).then((r) => {
-        message.success(`已建 ${r.created_count} 个方案${r.skipped_count ? `，跳过 ${r.skipped_count} 个（已有该平台方案）` : ''}`)
-        setSelectedRowKeys([])
-      }).catch((e: Error) => message.error(e.message)),
-    })
+  /** 给选中的商品批量新建方案（方案就是底座的整套副本）。
+   *  预设平台直接建；自定义名称走 platform='custom'，后端编码为 custom-<名称>。 */
+  const submitCreatePlans = () => {
+    const name = customName.trim()
+    const platform = name ? 'custom' : presetCode
+    if (!platform) return
+    const label = name
+      ?? ((templates ?? []).find((t) => t.code === platform)?.label ?? platform)
+    batchCreatePlans.mutateAsync({
+      productIds: selectedProductIds, platform,
+      name: name || undefined, skipExisting: true,
+    }).then((r) => {
+      message.success(
+        `已建 ${r.created_count} 个「${label}」方案`
+        + (r.skipped_count ? `，跳过 ${r.skipped_count} 个（已有同名方案）` : ''))
+      setCreateOpen(false)
+      setPresetCode(null)
+      setCustomName('')
+      setSelectedRowKeys([])
+    }).catch((e: Error) => message.error(e.message))
   }
 
   /** 一键重新获取：批量重采选中的商品（走 10 秒限速队列，刷新前提示耗时与额度） */
@@ -964,6 +973,12 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
     return out
   }, [pageCount, pageNum])
 
+  /** 未就绪徽标的口径提示：底座模式按设置的默认平台算，方案模式按当前方案算 */
+  const defaultPlatformLabel = (templates ?? []).find(
+    (t) => t.code === settings?.default_platform)?.label
+  const notReadyTitle = activePlatform === 'base'
+    ? `还没有「${defaultPlatformLabel ?? '默认平台'}」方案、或就绪度不足 ${overview?.ready_threshold ?? 80} 分`
+    : `没有「${planPlatforms.find((p) => p.platform === activePlatform)?.label ?? activePlatform}」方案、或该方案就绪度不足 ${overview?.ready_threshold ?? 80} 分`
   return (
     <div className="scroller tight">
       {/* ── 顶部概览条（V2.1 F19）：点数字直接落到对应筛选结果，不另做首页 ── */}
@@ -975,7 +990,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           <button
             type="button"
             className={`ov${filters.not_ready ? ' on' : ''}${overview.not_ready ? ' warn' : ''}`}
-            title={`没有「${PLATFORM_SHORT[activePlatform] ?? activePlatform}」方案、或该平台方案不足 ${overview.ready_threshold} 分`}
+            title={notReadyTitle}
             onClick={() => setFilter({ not_ready: !filters.not_ready })}
           >
             未就绪 <b>{overview.not_ready}</b>
@@ -1004,30 +1019,34 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           >
             缺图 <b>{overview.missing_images}</b>
           </button>
-          <div className="sp">
-            <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>当前方案</span>
-            <div className="seg">
-              <button
-                type="button"
-                className={activePlatform === 'base' ? 'on' : ''}
-                title="采集回来的原始数据（其他方案都是从它整套复制出来的）"
-                onClick={() => setActivePlatform('base')}
-              >
-                {library === 'domestic' ? '1688 方案' : '底座素材'}
-              </button>
-              {(templates ?? []).filter((t) => t.enabled).map((t) => (
+          {/* v0.2.3 用户口径：方案全部由用户自己新建 —— 一个都没建时不显示切换条，
+              只看 1688 原方案；建过几个方案就显示几个（含自己起名的） */}
+          {planPlatforms.length > 0 && (
+            <div className="sp">
+              <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>当前方案</span>
+              <div className="seg">
                 <button
-                  key={t.code}
                   type="button"
-                  className={activePlatform === t.code ? 'on' : ''}
-                  title={`整个商品库切到「${t.label}」方案：每行显示该商品这个平台自己的标题/价格/成本/利润`}
-                  onClick={() => setActivePlatform(t.code)}
+                  className={activePlatform === 'base' ? 'on' : ''}
+                  title="采集回来的原始数据（其他方案都是从它整套复制出来的）"
+                  onClick={() => setActivePlatform('base')}
                 >
-                  {t.label}方案
+                  {library === 'domestic' ? '1688 方案' : '底座素材'}
                 </button>
-              ))}
+                {planPlatforms.map((p) => (
+                  <button
+                    key={p.platform}
+                    type="button"
+                    className={activePlatform === p.platform ? 'on' : ''}
+                    title={`整个商品库切到「${p.label}」方案：每行显示该商品这个方案自己的标题/价格/成本/利润`}
+                    onClick={() => setActivePlatform(p.platform)}
+                  >
+                    {p.label}方案
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
@@ -1115,19 +1134,21 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         </div>
         <div className="grow" />
 
-        {/* V2.1：方案在外围建（选中 N 个商品一次建好），详情页里不再新建 */}
-        <Dropdown
-          trigger={['click']}
-          menu={{
-            items: (templates ?? []).filter((t) => t.enabled)
-              .map((t) => ({ key: t.code, label: `给选中的商品建「${t.label}」方案` })),
-            onClick: ({ key }) => createPlansForSelected(key),
+        {/* 方案在外围建（选中 N 个商品一次建好），详情页里不再新建。
+            v0.2.3：点了弹窗选平台 / 自己起名，而不是直接套预设列表 */}
+        <button
+          type="button"
+          className="btn sm tinted"
+          disabled={selectedProductIds.length === 0}
+          title="给选中的商品新建平台方案（弹窗里选平台，或自己起一个方案名）"
+          onClick={() => {
+            setPresetCode(null)
+            setCustomName('')
+            setCreateOpen(true)
           }}
         >
-          <button type="button" className="btn sm tinted" disabled={selectedProductIds.length === 0}>
-            <PlusOutlined style={{ fontSize: 11 }} /> 新建方案（{selectedProductIds.length}）
-          </button>
-        </Dropdown>
+          <PlusOutlined style={{ fontSize: 11 }} /> 新建方案（{selectedProductIds.length}）
+        </button>
 
         <button
           type="button"
@@ -1312,6 +1333,47 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
 
       {/* 商品详情侧栏 */}
       <ProductDetailDrawer productId={drawerId} platform={activePlatform} onClose={() => setDrawerId(null)} />
+
+      {/* 新建方案弹窗（v0.2.3）：选预设平台，或自己给方案起名；建好后顶部才出现切换条 */}
+      <Modal
+        title={`新建方案（已选 ${selectedProductIds.length} 个商品）`}
+        open={createOpen}
+        onCancel={() => setCreateOpen(false)}
+        width={520}
+        okText="开始建"
+        cancelText="取消"
+        okButtonProps={{
+          disabled: !presetCode && !customName.trim(),
+          loading: batchCreatePlans.isPending,
+        }}
+        onOk={submitCreatePlans}
+      >
+        <div style={{ fontSize: 12.5, color: 'var(--label-2)', lineHeight: 1.8, margin: '4px 0 14px' }}>
+          把选中商品的基础素材<strong>整套复制一份</strong>成为独立方案（标题 / 描述 / 全部规格行 / 图片组），
+          之后在那个方案里改价、换图、改规格都不影响基础素材；已有同名方案的会自动跳过。
+        </div>
+        <div style={{ fontSize: 12.5, marginBottom: 8 }}>选择平台方案：</div>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 14 }}>
+          {(templates ?? []).filter((t) => t.enabled && t.code !== 'custom').map((t) => (
+            <button
+              key={t.code}
+              type="button"
+              className={`chip${presetCode === t.code ? ' on' : ''}`}
+              style={{ fontSize: 13, padding: '7px 18px' }}
+              onClick={() => { setPresetCode(t.code); setCustomName('') }}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+        <div style={{ fontSize: 12.5, marginBottom: 8 }}>或自定义方案名称：</div>
+        <Input
+          placeholder="例如：淘宝、拼多多"
+          value={customName}
+          maxLength={20}
+          onChange={(e) => { setCustomName(e.target.value); setPresetCode(null) }}
+        />
+      </Modal>
 
       {/* 自动定价弹窗 */}
       <Modal

@@ -115,6 +115,37 @@ def localized_spec(sku, draft: PlatformDraft) -> list[dict]:
 
 BASE_PLATFORM = "base"   # 虚拟平台：基础素材（不落库，只作为前端视图标识）
 
+# 自定义方案的平台编码前缀（用户口径 2026-09-18：方案全部由用户自己新建，
+# 除了预设平台还可以自己起名）。落库 platform = "custom-<名称>"：
+# 名称进编码后 (product_id, platform) 唯一约束天然按名称去重，列表筛选也按它精确匹配，
+# 方案专属文件落在 platform/custom-<名称>/ 目录下。
+CUSTOM_PREFIX = "custom-"
+
+
+def is_custom_platform(platform: str) -> bool:
+    return bool(platform) and platform.startswith(CUSTOM_PREFIX)
+
+
+def custom_name(platform: str) -> str:
+    return platform[len(CUSTOM_PREFIX):] if is_custom_platform(platform) else ""
+
+
+def draft_label(draft: PlatformDraft, tpl: Optional[PlatformTemplate]) -> str:
+    """方案显示名：自定义方案用起名时的名称，预设平台用平台定义的名称。"""
+    if is_custom_platform(draft.platform):
+        return custom_name(draft.platform) or "自定义"
+    return tpl.label if tpl else draft.platform
+
+
+def template_for_draft(db: Session,
+                       draft: PlatformDraft) -> Optional[PlatformTemplate]:
+    """方案生效的平台定义（自定义方案沿用「自定义」这份兜底规则）。"""
+    templates = template_map(db)
+    tpl = templates.get(draft.platform)
+    if tpl is None and is_custom_platform(draft.platform):
+        tpl = templates.get("custom")
+    return tpl
+
 
 def _next_sort(db: Session, draft_id: int, image_type: str) -> int:
     rows = db.execute(select(DraftImage.sort_order).where(
@@ -125,13 +156,22 @@ def _next_sort(db: Session, draft_id: int, image_type: str) -> int:
 
 # ---------- 方案 CRUD ----------
 
-def create_draft(db: Session, product: Product, platform: str) -> PlatformDraft:
+def create_draft(db: Session, product: Product, platform: str,
+                 name: Optional[str] = None) -> PlatformDraft:
     """新建平台方案：把基础素材**整套深拷贝**一份（文案 + 全部规格行 + 图片组）。
 
     深拷贝意味着方案里的行是独立的：改价、换图、改规格文案、删行都只影响本方案。
+    name 用于自定义方案（platform="custom" 时必填）：落库编码为 custom-<名称>，
+    编码即显示名，也天然参与 (product_id, platform) 唯一约束与列表筛选。
     """
     templates = template_map(db)
-    if platform not in templates:
+    name = (name or "").strip()
+    if platform == "custom":
+        from app.services.image_asset_service import sanitize_dir_name
+        if not name:
+            raise ValueError("请先填写自定义方案的名称")
+        platform = CUSTOM_PREFIX + sanitize_dir_name(name)
+    if platform not in templates and not is_custom_platform(platform):
         raise ValueError(f"不支持的平台：{platform}")
     if platform == BASE_PLATFORM:
         raise ValueError("基础素材不是平台方案")
@@ -139,15 +179,15 @@ def create_draft(db: Session, product: Product, platform: str) -> PlatformDraft:
         PlatformDraft.product_id == product.id,
         PlatformDraft.platform == platform)).scalars().first()
     if exists:
-        raise ValueError(f"该商品已有「{templates[platform].label}」方案")
+        raise ValueError(f"该商品已有「{draft_label(exists, templates.get(exists.platform))}」方案")
 
-    tpl = templates[platform]
+    tpl = templates.get(platform) or templates.get("custom")
     draft = PlatformDraft(
         product_id=product.id, platform=platform,
         title=product.work_title or product.source_title,
         subtitle=None,
         description=product.work_description or product.source_description,
-        currency=tpl.currency, status="draft")
+        currency=tpl.currency if tpl else "CNY", status="draft")
     db.add(draft)
     db.flush()
 
@@ -606,7 +646,7 @@ def copy_draft_images_from_base(db: Session, product: Product,
 
 def _draft_cost_context(db: Session, product: Product, draft: PlatformDraft,
                         sku=None) -> CostContext:
-    tpl = template_map(db).get(draft.platform)
+    tpl = template_for_draft(db, draft)
     raw_weight = (getattr(sku, "source_weight", None) if sku else None) \
         or product.source_weight
     return CostContext(weight_kg=parse_weight_kg(raw_weight),
@@ -630,7 +670,7 @@ def score_draft(db: Session, product: Product, draft: PlatformDraft) -> dict:
 def compute_ready_score(db: Session, product: Product, draft: PlatformDraft,
                         suggest_cache: Optional[dict] = None) -> dict:
     """纯计算（不落库）。列表、概览条、筛选必须共用这一份，否则数字会对不上。"""
-    tpl = template_map(db).get(draft.platform)
+    tpl = template_for_draft(db, draft)
     base_images = {i.id: i for i in product.images}
     rows = list(draft.skus)
     rules, esettings = resolve_rules(db, product.id)
@@ -728,7 +768,7 @@ def compute_ready_score(db: Session, product: Product, draft: PlatformDraft,
     return {"score": total, "items": items,
             "listed_count": len(listed), "total_count": len(rows),
             "draft_id": draft.id, "platform": draft.platform,
-            "platform_label": tpl.label if tpl else draft.platform}
+            "platform_label": draft_label(draft, tpl)}
 
 
 def ready_summary(db: Session, products: list[Product],
@@ -876,7 +916,7 @@ def serialize_product_plan(db: Session, product: Product, draft: PlatformDraft,
     cost_vals = [(t if t is not None else q) for t, q in zip(total_costs, quick_costs)]
     stocks = [s["source_stock"] for s in skus]
     listed = sum(1 for s in skus if s["manual_sale_status"] == "listed")
-    tpl = template_map(db).get(draft.platform)
+    tpl = template_for_draft(db, draft)
 
     return {
         "id": product.id,
@@ -935,7 +975,7 @@ def serialize_product_plan(db: Session, product: Product, draft: PlatformDraft,
         # 方案元信息（前端在行里标「本平台 x/y 上架」）
         "plan": {
             "exists": True, "id": draft.id, "platform": draft.platform,
-            "label": tpl.label if tpl else draft.platform,
+            "label": draft_label(draft, tpl),
             "status": draft.status, "currency": draft.currency,
             "listed_count": listed, "total_count": len(skus),
             "ready_score": draft.ready_score,
@@ -956,12 +996,12 @@ def serialize_draft(db: Session, product: Product, draft: PlatformDraft) -> dict
                                 threshold, suggest_cache, base_images,
                                 base_sku_by_source)
             for r in rows]
-    tpl = template_map(db).get(draft.platform)
+    tpl = template_for_draft(db, draft)
     listed_count = sum(1 for r in rows if _is_listed(r))
     return {
         "id": draft.id, "product_id": draft.product_id,
         "platform": draft.platform,
-        "platform_label": tpl.label if tpl else draft.platform,
+        "platform_label": draft_label(draft, tpl),
         "title": draft.title, "subtitle": draft.subtitle,
         "description": draft.description,
         "spec_text": spec_text_map(draft),

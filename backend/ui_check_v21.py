@@ -18,6 +18,7 @@
 import asyncio
 import json
 import sys
+import time
 import urllib.request
 
 from playwright.async_api import async_playwright
@@ -102,6 +103,8 @@ async def main() -> int:
         print("=== 1. 商品库：概览条 + 顶部方案切换器 ===")
         await page.goto(f"{BASE}/#/library", wait_until="networkidle")
         await page.wait_for_timeout(3000)
+        # 期望值按「本库实际建过几个方案」推导：一个没建时不该出现切换条（v0.2.3 口径）
+        exp_plans = api("/api/products/overview?library=domestic")["plan_platforms"]
         ov = await js(page, """() => {
             const bar = document.querySelector('.overview-bar')
             if (!bar) return null
@@ -119,9 +122,14 @@ async def main() -> int:
             check("概览条四项齐全",
                   all(any(k in t for t in ov["items"])
                       for k in ("未就绪", "数据陈旧", "亏损", "缺图")), str(ov["items"]))
-            check("顶部有方案切换器（底座 + 三个平台）", len(ov["segBtns"]) >= 4, str(ov["segBtns"]))
-            check("默认停在底座方案",
-                  ("底座" in ov["segOn"]) or ("1688" in ov["segOn"]), str(ov["segOn"]))
+            if not exp_plans:
+                check("没建过方案时顶部不显示切换条（v0.2.3）",
+                      len(ov["segBtns"]) == 0, str(ov["segBtns"]))
+            else:
+                check("顶部切换条 = 底座 + 已建方案（不多不少）",
+                      len(ov["segBtns"]) == len(exp_plans) + 1, str(ov["segBtns"]))
+                check("默认停在底座方案",
+                      ("底座" in ov["segOn"]) or ("1688" in ov["segOn"]), str(ov["segOn"]))
         heads = await js(page, """() => [...document.querySelectorAll('.tbl thead th')]
                                        .map(t => t.textContent.trim())""")
         check("已去掉「就绪度」列", not any("就绪度" in h for h in heads), str(heads))
@@ -146,9 +154,9 @@ async def main() -> int:
         }""")
         await page.wait_for_timeout(1200)
 
-        # ─── 2. 商品库外围建方案 ───
+        # ─── 2. 商品库外围建方案（弹窗：选平台或自定义名称） ───
         print()
-        print("=== 2. 商品库外围：选商品 → 新建方案 ===")
+        print("=== 2. 商品库外围：选商品 → 新建方案（弹窗选平台 / 自定义名称） ===")
         bar_btns = await js(page, """() => [...document.querySelectorAll('.toolbar button')]
                                            .map(b => b.textContent.trim()).filter(Boolean)""")
         print("      工具栏按钮:", [b for b in bar_btns if '方案' in b or '获取' in b or '导出' in b])
@@ -174,28 +182,90 @@ async def main() -> int:
         }""")
         print("      已勾选商品数:", n_selected)
         check("勾选后「新建方案」显示数量", n_selected >= 1, str(n_selected))
+
+        def plan_platforms_of_test():
+            return [d["platform"] for d in api(f"/api/products/{test_pid}/plans")["drafts"]]
+
+        def poll_plan(cond, seconds=20):
+            waited = 0
+            while waited < seconds * 1000:
+                if cond(plan_platforms_of_test()):
+                    return True
+                time.sleep(0.3)
+                waited += 300
+            return False
+
+        # 2a. 自定义名称方案：填名称 → 开始建
         await click_text(page, "新建方案", ".toolbar", "button")
         await page.wait_for_timeout(1200)
-        menu = await js(page, """() => [...document.querySelectorAll('.ant-dropdown-menu-item')]
-                                       .map(x => x.textContent.trim())""")
-        print("      可选平台:", menu)
-        check("下拉列出全部平台", len(menu) >= 3, str(menu))
-        clicked = await js(page, """() => {
-            const item = [...document.querySelectorAll('.ant-dropdown-menu-item')]
-                .find(x => x.textContent.includes('小红书'))
-            if (!item) return false
-            item.click(); return true
+        modal_ui = await js(page, """() => {
+            const m = document.querySelector('.ant-modal')
+            if (!m) return null
+            const chips = [...m.querySelectorAll('button')].map(b => b.textContent.trim())
+            return {
+                chips,
+                hasInput: !!m.querySelector('input'),
+                hasOk: chips.some(t => t.includes('开始建')),
+            }
         }""")
-        check("能点选平台建方案", clicked)
+        print("      弹窗内容:", modal_ui)
+        check("弹窗里有三个预设平台（小红书/闲鱼/eBay）",
+              bool(modal_ui) and all(k in (modal_ui["chips"] or []) for k in ("小红书", "闲鱼", "eBay")),
+              str(modal_ui))
+        check("弹窗里有自定义名称输入框", bool(modal_ui and modal_ui["hasInput"]), str(modal_ui))
+        filled = await js(page, """() => {
+            const inp = document.querySelector('.ant-modal input')
+            if (!inp) return false
+            const setter = Object.getOwnPropertyDescriptor(
+                window.HTMLInputElement.prototype, 'value').set
+            setter.call(inp, '测试自定义')
+            inp.dispatchEvent(new Event('input', { bubbles: true }))
+            return true
+        }""")
+        await page.wait_for_timeout(600)
+        ok_clicked = await js(page, """() => {
+            const b = [...document.querySelectorAll('.ant-modal button')]
+                .find(x => x.textContent.includes('开始建'))
+            if (!b || b.disabled) return false
+            b.click(); return true
+        }""")
+        check("填了自定义名称后能提交", bool(filled and ok_clicked), f"filled={filled} ok={ok_clicked}")
+        check("自定义方案已创建（custom-<名称>）",
+              poll_plan(lambda ps: 'custom-测试自定义' in ps), str(plan_platforms_of_test()))
+        seg_custom = await wait_for(page, """() => {
+            const seg = document.querySelector('.overview-bar .seg')
+            return !!seg && [...seg.querySelectorAll('button')]
+                .some(b => b.textContent.includes('测试自定义'))
+        }""", timeout=20000)
+        check("建完第一个方案后顶部才出现「当前方案」切换条", seg_custom)
+
+        # 2b. 预设平台方案：重新勾选 → 弹窗里点「小红书」→ 开始建
+        await js(page, """() => {
+            const box = document.querySelector('.tbl tbody tr td .ant-checkbox-input')
+            if (box) box.click()
+        }""")
+        await page.wait_for_timeout(900)
+        await click_text(page, "新建方案", ".toolbar", "button")
         await page.wait_for_timeout(1200)
-        ok_create = await js(page, """() => {
-            const btns = [...document.querySelectorAll('.ant-modal-confirm-btns button')]
-            const b = btns.find(x => x.textContent.includes('开始建'))
+        clicked_xhs = await js(page, """() => {
+            const b = [...document.querySelectorAll('.ant-modal button')]
+                .find(x => x.textContent.trim() === '小红书')
             if (!b) return false
             b.click(); return true
         }""")
-        check("弹出确认框并能提交", ok_create)
-        await page.wait_for_timeout(4500)
+        await page.wait_for_timeout(600)
+        ok_clicked2 = await js(page, """() => {
+            const b = [...document.querySelectorAll('.ant-modal button')]
+                .find(x => x.textContent.includes('开始建'))
+            if (!b || b.disabled) return false
+            b.click(); return true
+        }""")
+        check("弹窗里能选预设平台提交", bool(clicked_xhs and ok_clicked2),
+              f"xhs={clicked_xhs} ok={ok_clicked2}")
+        check("小红书方案已创建",
+              poll_plan(lambda ps: 'xiaohongshu' in ps and 'custom-测试自定义' in ps),
+              str(plan_platforms_of_test()))
+        await page.wait_for_timeout(3000)
 
         # ─── 3. 顶部切方案 → 整表切过去 ───
         print()

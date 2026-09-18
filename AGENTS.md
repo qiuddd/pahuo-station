@@ -34,6 +34,10 @@ cd frontend ; npm run dev               # 前端热更新调试（5173，代理�
 10. **方案在商品库顶部切换**（v0.2.2 用户口径）：顶部选中哪个方案，整表就按那个方案出数据
     （商品库列表接口的 platform 参数 → draft_service.serialize_product_plan）；
     详情抽屉**只跟随、不自己切**，抽屉里也没有新建方案的入口
+10b. **方案全部由用户自己新建**（v0.2.3 用户口径）：默认进来只有 1688 原方案，
+    **绝不预置/批量代建平台方案**；顶部切换条只在建过方案后出现（数据源 `overview.plan_platforms`）；
+    新建方案弹窗选小红书/闲鱼/eBay 或自定义名称（落库 `custom-<名称>`，
+    净化用 `sanitize_dir_name`，显示名用 `draft_label`、规则兜底 `template_for_draft`）
 11. **抽屉里所有写操作必须走模式路由包装**（`saveSkuRow` / `saveBulkStatus` / `removeSkuRows` /
     `uploadSkuImage` / `saveInfoField`）；直接调 `patchSku.mutate` 会写到基础素材去
 12. **素材包文件名净化规则，导出与传回必须同一套**（`sanitize_spec_value()`），否则归位全对不上

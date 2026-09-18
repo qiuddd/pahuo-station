@@ -112,9 +112,11 @@ def _listed(row) -> bool:
 
 def test_platform_templates_seeded(db):
     codes = [t.code for t in ds.list_templates(db)]
-    assert codes == ["xiaohongshu", "xianyu", "ebay"]
+    assert codes == ["xiaohongshu", "xianyu", "ebay", "custom"]
     ebay = ds.template_map(db)["ebay"]
     assert ebay.require_latin_spec is True and ebay.market == "AU"
+    # 自定义只是规则的兜底定义，不作为预设平台出现
+    assert ds.template_map(db)["custom"].enabled is False
 
 
 # ---------- 新建方案 = 整套深拷贝 ----------
@@ -493,10 +495,52 @@ def test_serialize_marks_edited_fields(db, product):
 def test_product_plans_payload(db, product):
     ds.create_draft(db, product, "ebay")
     plans = ds.product_plans(db, product)
-    assert [t["code"] for t in plans["templates"]] == ["xiaohongshu", "xianyu", "ebay"]
+    assert [t["code"] for t in plans["templates"]] == [
+        "xiaohongshu", "xianyu", "ebay", "custom"]
     assert len(plans["drafts"]) == 1
     assert plans["base_sku_count"] == 2
     assert plans["spec_dims"][0]["name"] == "颜色"
+
+
+# ---------- 自定义名称方案（v0.2.3 用户口径：方案全部由用户自己新建） ----------
+
+def test_custom_draft_requires_name(db, product):
+    with pytest.raises(ValueError, match="名称"):
+        ds.create_draft(db, product, "custom", "")
+
+
+def test_custom_draft_encoded_by_name(db, product):
+    """自定义方案按名称编码（custom-<名称>）：同名去重、不同名可共存、显示名即名称。"""
+    draft = ds.create_draft(db, product, "custom", "淘宝")
+    assert draft.platform == "custom-淘宝"
+    assert ds.serialize_draft(db, product, draft)["platform_label"] == "淘宝"
+    with pytest.raises(ValueError, match="已有"):
+        ds.create_draft(db, product, "custom", "淘宝")
+    other = ds.create_draft(db, product, "custom", "拼多多")
+    assert other.platform == "custom-拼多多"
+    # 名称里的 Windows 非法字符要被净化（platform 值会落进目录名）
+    bad = ds.create_draft(db, product, "custom", "a/b:c")
+    assert "/" not in bad.platform and ":" not in bad.platform
+
+
+def test_custom_draft_uses_custom_template_rules(db, product):
+    """自定义方案的规则沿用「自定义」平台定义（标题上限 60，而不是退化成 0）。"""
+    draft = ds.create_draft(db, product, "custom", "测试渠道")
+    result = ds.score_draft(db, product, draft)
+    item = next(i for i in result["items"] if i["key"] == "title")
+    assert item["passed"] is True
+    assert result["platform_label"] == "测试渠道"
+
+
+def test_overview_lists_only_existing_plan_platforms(db, product):
+    """概览条只返回**实际建过**方案的平台（一个没建 → 空列表 → 前端不显示切换按钮）。"""
+    from app.services.audit_service import overview_counts
+    assert overview_counts(db, library="domestic")["plan_platforms"] == []
+    ds.create_draft(db, product, "ebay")
+    ds.create_draft(db, product, "custom", "淘宝")
+    plans = overview_counts(db, library="domestic")["plan_platforms"]
+    assert [(p["platform"], p["label"]) for p in plans] == [
+        ("ebay", "eBay"), ("custom-淘宝", "淘宝")]
 
 
 # ---------- F4 导出素材包 ----------

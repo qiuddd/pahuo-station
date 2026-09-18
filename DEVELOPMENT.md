@@ -1,7 +1,8 @@
 # 爬货小站 — 开发与维护手册（DEVELOPMENT.md）
 
 > 本文件是开发与维护问题的**唯一权威**；使用说明见 [README.md](README.md)，需求唯一标准见根目录 PRD 文档。
-> 文档版本：2026-09-18 深夜（**v0.2.2：方案切换提到商品库顶部**——商品库顶部选中方案后整表按该方案出数据（`list_products(platform=...)` → `draft_service.serialize_product_plan`），详情抽屉只跟随不再自己切；修「点总成本展开无效」（costItems 原从子行取、子行要展开才存在）、去掉就绪度列、重排操作列按钮）
+> 文档版本：2026-09-18（**v0.2.3：方案全部由用户自己新建**——默认只有 1688 原方案、不预置平台方案，顶部切换条只在建过方案后出现（`overview.plan_platforms` 驱动）；新建方案改弹窗：选预设平台或自定义名称（`custom-<名称>` 编码，见 §2.4）；清掉 14 个误解期批量生成的小红书方案残留）
+> 上一版：**v0.2.2：方案切换提到商品库顶部**——商品库顶部选中方案后整表按该方案出数据（`list_products(platform=...)` → `draft_service.serialize_product_plan`），详情抽屉只跟随不再自己切；修「点总成本展开无效」（costItems 原从子行取、子行要展开才存在）、去掉就绪度列、重排操作列按钮
 > 上一版：**v0.2.1：平台方案改为「底座的整套副本」**——新建移到商品库外围并支持批量、方案与基础素材**共用同一张 SKU 表格**、新增「从基础素材同步」、分页/宽度自适应、货源监看可下钻到规格；v0.2.0（**上架前准备工作台 V2.1**：平台方案/规格上架子集/素材包往返/就绪度体检/
 > 货源监看/跨境成本；新增 9 张表与 4 个 service；补浏览器实机检查脚本与 5 条新踩坑）
 > 上一版：2026-09-18（版本号收敛到根目录 VERSION 单一来源 + CHANGELOG；补打 tag 与回滚流程）
@@ -217,15 +218,24 @@ Modal/Drawer/Popconfirm/Tooltip/message）。**新增界面元素时优先照原
   `market`（按市场费率表）、`platform`（按平台费率表）。要用到商品上下文时传 `CostContext`
   （weight_kg / market / platform），不传则市场/平台按 0 计、重量项不计入并写进 `errors`
 
-### 2.4 平台方案与素材包流程（V2.1/v0.2.2）
+### 2.4 平台方案与素材包流程（V2.1/v0.2.3）
 
-**两条核心口径（改这块前务必先读）**：
+**三条核心口径（改这块前务必先读）**：
 
 1. **平台方案 = 底座的整套副本**。基础素材（1688）是底座，方案是把它整套深拷贝出来的独立副本；
    在方案里改价/换图/改规格/删行只影响本方案，**基础 SKU 池永远是全量事实**。
    `draft_skus` 是 `product_skus` 的完整镜像（字段一一对应）。
 2. **方案在「商品库顶部」切换**（不是详情抽屉里）。商品库顶部那个 `当前方案 [1688 方案][小红书方案]…`
    选中哪个，**整张表就按那个方案出数据**；详情抽屉只跟随，不再有自己的切换。
+3. **方案全部由用户自己新建（v0.2.3）**。默认进来只有 1688 原方案，**不预置任何平台方案**；
+   顶部切换条只在「本库至少建过一个方案」时才渲染（数据源 = `overview_counts` 的
+   `plan_platforms`）。新建走弹窗：选预设平台（小红书/闲鱼/eBay）或**自定义名称**。
+
+**自定义名称方案的实现**：`platform` 落库为 `custom-<名称>`（名称经 `sanitize_dir_name`
+净化后编码进平台值）。这样 (product_id, platform) 唯一约束天然**按名称去重**、不同自定义名可共存，
+列表/概览按 `platform` 精确匹配；专属文件落 `platform/custom-<名称>/`。
+显示名用 `draft_label()`，规则兜底用 `template_for_draft()`（找不到时回落 `custom`
+模板——`DEFAULT_PLATFORMS` 里 enabled=False 的「自定义」定义，不作为预设按钮出现）。
 
 - **按方案出整表**：`list_products(platform=...)` 在 `platform != 'base'` 时，
   对每个商品调 `draft_service.serialize_product_plan`（返回**与基础素材相同的形状**，
@@ -234,9 +244,9 @@ Modal/Drawer/Popconfirm/Tooltip/message）。**新增界面元素时优先照原
   `removeSkuRows` / `uploadSkuImage` / `saveInfoField` 这几个包装函数按模式路由。
   **绕过它们直接调 `patchSku.mutate` 就会写到基础素材去**（有红线测试守）。
   抽屉的 `platform` 由商品库传入（`<ProductDetailDrawer platform={activePlatform} />`）
-- **建方案**：商品库工具栏勾选商品 → 「新建方案」→ 选平台
-  （`POST /api/products/plans/batch`）。`create_draft` 调
-  `copy_skus_to_draft(only_new=False)` + `copy_images_to_draft()` 整套深拷贝
+- **建方案**：商品库工具栏勾选商品 → 「新建方案」→ 弹窗选平台或填自定义名称
+  （`POST /api/products/plans/batch`，自定义时 `platform='custom'` + `name`）。
+  `create_draft` 调 `copy_skus_to_draft(only_new=False)` + `copy_images_to_draft()` 整套深拷贝
 - **行的 CRUD**：接口与 `/api/skus` **一一对应**（`PATCH/DELETE /drafts/{id}/skus/{row_id}`、
   `POST /drafts/{id}/skus`、`bulk-status` / `bulk-stock` / `bulk-delete` / `status-by-spec`）。
   **删行 = 这个平台不上这个规格**，底座一行都不会少

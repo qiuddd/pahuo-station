@@ -848,15 +848,14 @@ def build_listing_package(db: Session, draft: PlatformDraft
                          "spec_value": _spec_value_of(row)})
     db.commit()
 
-    from app.models import PlatformTemplate
-    tpl = db.execute(select(PlatformTemplate).where(
-        PlatformTemplate.code == draft.platform)).scalars().first()
+    from app.services import draft_service as ds
+    tpl = ds.template_for_draft(db, draft)
 
     buf = io.BytesIO()
     root = f"{product.product_code}-{sanitize_dir_name(draft.title or product.product_code)}-{draft.platform}"
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
         lines = [f"货号：{product.product_code}",
-                 f"平台：{tpl.label if tpl else draft.platform}",
+                 f"平台：{ds.draft_label(draft, tpl)}",
                  f"方案状态：{draft.status}",
                  f"币种：{draft.currency or 'CNY'}（金额为人民币分，展示按方案币种换算）",
                  "", "标题：" + (draft.title or ""),

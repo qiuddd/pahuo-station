@@ -72,6 +72,8 @@ def get_product_plans(product_id: int, db: Session = Depends(get_db)):
 
 class CreatePlanIn(BaseModel):
     platform: str
+    # 自定义方案名（platform="custom" 时必填，落库编码为 custom-<名称>）
+    name: Optional[str] = None
 
 
 @router.post("/products/{product_id}/plans", status_code=201)
@@ -79,7 +81,7 @@ def create_plan(product_id: int, payload: CreatePlanIn, db: Session = Depends(ge
     """新建方案：把基础素材整套深拷贝一份。"""
     product = _get_product(db, product_id)
     try:
-        draft = ds.create_draft(db, product, payload.platform)
+        draft = ds.create_draft(db, product, payload.platform, payload.name)
     except ValueError as e:
         raise HTTPException(400, str(e))
     return ds.serialize_draft(db, product, draft)
@@ -89,6 +91,7 @@ class BatchPlanIn(BaseModel):
     """商品库外围批量新建：选中 N 个商品，一次给它们都建某个平台的方案。"""
     product_ids: list[int]
     platform: str
+    name: Optional[str] = None
     skip_existing: bool = True
 
 
@@ -103,7 +106,7 @@ def create_plans_batch(payload: BatchPlanIn, db: Session = Depends(get_db)):
             errors.append({"product_id": pid, "error": "商品不存在"})
             continue
         try:
-            draft = ds.create_draft(db, product, payload.platform)
+            draft = ds.create_draft(db, product, payload.platform, payload.name)
             created.append({"product_id": pid, "product_code": product.product_code,
                             "draft_id": draft.id})
         except ValueError as e:

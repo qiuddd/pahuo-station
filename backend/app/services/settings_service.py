@@ -49,6 +49,9 @@ DEFAULT_PLATFORMS = [
     ("xiaohongshu", "小红书", 20, 20, 1000, 1, 3, "CNY", "CN", False, 10),
     ("xianyu", "闲鱼", 30, 30, 2000, 1, 0, "CNY", "CN", False, 20),
     ("ebay", "eBay", 80, 55, 5000, 1, 3, "AUD", "AU", True, 30),
+    # 「自定义」兜底定义：新建方案时自己起名的方案（custom-<名称>）沿用这份规则，
+    # enabled=False 表示不作为预设按钮出现（名称在新建弹窗里填）
+    ("custom", "自定义", 60, 30, 2000, 1, 0, "CNY", "CN", False, 90),
 ]
 
 
@@ -96,6 +99,8 @@ def ensure_defaults(db: Session) -> None:
             code=code, label=label, title_max=tmax, subtitle_max=smax,
             description_max=dmax, main_image_min=main_min,
             detail_image_min=detail_min, currency=currency, market=market,
-            require_latin_spec=latin, sort_order=order, enabled=True))
+            require_latin_spec=latin, sort_order=order,
+            # 自定义只是规则的兜底定义，不作为可勾选的预设平台出现
+            enabled=(code != "custom")))
 
     db.commit()

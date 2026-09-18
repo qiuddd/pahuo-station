@@ -10,7 +10,7 @@ import struct
 from pathlib import Path
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.config import DATA_DIR
@@ -122,11 +122,8 @@ def _collect_asset_images(product: Product) -> list[dict]:
 def image_audit(db: Session, product: Product,
                 draft: Optional[PlatformDraft] = None) -> dict:
     """F16：筛出含中文（疑似）/尺寸不足/重复/缺失，海外方案自动标注。"""
-    from app.models import PlatformTemplate
-    tpl = None
-    if draft is not None:
-        tpl = db.execute(select(PlatformTemplate).where(
-            PlatformTemplate.code == draft.platform)).scalars().first()
+    from app.services import draft_service as ds
+    tpl = ds.template_for_draft(db, draft) if draft is not None else None
     overseas = bool(tpl and tpl.require_latin_spec)
 
     items = _collect_asset_images(product)
@@ -204,11 +201,8 @@ def _scan_words(text: str) -> list[dict]:
 def text_audit(db: Session, product: Product,
                draft: Optional[PlatformDraft] = None) -> dict:
     """F17：极限词/违禁词检测；海外方案额外检测残留中文。"""
-    from app.models import PlatformTemplate
-    tpl = None
-    if draft is not None:
-        tpl = db.execute(select(PlatformTemplate).where(
-            PlatformTemplate.code == draft.platform)).scalars().first()
+    from app.services import draft_service as ds
+    tpl = ds.template_for_draft(db, draft) if draft is not None else None
     overseas = bool(tpl and tpl.require_latin_spec)
 
     fields: list[tuple[str, Optional[str]]] = []
@@ -405,9 +399,33 @@ def overview_counts(db: Session, library: Optional[str] = None,
     elif library == "overseas":
         stmt = stmt.where(Product.source_platform != "1688")
     products = db.execute(stmt).scalars().all()
+    ids = [p.id for p in products]
+
+    # 顶部「当前方案」切换器的数据源：本库**实际建过**方案的平台
+    # （用户口径 2026-09-18：方案全部由用户自己新建，一个都没建时不显示切换按钮）
+    tmap = ds.template_map(db)
+    order = {code: t.sort_order for code, t in tmap.items()}
+    plan_platforms = []
+    if ids:
+        for code, cnt in db.execute(
+                select(PlatformDraft.platform, func.count(PlatformDraft.id))
+                .where(PlatformDraft.product_id.in_(ids))
+                .group_by(PlatformDraft.platform)).all():
+            tpl = tmap.get(code)
+            if tpl is None and ds.is_custom_platform(code):
+                tpl = tmap.get("custom")
+            label = ((ds.custom_name(code) or "自定义")
+                     if ds.is_custom_platform(code)
+                     else (tpl.label if tpl else code))
+            plan_platforms.append({"platform": code, "label": label,
+                                   "count": cnt})
+        plan_platforms.sort(key=lambda x: (order.get(x["platform"], 999),
+                                           x["platform"]))
+
     if not products:
         return {"total": 0, "not_ready": 0, "stale": 0, "loss": 0,
-                "missing_images": 0, "platform": platform}
+                "missing_images": 0, "platform": platform,
+                "plan_platforms": plan_platforms}
 
     settings_row = get_settings_row(db)
     if not platform:
@@ -416,8 +434,7 @@ def overview_counts(db: Session, library: Optional[str] = None,
     rules, esettings = resolve_rules(db)
     threshold = settings_row.low_stock_threshold
 
-    # 各商品的货源刷新时间
-    ids = [p.id for p in products]
+    # 各商品的货源刷新时间（ids 已在上面取过）
     hist = db.execute(select(SourcePriceHistory.product_id,
                              SourcePriceHistory.captured_at).where(
         SourcePriceHistory.product_id.in_(ids))).all()
@@ -456,4 +473,5 @@ def overview_counts(db: Session, library: Optional[str] = None,
     return {"total": len(products), "not_ready": not_ready, "stale": stale,
             "loss": loss, "missing_images": missing_images,
             "platform": platform, "stale_days": stale_days,
-            "ready_threshold": ready_threshold}
+            "ready_threshold": ready_threshold,
+            "plan_platforms": plan_platforms}
