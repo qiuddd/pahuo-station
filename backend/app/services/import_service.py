@@ -233,6 +233,11 @@ def save_product_from_scrape(db: Session, scraped, source_url: str) -> Product:
         source_description=scraped.description,
         source_attributes_json=(json.dumps(scraped.attributes, ensure_ascii=False)
                                 if scraped.attributes else None),
+        # 商品属性 / 包装信息模块（v0.2.5）
+        source_attr_table_json=(json.dumps(scraped.attr_table, ensure_ascii=False)
+                                if getattr(scraped, "attr_table", None) else None),
+        source_packaging_json=(json.dumps(scraped.packaging, ensure_ascii=False)
+                               if getattr(scraped, "packaging", None) else None),
         source_weight=scraped.weight,
         source_min_order_quantity=scraped.moq,
         source_product_status=scraped.product_status,

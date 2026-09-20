@@ -66,6 +66,10 @@ class Product(TimestampMixin, Base):
     source_title: Mapped[Optional[str]] = mapped_column(Text)
     source_description: Mapped[Optional[str]] = mapped_column(Text)
     source_attributes_json: Mapped[Optional[str]] = mapped_column(Text)
+    # 商品属性模块（v0.2.5）：{"highlights": [{name,value}], "items": [{name,value}]}
+    source_attr_table_json: Mapped[Optional[str]] = mapped_column(Text)
+    # 包装信息模块（v0.2.5）：{"headers": [...], "rows": [[...], ...]}（商品件重尺）
+    source_packaging_json: Mapped[Optional[str]] = mapped_column(Text)
     source_weight: Mapped[Optional[str]] = mapped_column(Text)
     source_min_order_quantity: Mapped[Optional[int]] = mapped_column(Integer)
     source_product_status: Mapped[Optional[str]] = mapped_column(Text)

@@ -216,7 +216,8 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
   // 「方案默认售价」这类方案级设置的标注）。
 
   const [tab, setTab] = useState<
-    'info' | 'skus' | 'images' | 'assets' | 'audit' | 'offers' | 'rules'>('info')
+    'info' | 'attrs' | 'packaging' | 'skus' | 'images' | 'assets' | 'audit'
+    | 'offers' | 'rules'>('info')
   const tabsRef = useRef<HTMLDivElement>(null)
   const [ink, setInk] = useState({ left: 0, width: 0 })
 
@@ -1046,6 +1047,19 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
               <button type="button" className={tab === 'info' ? 'on' : ''} onClick={() => setTab('info')}>
                 基本信息
               </button>
+              {/* v0.2.5：商品属性 / 包装信息（1688 页面模块，只在抽屉里看） */}
+              <button type="button" className={tab === 'attrs' ? 'on' : ''} onClick={() => setTab('attrs')}>
+                商品属性
+                {!!p.attr_table?.items?.length && (
+                  <span className="cnt">{p.attr_table.items.length}</span>
+                )}
+              </button>
+              <button type="button" className={tab === 'packaging' ? 'on' : ''} onClick={() => setTab('packaging')}>
+                包装信息
+                {!!p.packaging?.rows?.length && (
+                  <span className="cnt">{p.packaging.rows.length}</span>
+                )}
+              </button>
               <button type="button" className={tab === 'skus' ? 'on' : ''} onClick={() => setTab('skus')}>
                 SKU 与定价<span className="cnt">{skus.length}</span>
               </button>
@@ -1238,6 +1252,111 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
                       )}
                     </div>
                   </div>
+                </div>
+              </div>
+            )}
+
+            {/* ── 商品属性（v0.2.5，1688「商品属性」模块；高亮卖点 + 键值表） ── */}
+            {tab === 'attrs' && (
+              <div className="scroller" style={paneScroll}>
+                <div style={{ maxWidth: 1080, margin: '0 auto' }}>
+                  {!(p.attr_table?.items?.length || p.attr_table?.highlights?.length) ? (
+                    <div className="card">
+                      <div className="empty">
+                        <b>还没有采集到商品属性</b>
+                        {p.source_platform === '1688'
+                          ? '点右上角「重采」重新采集一次这个商品即可'
+                          : '商品属性来自 1688 的商品属性模块，海外商品没有这项'}
+                      </div>
+                    </div>
+                  ) : (
+                    <>
+                      {!!p.attr_table?.highlights?.length && (
+                        <div className="card" style={{ marginBottom: 12 }}>
+                          <div className="card-bd" style={{ padding: '14px 18px' }}>
+                            <div className="rowflex" style={{ flexWrap: 'wrap', gap: '14px 40px' }}>
+                              {p.attr_table.highlights.map((h, i) => (
+                                <div key={i} style={{ minWidth: 140 }}>
+                                  <div style={{ fontSize: 11.5, color: 'var(--label-3)' }}>{h.name}</div>
+                                  <div style={{ fontSize: 13.5, fontWeight: 600, marginTop: 3 }}>{h.value}</div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        </div>
+                      )}
+                      {!!p.attr_table?.items?.length && (
+                        <div className="card">
+                          <div className="tbl-wrap">
+                            <table className="tbl auto">
+                              <tbody>
+                                {p.attr_table.items.map((it, i) => (
+                                  <tr key={i}>
+                                    <td style={{ width: 150, color: 'var(--label-2)' }}>{it.name}</td>
+                                    <td style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{it.value}</td>
+                                  </tr>
+                                ))}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* ── 包装信息（v0.2.5，1688「包装信息 → 商品件重尺」表；列名原样展示） ── */}
+            {tab === 'packaging' && (
+              <div className="scroller" style={paneScroll}>
+                <div style={{ maxWidth: 1080, margin: '0 auto' }}>
+                  {!p.packaging?.rows?.length ? (
+                    <div className="card">
+                      <div className="empty">
+                        <b>还没有采集到包装信息</b>
+                        {p.source_platform === '1688'
+                          ? '点右上角「重采」重新采集一次这个商品即可'
+                          : '包装信息来自 1688 的包装信息模块，海外商品没有这项'}
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="card">
+                      <div className="card-hd">
+                        <b>商品件重尺</b>
+                        <span style={{ fontSize: 11.5, color: 'var(--label-3)', marginLeft: 8 }}>
+                          来源：1688「包装信息」（长宽高单位 cm，重量单位 g）
+                        </span>
+                      </div>
+                      <div className="tbl-wrap">
+                        <table className="tbl auto">
+                          <thead>
+                            <tr>
+                              {(p.packaging.headers?.length
+                                ? p.packaging.headers
+                                : p.packaging.rows[0].map((_, i) => `列 ${i + 1}`)
+                              ).map((h, i) => (
+                                <th key={i} className={i ? 'right' : undefined}
+                                  style={i === 0 ? { paddingLeft: 18 } : undefined}>{h}</th>
+                              ))}
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {p.packaging.rows.map((row, ri) => (
+                              <tr key={ri}>
+                                {row.map((cell, ci) => (
+                                  <td key={ci} className={ci ? 'right num-cell' : 'strong'}
+                                    style={ci === 0 ? { paddingLeft: 18 } : undefined}>
+                                    {cell || '-'}
+                                  </td>
+                                ))}
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             )}

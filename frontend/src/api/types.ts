@@ -102,6 +102,10 @@ export interface Product {
   source_title: string | null
   source_description: string | null
   source_attributes: Record<string, string> | null
+  /** 商品属性模块（v0.2.5，抽屉「商品属性」页签用） */
+  attr_table: AttrTable | null
+  /** 包装信息模块（v0.2.5，抽屉「包装信息」页签用） */
+  packaging: PackagingTable | null
   source_weight: string | null
   source_min_order_quantity: number | null
   source_product_status: string | null
@@ -267,6 +271,18 @@ export interface BackupInfo {
   name: string
   size_bytes: number
   created_at: string
+}
+
+/** 商品属性模块（v0.2.5）：高亮卖点 + 键值属性表 */
+export interface AttrTable {
+  highlights: { name: string; value: string }[]
+  items: { name: string; value: string }[]
+}
+
+/** 包装信息模块（v0.2.5）：商品件重尺表（列名原样保留，前端按 headers 动态渲染） */
+export interface PackagingTable {
+  headers: string[]
+  rows: string[][]
 }
 
 export const SALE_STATUS_LABELS: Record<string, string> = {

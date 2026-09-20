@@ -283,6 +283,29 @@ Modal/Drawer/Popconfirm/Tooltip/message）。**新增界面元素时优先照原
   （price_up/price_down/shipping_change/out_of_stock/restocked/delisted/relisted + spec_added/spec_removed）
 - 批量刷新走 `RefreshRunner`（内存单例）：**串行 + 每条间隔 10 秒**，进度由前端轮询
   `/api/sources/refresh/status`；不做定时任务、不弹窗推送
+  - ⚠️ 两条 2026-09-20 才修的老坑（v0.2.0 起就没跑通过，别再犯）：
+    ① `POST /api/sources/refresh` **必须是 `async def`**——同步 def 被 FastAPI 丢进线程池执行，
+    那里没有事件循环，`asyncio.create_task` 直接 `RuntimeError: no running event loop`；
+    ② `_run_refresh` 里 import 的异常类要按**真实模块路径**取（`app.scrapers.alibaba1688.scraper
+    .HumanVerificationRequired`、`app.scrapers.*.browser.BrowserLaunchError`）。
+    写错成 `from app.scrapers.alibaba1688 import BrowserError1688` 这种不存在的名字时，
+    任务在**第一行 import 就炸掉**，而异常发生在后台 task 里不会进 app.log，
+    表现是「队列状态一直 idle、什么都没发生」——排查后台任务先怀疑 import。
+
+### 2.5.1 商品属性 / 包装信息（v0.2.5）
+- 数据来自 1688 商品页的两个独立模块：`#productAttributes`（高亮卖点 `.cpv-attr-*` +
+  `ant-descriptions` 键值表）与 `#productPackInfo`（「商品件重尺」表，一行一个规格值）。
+  **接口 JSON 里没有这两块**，只能从页面 HTML 取 → 解析在
+  `parsers.extract_attr_module_from_html` / `extract_pack_module_from_html`，
+  由 `parse_selector_fields_from_html` 一并挂到 `sel`，Playwright 与 Firecrawl 云端两条通道都覆盖
+- 落库：`Product.source_attr_table_json`（`{highlights:[{name,value}], items:[{name,value}]}`）与
+  `Product.source_packaging_json`（`{headers:[...], rows:[[...]]}`，**列名与列数原样保留**——
+  有的商品只有重量一列）。写入点在 `import_service`（新导入）与
+  `source_service.apply_scrape_to_product`（重采；**本次没解析到就保留旧值**，不抹掉已有信息）
+- 只在**详情抽屉**里展示（「商品属性」「包装信息」两个页签），商品库外围列表不带这两项
+- 存量商品补数据：`backend/_backfill_attr_pack.py`——**用本地 `data/raw/` 快照重新解析**补齐，
+  不联网、不触发风控、不耗 Firecrawl 额度（这两项是静态事实，快照里本来就带着）。
+  用法：`cd backend ; python _backfill_attr_pack.py`（加 `--force` 则按快照全部重写）
 
 ### 2.6 日常启停
 - 启动：双击桌面「爬货小站」快捷方式（或项目根 `启动爬货小站.bat`）→ 服务窗口保持开启，浏览器自动打开 http://127.0.0.1:8000

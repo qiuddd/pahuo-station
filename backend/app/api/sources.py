@@ -66,7 +66,12 @@ def refresh_estimate(payload: RefreshIn, db: Session = Depends(get_db)):
 
 
 @router.post("/sources/refresh")
-def start_refresh(payload: RefreshIn, db: Session = Depends(get_db)):
+async def start_refresh(payload: RefreshIn, db: Session = Depends(get_db)):
+    """启动批量重新采集（后台串行跑，每条间隔 10 秒）。
+
+    必须是 async 端点：同步 def 会被 FastAPI 丢到线程池执行，那里没有事件循环，
+    `asyncio.create_task` 直接报 no running event loop（2026-09-20 修）。
+    """
     if not payload.product_ids:
         raise HTTPException(400, "请先选择商品")
     try:

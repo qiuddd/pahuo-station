@@ -295,6 +295,11 @@ def serialize_product(db: Session, product: Product, rules, esettings,
         "source_description": product.source_description,
         "source_attributes": (json.loads(product.source_attributes_json)
                               if product.source_attributes_json else None),
+        # 商品属性 / 包装信息（v0.2.5，只在详情抽屉里用）
+        "attr_table": (json.loads(product.source_attr_table_json)
+                       if product.source_attr_table_json else None),
+        "packaging": (json.loads(product.source_packaging_json)
+                      if product.source_packaging_json else None),
         "source_weight": product.source_weight,
         "source_min_order_quantity": product.source_min_order_quantity,
         "source_product_status": product.source_product_status,

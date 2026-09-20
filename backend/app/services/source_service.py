@@ -438,6 +438,14 @@ def apply_scrape_to_product(db: Session, product: Product, scraped) -> dict:
     product.source_attributes_json = (json.dumps(scraped.attributes,
                                                  ensure_ascii=False)
                                      if scraped.attributes else None)
+    # 商品属性 / 包装信息（v0.2.5）：只写 source_*；本次没解析到就保留旧值，
+    # 避免一次解析不完整把已有信息抹掉
+    attr_table = getattr(scraped, "attr_table", None) or {}
+    if attr_table.get("items") or attr_table.get("highlights"):
+        product.source_attr_table_json = json.dumps(attr_table, ensure_ascii=False)
+    packaging = getattr(scraped, "packaging", None) or {}
+    if packaging.get("rows") or packaging.get("headers"):
+        product.source_packaging_json = json.dumps(packaging, ensure_ascii=False)
     product.source_weight = scraped.weight
     product.source_min_order_quantity = scraped.moq
     product.source_product_status = scraped.product_status
@@ -451,11 +459,20 @@ def apply_scrape_to_product(db: Session, product: Product, scraped) -> dict:
             product.supplier_id = supplier.id
 
     existing = {s.source_sku_id: s for s in product.skus if s.source_sku_id}
+    # 新规格的编码不能只看「现有行数 + 已加行数」：本地删过行时数量与最大编码会对不上
+    # （例如 67 行但已用到 -068），直接算会撞上已有编码 → UNIQUE 冲突整条刷新失败。
+    # 因此这里把已占用的编码收集起来，撞了就往后让（2026-09-20 修，A0003 实测踩到）。
+    taken_codes = {s.internal_sku_code for s in product.skus}
     added_skus = 0
     for s in scraped.skus:
         row = existing.get(s.source_sku_id)
         if row is None:
-            code = f"{product.product_code}-{len(product.skus) + added_skus + 1:03d}"
+            seq = len(product.skus) + added_skus + 1
+            code = f"{product.product_code}-{seq:03d}"
+            while code in taken_codes:
+                seq += 1
+                code = f"{product.product_code}-{seq:03d}"
+            taken_codes.add(code)
             db.add(ProductSku(
                 product_id=product.id, internal_sku_code=code,
                 source_sku_id=s.source_sku_id,
@@ -565,7 +582,7 @@ class RefreshRunner:
 
     def estimates(self, count: int) -> dict:
         return {"count": count, "minutes": round(count * 10 / 60, 1),
-                "firecrawl_max": self._firecrawl_estimate()}
+                "firecrawl_max": _firecrawl_estimate()}
 
 
 def _firecrawl_estimate() -> int:
@@ -597,12 +614,14 @@ def cancel_refresh() -> dict:
 
 async def _run_refresh(product_ids: list[int], interval: int) -> None:
     from app.db import SessionLocal
-    from app.scrapers.alibaba1688 import (BrowserError1688,
-                                          HumanVerificationRequired as HV1688)
-    from app.scrapers.amazon import (BrowserErrorAmazon,
-                                     HumanVerificationRequired as HVAmazon)
-    from app.scrapers.ebay import (BrowserErrorEbay,
-                                   HumanVerificationRequired as HVEbay)
+    # 异常类按**真实模块路径**导入（2026-09-20 修：原来写成 app.scrapers.xxx 顶层，
+    # 那些包名根本不存在 → 任务一起步就 ImportError 静默死掉，批量刷新从来没跑起来过）
+    from app.scrapers.alibaba1688.browser import BrowserLaunchError as BrowserErr1688
+    from app.scrapers.alibaba1688.scraper import HumanVerificationRequired as HV1688
+    from app.scrapers.amazon.browser import BrowserLaunchError as BrowserErrAmazon
+    from app.scrapers.amazon.scraper import HumanVerificationRequired as HVAmazon
+    from app.scrapers.ebay.browser import BrowserLaunchError as BrowserErrEbay
+    from app.scrapers.ebay.scraper import HumanVerificationRequired as HVEbay
     from app.services.import_service import ScrapeError
 
     _runner.status = "running"
@@ -634,7 +653,7 @@ async def _run_refresh(product_ids: list[int], interval: int) -> None:
                         "product_id": pid, "product_code": product.product_code,
                         "error": "需要人工验证，请在浏览器完成验证后重试"})
                     logger.warning("刷新需人工验证：%s", e)
-                except (BrowserError1688, BrowserErrorAmazon, BrowserErrorEbay):
+                except (BrowserErr1688, BrowserErrAmazon, BrowserErrEbay):
                     raise
                 except (ScrapeError, ValueError) as e:
                     db.rollback()

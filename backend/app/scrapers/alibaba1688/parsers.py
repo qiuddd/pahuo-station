@@ -32,6 +32,29 @@ SHOP_ID_KEYS = ("shopId", "storeId")
 SUPPLIER_ID_KEYS = ("memberId", "supplierId", "sellerId", "sellerLoginId")
 COMPANY_KEYS = ("companyName", "company")
 
+# --- 商品属性 / 包装信息模块（v0.2.5，2026-09 采样核对）---
+# 每个模块是 <div id="productXxx" data-module=...>；取到下一个同级模块 id 之前
+_ATTR_MODULE_RE = re.compile(
+    r'id="productAttributes"([\s\S]*?)(?=id="productWarning"|id="sizeChart"|'
+    r'id="productPackInfo"|id="productTitle"|$)')
+_PACK_MODULE_RE = re.compile(
+    r'id="productPackInfo"([\s\S]*?)(?=id="sizeChart"|id="productWarning"|'
+    r'id="productEvaluation"|id="productTitle"|$)')
+# 高亮卖点属性：<span class="cpv-attr-label">材质</span><span class="cpv-attr-value">ABS</span>
+_HIGHLIGHT_RE = re.compile(
+    r'<span class="cpv-attr-label">([\s\S]*?)</span>\s*'
+    r'<span class="cpv-attr-value">([\s\S]*?)</span>')
+# 属性键值表：<th class="ant-descriptions-item-label">品牌</th><td ...content>盛和基</td>（按出现顺序配对）
+_DESC_CELL_RE = re.compile(
+    r'<th class="ant-descriptions-item-label"[^>]*>([\s\S]*?)</th>'
+    r'|<td class="ant-descriptions-item-content"[^>]*>([\s\S]*?)</td>')
+_FIELD_VALUE_RE = re.compile(r'<span class="field-value">([\s\S]*?)</span>')
+_THEAD_RE = re.compile(r"<thead>([\s\S]*?)</thead>")
+_TBODY_RE = re.compile(r"<tbody>([\s\S]*?)</tbody>")
+_TH_RE = re.compile(r"<th[^>]*>([\s\S]*?)</th>")
+_TR_RE = re.compile(r"<tr[^>]*>([\s\S]*?)</tr>")
+_TD_RE = re.compile(r"<td[^>]*>([\s\S]*?)</td>")
+
 
 class ScrapeError(Exception):
     """code + 用户可读信息（PRD #135）。raw 可选携带原始快照供失败落盘。"""
@@ -755,6 +778,71 @@ def _balanced_array(text: str, start: int) -> Optional[str]:
     return None
 
 
+def _cell_text(fragment: str) -> Optional[str]:
+    """取一个 HTML 单元格/标签里的纯文本（优先 .field-value 内层，否则剥标签）。"""
+    m = _FIELD_VALUE_RE.search(fragment or "")
+    text = m.group(1) if m else (fragment or "")
+    text = re.sub(r"<[^>]+>", " ", text)
+    return clean_text(_html.unescape(text))
+
+
+def extract_attr_module_from_html(html: str) -> dict:
+    """「商品属性」模块 → {"highlights": [{name,value}], "items": [{name,value}]}。
+
+    结构（2026-09 采样，A0001~A0018 全部快照核对过）：
+    - 顶部高亮块 `.cpv-attr-item`（兼容平台/材质/附加功能这类卖点属性）
+    - 下方 `.ant-descriptions` 键值表（品牌/型号/货号/加工方式/主要销售地区…）
+    页面用 CSS 折叠隐藏超长部分，但 HTML 里是全量，直接从 HTML 取即可。
+    """
+    out: dict = {"highlights": [], "items": []}
+    if not html:
+        return out
+    m = _ATTR_MODULE_RE.search(html)
+    if not m:
+        return out
+    seg = m.group(1)
+    for name, value in _HIGHLIGHT_RE.findall(seg):
+        n, v = _cell_text(name), _cell_text(value)
+        if n and v:
+            out["highlights"].append({"name": n, "value": v})
+    pending: Optional[str] = None
+    for label, content in _DESC_CELL_RE.findall(seg):
+        if label:
+            pending = _cell_text(label)
+            continue
+        if pending and content:
+            value = _cell_text(content)
+            if value:
+                out["items"].append({"name": pending, "value": value})
+        pending = None
+    return out
+
+
+def extract_pack_module_from_html(html: str) -> dict:
+    """「包装信息 → 商品件重尺」表 → {"headers": [...], "rows": [[...], ...]}。
+
+    表头形如 颜色 / 长(cm) / 宽(cm) / 高(cm) / 体积(cm³) / 重量(g)，一行一个规格值；
+    列名与行数原样保留（源站可能增列），前端按 headers 动态渲染。
+    """
+    out: dict = {"headers": [], "rows": []}
+    if not html:
+        return out
+    m = _PACK_MODULE_RE.search(html)
+    if not m:
+        return out
+    seg = m.group(1)
+    head = _THEAD_RE.search(seg)
+    if head:
+        out["headers"] = [t for t in (_cell_text(x) for x in _TH_RE.findall(head.group(1))) if t]
+    body = _TBODY_RE.search(seg)
+    if body:
+        for tr in _TR_RE.findall(body.group(1)):
+            cells = [_cell_text(x) or "" for x in _TD_RE.findall(tr)]
+            if any(cells):
+                out["rows"].append(cells)
+    return out
+
+
 def parse_selector_fields_from_html(html: str) -> dict:
     """从整页 HTML 补齐 SKU 容器外的字段（主图 / 运费 / 店铺 / 属性 / 起订量）。"""
     out: dict = {}
@@ -807,6 +895,14 @@ def parse_selector_fields_from_html(html: str) -> dict:
             out["moq"] = int(float(str(begin)))
         except ValueError:
             pass
+
+    # 商品属性 / 包装信息（v0.2.5）：都在页面 HTML 的独立模块里，接口 JSON 里没有
+    attr_table = extract_attr_module_from_html(html)
+    if attr_table["highlights"] or attr_table["items"]:
+        out["attr_table"] = attr_table
+    packaging = extract_pack_module_from_html(html)
+    if packaging["headers"] or packaging["rows"]:
+        out["packaging"] = packaging
     return out
 
 
@@ -1004,6 +1100,8 @@ def parse_product(raw: dict, url: str) -> ScrapedProduct:
         title=title,
         description=dom.get("description"),
         attributes=attributes,
+        attr_table=sel.get("attr_table") or {},
+        packaging=sel.get("packaging") or {},
         main_images=main_images,
         detail_images=detail_images,
         skus=skus,

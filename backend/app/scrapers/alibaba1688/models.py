@@ -31,6 +31,10 @@ class ScrapedProduct:
     title: str
     description: Optional[str] = None
     attributes: dict = field(default_factory=dict)      # {材质: ABS}
+    # 商品属性模块（v0.2.5）：{"highlights": [{name,value}], "items": [{name,value}]}
+    attr_table: dict = field(default_factory=dict)
+    # 包装信息模块（v0.2.5）：{"headers": ["颜色", "长(cm)", ...], "rows": [[...], ...]}
+    packaging: dict = field(default_factory=dict)
     main_images: list[str] = field(default_factory=list)
     detail_images: list[str] = field(default_factory=list)
     skus: list[ScrapedSku] = field(default_factory=list)

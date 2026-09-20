@@ -26,6 +26,9 @@ MIGRATIONS: list[tuple[str, str, str]] = [
     ("pricing_rule_definitions", "basis_config_json", "TEXT"),
     ("pricing_rule_definitions", "is_cross_border", "BOOLEAN DEFAULT 0"),
     ("import_job_items", "duplicate_hint", "TEXT"),
+    # ---- v0.2.5 商品属性 / 包装信息 ----
+    ("products", "source_attr_table_json", "TEXT"),
+    ("products", "source_packaging_json", "TEXT"),
 ]
 
 
