@@ -155,10 +155,14 @@ export function useProductOffers(productId: number | null) {
   })
 }
 
-export function useOverview(library: string | undefined) {
+/** 商品库顶部概览条（未就绪/陈旧/亏损/缺图）。
+ *  platform 传当前选中的方案：概览数字必须与「点进去筛出来的条数」同一口径，
+ *  否则切到某个方案后概览条仍按默认平台算，数字与筛选结果对不上。 */
+export function useOverview(library: string | undefined, platform?: string) {
   return useQuery({
-    queryKey: ['overview', library],
-    queryFn: () => api.get<OverviewCounts>(`/api/products/overview${qs({ library })}`),
+    queryKey: ['overview', library, platform ?? null],
+    queryFn: () => api.get<OverviewCounts>(
+      `/api/products/overview${qs({ library, platform })}`),
   })
 }
 
@@ -262,6 +266,8 @@ function useInvalidator() {
     invalidatePlans: (productId: number) => {
       qc.invalidateQueries({ queryKey: ['plans', productId] })
       qc.invalidateQueries({ queryKey: ['readiness'] })
+      // ['readiness-all', productId] 是另一个键，前缀匹配不到，必须单独失效
+      qc.invalidateQueries({ queryKey: ['readiness-all'] })
       qc.invalidateQueries({ queryKey: ['product', productId] })
       qc.invalidateQueries({ queryKey: ['products'] })
       qc.invalidateQueries({ queryKey: ['overview'] })

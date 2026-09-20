@@ -8,7 +8,7 @@ import { useSourceMutations } from '../api/planHooks'
 import { useQuery } from '@tanstack/react-query'
 import { api, qs } from '../api/client'
 import type { MonitorRow } from '../api/types'
-import { fmtCents } from '../utils/format'
+import { useCurrency } from '../utils/currency'
 
 type Tab = 'monitor' | 'changes'
 
@@ -34,14 +34,15 @@ const LISTING_LABEL: Record<string, string> = {
   listed: '已上架', unlisted: '未上架', delisted: '下架', paused: '暂停',
 }
 
-function deltaNode(delta: number | null | undefined) {
+function deltaNode(delta: number | null | undefined,
+                    fmt: (cents: number | null | undefined) => string) {
   if (delta === null || delta === undefined || delta === 0) {
     return <span className="delta-flat">—</span>
   }
   const up = delta > 0
   return (
     <span className={up ? 'delta-up' : 'delta-down'}>
-      {up ? '↑' : '↓'}¥{fmtCents(Math.abs(delta))}
+      {up ? '↑' : '↓'}{fmt(Math.abs(delta))}
     </span>
   )
 }
@@ -49,6 +50,8 @@ function deltaNode(delta: number | null | undefined) {
 /** 货源监看（V2.1 §9/F7/F8/F9）：一行一个货源；**点行展开能看到每条规格**的
  *  当前价/涨跌/库存/是否断货 —— 断货常常只有某几个规格，只看商品级看不出是哪个。 */
 export default function SourceMonitorPage() {
+  // 金额跟随顶栏币种选择器（原来写死 ¥）
+  const { fmt } = useCurrency()
   const { message, modal } = App.useApp()
   const [library, setLibrary] = useState<'domestic' | 'overseas'>('domestic')
   const [tab, setTab] = useState<Tab>('monitor')
@@ -263,14 +266,14 @@ export default function SourceMonitorPage() {
                     <td><span className="line1" title={r.supplier_name ?? ''}>{r.supplier_name ?? '—'}</span></td>
                     <td className="r">
                       <span className="price-source">
-                        {r.source_price_cents === null ? '待确认' : `¥${fmtCents(r.source_price_cents)}`}
+                        {r.source_price_cents === null ? '待确认' : fmt(r.source_price_cents)}
                       </span>
                     </td>
-                    <td className="r">{deltaNode(r.price_delta_cents)}</td>
+                    <td className="r">{deltaNode(r.price_delta_cents, fmt)}</td>
                     <td className="r">
-                      {r.shipping_fee_cents === null ? '—' : `¥${fmtCents(r.shipping_fee_cents)}`}
+                      {r.shipping_fee_cents === null ? '—' : fmt(r.shipping_fee_cents)}
                     </td>
-                    <td className="r">{deltaNode(r.shipping_delta_cents)}</td>
+                    <td className="r">{deltaNode(r.shipping_delta_cents, fmt)}</td>
                     <td className="r">
                       {r.out_of_stock
                         ? <span className="pill red no-dot">全断货</span>
@@ -420,6 +423,7 @@ export default function SourceMonitorPage() {
 
 /** 展开行：该商品每条规格的当前价 / 涨跌 / 库存 / 本地上架状态 */
 function SpecDetail({ productId, productCode }: { productId: number; productCode: string }) {
+  const { fmt } = useCurrency()
   const { data, isLoading } = useQuery({
     queryKey: ['source-specs', productId],
     queryFn: () => api.get<{
@@ -461,10 +465,10 @@ function SpecDetail({ productId, productCode }: { productId: number; productCode
             <td><span className="line1" title={s.spec}>{s.spec}</span></td>
             <td className="r">
               <span className="price-source">
-                {s.source_price_cents === null ? '待确认' : `¥${fmtCents(s.source_price_cents)}`}
+                {s.source_price_cents === null ? '待确认' : fmt(s.source_price_cents)}
               </span>
             </td>
-            <td className="r">{deltaNode(s.price_delta_cents)}</td>
+            <td className="r">{deltaNode(s.price_delta_cents, fmt)}</td>
             <td className="r">
               {s.stock === null
                 ? <span className="mute">—</span>

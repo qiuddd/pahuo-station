@@ -73,12 +73,12 @@ export default function RuleOverrides({ productId, rules }: { productId: number;
                           }}
                           parser={(text) => {
                             const n = parseFloat((text || '0').replace(/[^\d.-]/g, ''))
-                            return Number.isNaN(n) ? 0 : Math.round(n * (r.calculation_type === 'percentage' ? 10000 : 100))
+                            return Number.isNaN(n) ? 0 : Math.round(n * (r.calculation_type === 'percentage' ? 100 : 100))
                           }}
                           onBlur={(e) => {
                             const raw = parseFloat((e.target as HTMLInputElement).value.replace(/[^\d.-]/g, ''))
                             if (!Number.isNaN(raw)) {
-                              const cents = Math.round(raw * (r.calculation_type === 'percentage' ? 10000 : 100))
+                              const cents = Math.round(raw * (r.calculation_type === 'percentage' ? 100 : 100))
                               if (cents !== r.value) doSet(r, { override_value: cents })
                             }
                           }}

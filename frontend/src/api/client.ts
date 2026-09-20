@@ -25,9 +25,13 @@ async function request<T>(method: string, url: string, body?: unknown): Promise<
   return res.json() as Promise<T>
 }
 
-async function upload<T>(url: string, file: File, fields?: Record<string, string>): Promise<T> {
+/** 文件上传。fileField = 后端接收文件的表单字段名：
+ *  单图/视频接口都叫 `file`，只有「素材包 → 批量上传」那个接口叫 `files`（复数，支持多选），
+ *  名字对不上后端直接 422。 */
+async function upload<T>(url: string, file: File, fields?: Record<string, string>,
+                         fileField = 'file'): Promise<T> {
   const form = new FormData()
-  form.append('file', file)
+  form.append(fileField, file)
   if (fields) for (const [k, v] of Object.entries(fields)) form.append(k, v)
   const res = await fetch(url, { method: 'POST', body: form })
   if (!res.ok) {

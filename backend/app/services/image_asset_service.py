@@ -491,14 +491,15 @@ def import_asset_folder(db: Session, product: Product, folder: str, target: str,
                 dest = directory / f"{sku.internal_sku_code}{src.suffix or '.jpg'}"
                 if sku.local_sku_image_path:
                     old_path = DATA_DIR / sku.local_sku_image_path
-                    if old_path.resolve() != dest.resolve():
-                        trashed = _trash_file(old_path, batch_id)
-                        if trashed:
-                            db.add(AssetBackup(
-                                batch_id=batch_id, product_id=product.id,
-                                draft_id=None, image_type="spec",
-                                original_local_path=sku.local_sku_image_path))
-                            moved += 1
+                    # 规格图是**原地覆盖**（目标路径就是原来那张图）：即使路径相同也要先把
+                    # 原图移进回收站并登记，否则「撤销本次导入」还原不了规格图（2026-09-20 修）
+                    trashed = _trash_file(old_path, batch_id)
+                    if trashed:
+                        db.add(AssetBackup(
+                            batch_id=batch_id, product_id=product.id,
+                            draft_id=None, image_type="spec",
+                            original_local_path=sku.local_sku_image_path))
+                        moved += 1
                 shutil.copy2(src, dest)
                 sku.local_sku_image_path = _rel(dest)
     else:
@@ -657,12 +658,13 @@ def undo_import(db: Session, batch_id: str) -> dict:
             if not f.is_file():
                 continue
             for row in db.execute(select(AssetBackup).where(
-                    AssetBackup.batch_id == batch_id,
-                    AssetBackup.image_type != "spec")).scalars().all():
+                    AssetBackup.batch_id == batch_id)).scalars().all():
                 if row.original_local_path and \
                         Path(row.original_local_path).name == f.name:
                     dest = DATA_DIR / row.original_local_path
-                    if not dest.exists():
+                    # 规格图是原地覆盖（路径没变），必须盖回去才算真的还原；
+                    # 主图/详情图只在目标位置空缺时搬回，避免覆盖用户之后换的图
+                    if not dest.exists() or row.image_type == "spec":
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         shutil.move(str(f), str(dest))
                         restored += 1

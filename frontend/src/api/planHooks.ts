@@ -17,6 +17,8 @@ export function usePlanInvalidator() {
     plans: (productId: number) => {
       qc.invalidateQueries({ queryKey: ['plans', productId] })
       qc.invalidateQueries({ queryKey: ['readiness'] })
+      // ['readiness-all', productId] 是另一个键，前缀匹配不到，必须单独失效
+      qc.invalidateQueries({ queryKey: ['readiness-all'] })
       qc.invalidateQueries({ queryKey: ['product', productId] })
       qc.invalidateQueries({ queryKey: ['products'] })
       qc.invalidateQueries({ queryKey: ['overview'] })
@@ -120,7 +122,7 @@ export function usePlanMutations(productId: number | null) {
           target,
           draft_id: draftId ? String(draftId) : '',
           spec_value: specValue ?? '',
-        })
+        }, 'files')      // 这个接口的文件字段是 files（复数），写成 file 会 422
         saved += res.saved ?? 0
       }
       return saved

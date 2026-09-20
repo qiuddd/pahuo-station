@@ -57,6 +57,9 @@ interface SkuGroup {
 }
 
 /** 列定义：colgroup / thead / 每行单元格都由这里驱动，保证三处不错位 */
+/** 表格行的最小形状：基础素材行与方案行共用一张表（方案行多带 draft_price_cents 等字段） */
+type SkuRow = Sku & { draft_price_cents?: number | null }
+
 type Col = {
   key: string
   title: React.ReactNode
@@ -64,7 +67,7 @@ type Col = {
   cls?: string
   align?: 'right' | 'center'
   stick?: 'left' | 'last' | 'right'
-  render: (s: Sku) => React.ReactNode
+  render: (s: SkuRow) => React.ReactNode
   /** 矩阵模式下该列被替换掉（规格图 / 规格 两列） */
   matrixHidden?: boolean
 }
@@ -407,11 +410,13 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
       .join(' / ')
     const toCents = (v: number | null) =>
       v != null ? Math.round(currency === 'CNY' ? v * 100 : (v / rate) * 100) : null
-    const payload = {
+    // 键名按模式给：基础接口是 source_unit_price_cents，方案接口是 source_price_cents
+    // （原来只发前者，方案模式下货源价被静默丢弃）
+    const payload: Record<string, unknown> = {
       spec: specText,
       list_price_cents: toCents(newPrice),
       source_stock: newStock,
-      source_unit_price_cents: toCents(newSourcePrice),
+      [editingPlan ? 'source_price_cents' : 'source_unit_price_cents']: toCents(newSourcePrice),
     }
     const onCreated = (createdSkus: Sku[]) => {
       // 有规格图则创建后立即上传替换
@@ -431,7 +436,9 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
     }
     if (editingPlan) {
       planSkuMut.createRow.mutate(payload, {
-        onSuccess: () => { planSkuMut.syncFromBase.reset(); onCreated(skus) },
+        // 用接口返回的方案数据取新行（不能用闭包里的 skus：那是创建前的旧列表，
+        // 会导致刚上传的规格图挂到最后一条老规格上）
+        onSuccess: (d) => { planSkuMut.syncFromBase.reset(); onCreated(d.skus ?? []) },
         onError: (e) => message.error(e.message),
       })
     } else {
@@ -631,7 +638,9 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
       cls: 'acc',
       render: (s) => (
         <EditablePrice
-          cents={s.list_price_cents}
+          // 方案模式显示「生效价」：行自己的定价，没有就用方案默认售价兜底
+          // （后端就绪度与上架包导出用的就是这个口径，显示要对齐）
+          cents={editingPlan ? (s.draft_price_cents ?? s.list_price_cents) : s.list_price_cents}
           onSave={(cents) => saveSkuRow(s.id, { list_price_cents: cents }, { onError: (e) => message.error(e.message) })}
         />
       ),
@@ -916,8 +925,15 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
   /** 加图 / 替换 / 删图 —— 按模式路由，入参口径一致 */
   const addImageRow = (file: File, imageType: 'main' | 'detail') => {
     if (editingPlan) {
-      return planSkuMut.replaceImage.mutate(
-        { imageRowId: 0, file }, { onError: (e: Error) => message.error(e.message) })
+      // 方案里「加图」走上传接口（target=draft，落到 platform/{平台}/），
+      // 原来误用了「替换第 0 张图」的接口，必然报「图片记录不存在」
+      return planMut.uploadImages.mutate(
+        { productId: productId!, imageType, target: 'draft',
+          draftId: activeDraft!.id, files: [file] },
+        {
+          onSuccess: () => message.success('已加入本方案'),
+          onError: (e: Error) => message.error(e.message),
+        })
     }
     return addImage.mutate({ productId: productId!, file, imageType },
       { onError: (e) => message.error(e.message) })
@@ -1194,7 +1210,9 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
                             <div className="k">备注</div>
                             <div className="v">
                               <EditableText
-                                value={p.notes}
+                                // 显示要与写入同一份数据：方案模式下 Save 写的是方案自己的备注，
+                                // 原来一直显示底座备注，改完看起来「没保存」
+                                value={editingPlan ? activeDraft.note : p.notes}
                                 placeholder="点击编辑备注"
                                 onSave={(v) => saveInfoField('note', v)}
                               />

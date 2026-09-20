@@ -99,9 +99,13 @@ async def refresh_single(product_id: int, db: Session = Depends(get_db)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     except Exception as e:  # noqa: BLE001 — 采集失败统一给人话
+        # 三个平台的抓取失败异常各自独立（亚马逊/eBay 的不是 1688 那个 ScrapeError），
+        # 只认 1688 的话另两个平台会退化成 500 系统错误（2026-09-20 修）
+        from app.scrapers.amazon.scraper import ScrapeError as AmazonScrapeError
+        from app.scrapers.ebay.scraper import ScrapeError as EbayScrapeError
         from app.services.import_service import ScrapeError
-        if isinstance(e, ScrapeError):
-            raise HTTPException(400, e.message)
+        if isinstance(e, (ScrapeError, AmazonScrapeError, EbayScrapeError)):
+            raise HTTPException(400, getattr(e, "message", str(e)))
         raise HTTPException(500, f"重新采集失败：{e}")
 
 

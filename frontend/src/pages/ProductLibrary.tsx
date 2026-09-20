@@ -108,7 +108,9 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const [activePlatform, setActivePlatform] = useState<string>('base')
   const { data: settings } = useSettings()
   const { data: templates } = usePlatformTemplates()
-  const { data: overview } = useOverview(library)
+  // 概览数字跟随当前方案（与「点进去筛出来的条数」同一口径）
+  const { data: overview } = useOverview(
+    library, activePlatform === 'base' ? undefined : activePlatform)
   const batchCreatePlans = useBatchCreatePlans()
   const sourceMut = useSourceMutations()
   const { data: refreshStatus } = useRefreshStatus()
@@ -122,12 +124,15 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
    *  一个都没建时顶部不显示「当前方案」切换条，进来只看到 1688 原方案） */
   const planPlatforms = useMemo(() => overview?.plan_platforms ?? [], [overview])
   useEffect(() => {
-    // 选中的方案被删掉后自动回到底座，避免整表停在「未建该方案」的空视图
+    // 选中的方案被删掉后自动回到底座，避免整表停在「未建该方案」的空视图。
+    // 必须等概览数据到位再判断：概览按当前方案取数，切换方案的瞬间 overview 会是空的
+    // （react-query 新 key 还没回来），拿空列表判断会把刚切过去的方案立刻弹回底座。
+    if (!overview) return
     if (activePlatform !== 'base'
-        && !planPlatforms.some((p) => p.platform === activePlatform)) {
+        && !overview.plan_platforms.some((p) => p.platform === activePlatform)) {
       setActivePlatform('base')
     }
-  }, [planPlatforms, activePlatform])
+  }, [overview, activePlatform])
   /** 新建方案弹窗：选预设平台，或自己起一个方案名 */
   const [createOpen, setCreateOpen] = useState(false)
   const [presetCode, setPresetCode] = useState<string | null>(null)
@@ -1213,12 +1218,25 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
             <button
               type="button"
               className="btn sm tinted"
-              disabled={autoPrice.isPending && !autoPriceOpen}
+              disabled={(autoPrice.isPending && !autoPriceOpen) || activePlatform !== 'base'}
+              title={activePlatform !== 'base'
+                ? '自动定价作用于基础素材（1688 原始数据）；方案里的价格请到方案详情里改，或先切回 1688 方案'
+                : '按目标加成率批量算建议价并写入定价'}
               onClick={openAutoPrice}
             >
               自动定价
             </button>
-            <button type="button" className="btn sm" onClick={() => bulk('clear_overrides', {}, '已清除参数覆盖')}>清除覆盖</button>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={activePlatform !== 'base'}
+              title={activePlatform !== 'base'
+                ? '参数覆盖作用于基础素材；先切回 1688 方案再操作'
+                : '清除商品级参数覆盖，恢复继承全局设置'}
+              onClick={() => bulk('clear_overrides', {}, '已清除参数覆盖')}
+            >
+              清除覆盖
+            </button>
             <button type="button" className="btn sm danger-ghost" onClick={bulkDelete}>删除</button>
             <button type="button" className="btn sm ghost" onClick={() => setSelectedRowKeys([])}>取消选择</button>
           </>

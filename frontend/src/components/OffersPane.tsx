@@ -5,10 +5,13 @@ import { useProductOffers } from '../api/hooks'
 import { useSourceMutations } from '../api/planHooks'
 import type { Product } from '../api/types'
 import { fmtCents } from '../utils/format'
+import { useCurrency } from '../utils/currency'
 
 /** 备选货源（V2.1 §8/F12）：一个商品挂 2~3 家货源，其中一家是定价与成本的依据。 */
 export default function OffersPane({ product }: { product: Product }) {
   const { message, modal } = App.useApp()
+  // 金额跟随顶栏币种选择器（原来写死 ¥，切到 A$ 后这个页签还是人民币）
+  const { fmt } = useCurrency()
   const { data: offers, isLoading } = useProductOffers(product.id)
   const mut = useSourceMutations()
 
@@ -153,12 +156,12 @@ export default function OffersPane({ product }: { product: Product }) {
                     </td>
                     <td className="r">
                       <span className={o.is_cheapest ? 'price-suggest' : 'price-source'}>
-                        {o.source_price_cents === null ? '待确认' : `¥${fmtCents(o.source_price_cents)}`}
+                        {o.source_price_cents === null ? '待确认' : fmt(o.source_price_cents)}
                       </span>
                       {o.is_cheapest && <span className="tag" style={{ marginLeft: 6 }}>最便宜</span>}
                     </td>
                     <td className="r">
-                      {o.shipping_fee_cents === null ? '—' : `¥${fmtCents(o.shipping_fee_cents)}`}
+                      {o.shipping_fee_cents === null ? '—' : fmt(o.shipping_fee_cents)}
                     </td>
                     <td className="r">
                       {o.stock === null ? '—'

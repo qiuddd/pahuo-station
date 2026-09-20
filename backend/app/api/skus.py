@@ -96,11 +96,10 @@ def bulk_delete_skus(payload: BulkDeleteIn, db: Session = Depends(get_db)):
 @router.patch("/{sku_id}")
 def patch_sku(sku_id: int, payload: SkuPatch, db: Session = Depends(get_db)):
     sku = _get_sku(db, sku_id)
-    data = payload.model_dump(exclude_none=True)
-    if "list_price_cents" in data and payload.list_price_cents is None:
-        data["list_price_cents"] = None
-    if "source_stock" in data and payload.source_stock is None:
-        data["source_stock"] = None
+    # exclude_unset：显式传 null 表示「清空」（库存置为未知 / 清掉定价）。
+    # 原来用 exclude_none 把 null 一起丢掉，再补两句"如果为 None 就设 None"的死代码，
+    # 结果清空操作静默无效（前端确实会发 null，见 EditablePrice）。与 drafts.py 口径对齐。
+    data = payload.model_dump(exclude_unset=True)
     ps.update_sku(db, sku, data)
     return ps.get_product_detail(db, sku.product_id)
 

@@ -319,14 +319,21 @@ def product_spec_summary(db: Session, product_id: int) -> dict:
 def diff_and_log(db: Session, product: Product, new_price: Optional[int],
                  new_shipping: Optional[int], new_status: Optional[str],
                  new_specs: list[str]) -> list[str]:
-    """比对上一次快照并写变更记录，返回本次变更类型列表。"""
+    """比对上一次快照并写变更记录，返回本次变更类型列表。
+
+    只跟**商品级**快照比（`sku_id IS NULL`）：`record_snapshot` 每次会写「商品级 1 条 +
+    每条规格 1 条」，规格级那批的价是单个 SKU 的价，id 又排在后面，
+    不滤掉就会拿它当上一次的「商品最低价」，源站没动也会报出涨跌（2026-09-20 修）。
+    """
     last = db.execute(select(SourcePriceHistory).where(
         SourcePriceHistory.product_id == product.id,
+        SourcePriceHistory.sku_id.is_(None),
         SourcePriceHistory.offer_id.is_(None)).order_by(
         SourcePriceHistory.id.desc())).scalars().first()
     if last is None:
         last = db.execute(select(SourcePriceHistory).where(
-            SourcePriceHistory.product_id == product.id).order_by(
+            SourcePriceHistory.product_id == product.id,
+            SourcePriceHistory.sku_id.is_(None)).order_by(
             SourcePriceHistory.id.desc())).scalars().first()
 
     changes: list[str] = []
@@ -431,10 +438,22 @@ def apply_scrape_to_product(db: Session, product: Product, scraped) -> dict:
     old_shipping = product.source_shipping_fee_cents
     old_status = product.source_product_status
     old_specs = cur_specs(product)
+    old_source_title = product.source_title
+    old_source_description = product.source_description
 
     # ---- 只写 source_*（work_title/work_description/notes 一律不碰）----
     product.source_title = scraped.title
     product.source_description = scraped.description
+    # 例外：工作文案若**与采集前那份原始文案一字不差**，说明它只是导入时自动继承的、
+    # 用户从来没编辑过 —— 这种情况下跟着刷新，否则风控英文页留下的脏标题永远修不掉
+    # （2026-09-20 用户实际踩到：重采后原始标题变中文，列表还是英文）。
+    # 只要用户动过一个字，就绝不覆盖。
+    if scraped.title and product.work_title \
+            and product.work_title.strip() == (old_source_title or "").strip():
+        product.work_title = scraped.title
+    if scraped.description and product.work_description \
+            and product.work_description.strip() == (old_source_description or "").strip():
+        product.work_description = scraped.description
     product.source_attributes_json = (json.dumps(scraped.attributes,
                                                  ensure_ascii=False)
                                      if scraped.attributes else None)
@@ -691,11 +710,17 @@ def _last_refresh_map(db: Session, product_ids: list[int]) -> dict[int, datetime
 
 
 def _last_history_map(db: Session, product_ids: list[int]) -> dict[int, SourcePriceHistory]:
+    """每个商品最近一次的**商品级**快照（`sku_id IS NULL`）。
+
+    规格级快照（带 sku_id）每次刷新也会写、id 还排在后面，不过滤就会把它们
+    当成「上一次的价」来算涨跌 —— 涨了也显示 0、没变还显示变动（2026-09-20 修）。
+    """
     out: dict[int, SourcePriceHistory] = {}
     if not product_ids:
         return out
     rows = db.execute(select(SourcePriceHistory).where(
-        SourcePriceHistory.product_id.in_(product_ids)).order_by(
+        SourcePriceHistory.product_id.in_(product_ids),
+        SourcePriceHistory.sku_id.is_(None)).order_by(
         SourcePriceHistory.id.desc())).scalars().all()
     for r in rows:
         out.setdefault(r.product_id, r)
@@ -743,6 +768,7 @@ def monitor_rows(db: Session, library: Optional[str] = None,
             if last is not None:
                 prev_rows = db.execute(select(SourcePriceHistory).where(
                     SourcePriceHistory.product_id == p.id,
+                    SourcePriceHistory.sku_id.is_(None),
                     SourcePriceHistory.id < last.id).order_by(
                     SourcePriceHistory.id.desc())).scalars().all()
                 prev = next((r for r in prev_rows

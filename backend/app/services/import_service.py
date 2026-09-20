@@ -545,6 +545,14 @@ def resume_job(db: Session, job: ImportJob) -> None:
 
 
 def retry_item(db: Session, job: ImportJob, item: ImportJobItem) -> None:
+    # 重试前先把这条从原状态对应的计数里减掉，否则重试成功后成功数与失败数会各记一次
+    # （任务显示「成功 1 / 失败 1」，进度条按 (成功+失败)/总数 能到 200%）
+    if item.status == "failed" and job.failed_count:
+        job.failed_count -= 1
+    elif item.status == "duplicate" and job.duplicate_count:
+        job.duplicate_count -= 1
+    elif item.status == "success" and job.success_count:
+        job.success_count -= 1
     item.status = "pending"
     item.error_code = None
     item.error_message = None

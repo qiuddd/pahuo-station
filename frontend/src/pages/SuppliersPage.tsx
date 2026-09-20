@@ -4,13 +4,15 @@ import { EditOutlined } from '@ant-design/icons'
 import { useSupplierProducts, useSuppliers } from '../api/hooks'
 import { useSourceMutations } from '../api/planHooks'
 import type { SupplierRow } from '../api/types'
-import { fmtCents } from '../utils/format'
+import { useCurrency } from '../utils/currency'
 
 /** 供应商管理（V2.1 §8/F13）：列表 + 名下商品数 + 健康度（近 30 天涨价/断货）+ 备注。
  *
  * 备注专门用来记「这家发货快」「这家包装差」这类只有脑子里才有的经验。
  */
 export default function SuppliersPage() {
+  // 金额跟随顶栏币种选择器（原来写死 ¥）
+  const { fmt } = useCurrency()
   const { message } = App.useApp()
   const { data: suppliers, isLoading } = useSuppliers()
   const mut = useSourceMutations()
@@ -156,6 +158,7 @@ export default function SuppliersPage() {
 
 /** 展开行：这家供应商名下的商品 */
 function SupplierProducts({ supplierId }: { supplierId: number }) {
+  const { fmt } = useCurrency()      // 金额跟随顶栏币种选择器
   const { data, isLoading } = useSupplierProducts(supplierId)
   if (isLoading) return <div style={{ padding: '10px 16px', color: 'var(--label-3)' }}>加载中…</div>
   const rows = data ?? []
@@ -181,7 +184,7 @@ function SupplierProducts({ supplierId }: { supplierId: number }) {
             <td>{p.library === 'domestic' ? '国内' : '海外'}</td>
             <td className="r"><span className="num-cell">{p.sku_count}</span></td>
             <td className="r">
-              {p.min_source_price_cents === null ? '—' : `¥${fmtCents(p.min_source_price_cents)}`}
+              {p.min_source_price_cents === null ? '—' : fmt(p.min_source_price_cents)}
             </td>
           </tr>
         ))}

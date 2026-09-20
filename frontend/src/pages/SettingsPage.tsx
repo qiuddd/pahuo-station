@@ -76,12 +76,12 @@ function RuleRows({
                 formatter={(val) => (r.calculation_type === 'percentage' ? `${((val ?? 0) / 100).toFixed(2)}%` : `${((val ?? 0) / 100).toFixed(2)}元`)}
                 parser={(text) => {
                   const n = parseFloat((text || '0').replace(/[^\d.-]/g, ''))
-                  return Number.isNaN(n) ? 0 : Math.round(n * (r.calculation_type === 'percentage' ? 10000 : 100))
+                  return Number.isNaN(n) ? 0 : Math.round(n * (r.calculation_type === 'percentage' ? 100 : 100))
                 }}
                 onBlur={(e) => {
                   const raw = parseFloat((e.target as HTMLInputElement).value.replace(/[^\d.-]/g, ''))
                   if (!Number.isNaN(raw)) {
-                    const cents = Math.round(raw * (r.calculation_type === 'percentage' ? 10000 : 100))
+                    const cents = Math.round(raw * (r.calculation_type === 'percentage' ? 100 : 100))
                     if (cents !== r.default_value) {
                       patchRule.mutate(
                         { id: r.id, data: { default_value: cents } },
@@ -397,7 +397,7 @@ export default function SettingsPage() {
           rule_group: addRuleGroup,
           calculation_type: v.calculation_type,
           calculation_basis: v.calculation_type === 'fixed_amount' ? 'none' : v.calculation_basis,
-          default_value: Math.round(v.value * (v.calculation_type === 'percentage' ? 10000 : 100)),
+          default_value: Math.round(v.value * (v.calculation_type === 'percentage' ? 100 : 100)),
         },
         {
           onSuccess: () => { message.success('规则已创建'); setAddRuleOpen(false); ruleForm.resetFields() },

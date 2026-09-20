@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import PlatformDraft, Product
+from app.models import DraftImage, PlatformDraft, Product
 from app.services import draft_service as ds
 from app.services import image_asset_service as ias
 
@@ -196,25 +196,26 @@ async def upload_draft_sku_image(draft_id: int, row_id: int, file: UploadFile,
 
     落到 `data/products/{库}/{货号}/platform/{平台}/`，只影响本方案。
     """
-    from app.config import PRODUCTS_DIR
     from app.images.downloader import _ext_from_url
-    from app.services.image_asset_service import platform_dir, sanitize_spec_value
+    from app.services.image_asset_service import sanitize_spec_value
 
     draft = _get_draft(db, draft_id)
     row = ds.get_draft_sku(db, draft, row_id)
     product = draft.product
-    lib = "domestic" if product.source_platform == "1688" else "overseas"
     content = await file.read()
     if not content:
         raise HTTPException(400, "上传文件为空")
     ext = _ext_from_url(file.filename or "x.jpg")
-    directory = PRODUCTS_DIR / lib / product.product_code / "platform" / draft.platform
+    # 目录统一走 ias.platform_dir（别自己拼 PRODUCTS_DIR：路径规则只有一处）
+    directory = ias.platform_dir(product, draft)
     directory.mkdir(parents=True, exist_ok=True)
     value = ds._primary_spec_value(row)
-    file_name = (f"spec-{sanitize_spec_value(value)}{ext}" if value
-                 else f"{row.internal_sku_code}{ext}")
+    # 文件名带上行的编码：多规格商品里「黑色/M」和「黑色/L」的第一个规格值相同，
+    # 只按规格值命名会互相覆盖（后传的把先传的图覆盖掉），2026-09-20 修。
+    file_name = (f"spec-{sanitize_spec_value(value)}-{row.internal_sku_code}{ext}"
+                 if value else f"{row.internal_sku_code}{ext}")
     (directory / file_name).write_bytes(content)
-    rel = f"products/{lib}/{product.product_code}/platform/{draft.platform}/{file_name}"
+    rel = ias._rel(directory / file_name)
     ds.update_draft_sku(db, draft, row, {"local_sku_image_path": rel})
     return {"local_sku_image_path": rel, "url": f"/files/{rel}"}
 
@@ -338,7 +339,6 @@ def delete_draft_image(draft_id: int, image_row_id: int, db: Session = Depends(g
 async def replace_draft_image(draft_id: int, image_row_id: int, file: UploadFile,
                               db: Session = Depends(get_db)):
     """方案里替换某张图（主图/详情图）：落到 platform/{平台}/，只影响本方案。"""
-    from app.config import PRODUCTS_DIR
     from app.images.downloader import _ext_from_url
 
     draft = _get_draft(db, draft_id)
@@ -348,19 +348,16 @@ async def replace_draft_image(draft_id: int, image_row_id: int, file: UploadFile
     if row is None:
         raise HTTPException(404, "图片记录不存在")
     product = draft.product
-    lib = "domestic" if product.source_platform == "1688" else "overseas"
     content = await file.read()
     if not content:
         raise HTTPException(400, "上传文件为空")
     ext = _ext_from_url(file.filename or "x.jpg")
-    directory = (PRODUCTS_DIR / lib / product.product_code / "platform"
-                 / draft.platform)
+    directory = ias.platform_dir(product, draft)
     directory.mkdir(parents=True, exist_ok=True)
     file_name = (f"{row.image_type}-{row.sort_order // 10 or 1:03d}"
                  f"-{int(time.time() % 100000):05d}{ext}")
     (directory / file_name).write_bytes(content)
-    row.local_path = (f"products/{lib}/{product.product_code}/platform/"
-                      f"{draft.platform}/{file_name}")
+    row.local_path = ias._rel(directory / file_name)
     row.image_id = None          # 换成方案专属图后不再指向基础素材
     db.commit()
     return {"url": f"/files/{row.local_path}", "local_path": row.local_path}
@@ -566,8 +563,10 @@ async def upload_assets(
     """批量上传（F6）：按主图/详情图/规格图/视频分类传到基础素材或某个平台方案。"""
     product = _get_product(db, product_id)
     draft = _get_draft(db, draft_id) if draft_id else None
+    # 注意：save_uploaded_files 是**同步**函数，不能 await（原来写成 await 直接 500，
+    # 整个「素材包 → 上传」功能一直不可用；2026-09-20 修）。文件读取才是异步的。
     try:
-        saved = await ias.save_uploaded_files(
+        saved = ias.save_uploaded_files(
             db, product, target, draft, image_type,
             [(f.filename or "upload.jpg", await f.read()) for f in files],
             spec_value)

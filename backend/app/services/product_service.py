@@ -181,13 +181,18 @@ def sort_skus_by_page_order(db: Session, product: Product, skus: list) -> list:
 def serialize_sku(sku: ProductSku, rules, esettings, threshold: int,
                   suggest_cache: dict,
                   source_shipping_fee_cents: Optional[int] = None,
-                  context=None) -> dict:
+                  context=None,
+                  list_price_override: Optional[int] = None) -> dict:
     """把一条 SKU 行序列化成前端表格用的形状。
 
     context（V2.1）：平台方案要用自己的市场/平台/重量算成本（关税、跨境物流等），
     基础素材不传（None）—— 引擎里新基准默认关闭，不传的行为与以前完全一致。
+    list_price_override：平台方案用「方案默认售价」兜底（行自己没定价时），
+    只影响本次计算；基础素材不传，行为与以前完全一致。
     """
     source_price = sku.source_unit_price_cents
+    price_for_calc = (list_price_override if list_price_override is not None
+                      else sku.list_price_cents)
     cache_key = source_price if context is None else (
         source_price, getattr(context, "market", None),
         getattr(context, "platform", None), getattr(context, "weight_kg", None))
@@ -195,7 +200,7 @@ def serialize_sku(sku: ProductSku, rules, esettings, threshold: int,
         from app.pricing.engine import suggest_min_list_price
         suggest_cache[cache_key] = suggest_min_list_price(
             source_price, rules, esettings, source_shipping_fee_cents, context)
-    pricing = compute_pricing(sku.list_price_cents, source_price, rules, esettings,
+    pricing = compute_pricing(price_for_calc, source_price, rules, esettings,
                               source_shipping_fee_cents, context)
     suggested = suggest_cache[cache_key]
     pricing_dict = {
@@ -671,13 +676,37 @@ def renumber_product(db: Session, product: Product, new_code: str) -> None:
             if f.is_file() and old_code in f.name:
                 f.rename(f.with_name(f.name.replace(old_code, new_code)))
 
-    # 3) 快照记录路径里的旧货号（相对 data/ 的路径，含库桶）
+    # 2c) 方案专属图目录（…/{code}/platform/{平台}/）里也可能有含旧货号的文件名
+    #     （方案里上传的规格图名为 spec-{规格值}-{SKU编码}.jpg）
+    platform_root = PRODUCTS_DIR / lib_dir / new_code / "platform"
+    if platform_root.is_dir():
+        for f in platform_root.rglob("*"):
+            if f.is_file() and old_code in f.name:
+                f.rename(f.with_name(f.name.replace(old_code, new_code)))
+
+    # 3) 快照记录路径里的旧货号（路径形如 raw/{库}/{货号}/xxx.json，只换货号段）
     from app.models import SourceSnapshot
     for snap in db.execute(select(SourceSnapshot).where(
             SourceSnapshot.product_id == product.id)).scalars().all():
         if snap.file_path and old_code in snap.file_path:
-            snap.file_path = snap.file_path.replace(
-                f"/{old_code}/", f"/{lib_dir}/{new_code}/").replace(old_code, new_code)
+            # 只替换货号那一段：早先的写法会把库名再插一遍，
+            # 每次重编就多一层 raw/domestic/domestic/…（2026-09-20 修）
+            snap.file_path = snap.file_path.replace(f"/{old_code}/", f"/{new_code}/")
+
+    # 3b) 平台方案副本里的路径也含货号（方案行规格图 + 方案专属图），不同步就会全变死路径
+    from app.models import DraftImage, DraftSku, PlatformDraft
+    draft_ids = [d.id for d in db.execute(select(PlatformDraft).where(
+        PlatformDraft.product_id == product.id)).scalars().all()]
+    if draft_ids:
+        for row in db.execute(select(DraftSku).where(
+                DraftSku.draft_id.in_(draft_ids))).scalars().all():
+            if row.local_sku_image_path and old_code in row.local_sku_image_path:
+                row.local_sku_image_path = row.local_sku_image_path.replace(
+                    old_code, new_code)
+        for img in db.execute(select(DraftImage).where(
+                DraftImage.draft_id.in_(draft_ids))).scalars().all():
+            if img.local_path and old_code in img.local_path:
+                img.local_path = img.local_path.replace(old_code, new_code)
 
     # 4) 视频路径（local_video_path 含 products/.../{code}/...）
     if product.local_video_path and old_code in product.local_video_path:
@@ -785,9 +814,19 @@ def bulk_update_status(db: Session, product: Product, status: str,
     return len(skus)
 
 
+def _product_dir(product: Product):
+    """商品图片目录：**按库分桶**（products/{lib}/{货号}）——返回 pathlib.Path。
+
+    早先删除商品时写的是 `PRODUCTS_DIR / product_code`（少了库这一段），
+    该路径从来不存在，于是「删除 = 图片进回收站」实际从没生效过（2026-09-20 修）。
+    """
+    lib = "domestic" if product.source_platform == "1688" else "overseas"
+    return PRODUCTS_DIR / lib / product.product_code
+
+
 def delete_product(db: Session, product: Product) -> None:
     """数据库删除 + 图片目录移动到 trash（PRD #131）。"""
-    product_dir = PRODUCTS_DIR / product.product_code
+    product_dir = _product_dir(product)
     if product_dir.exists():
         target = TRASH_DIR / f"{product.product_code}-{datetime.now():%Y%m%d%H%M%S}"
         shutil.move(str(product_dir), str(target))
@@ -827,7 +866,7 @@ def bulk_update(db: Session, action: str, product_ids: list[int],
 
 
 def delete_product_without_commit(db: Session, product: Product) -> None:
-    product_dir = PRODUCTS_DIR / product.product_code
+    product_dir = _product_dir(product)      # 同 delete_product：必须带库分桶
     if product_dir.exists():
         target = TRASH_DIR / f"{product.product_code}-{datetime.now():%Y%m%d%H%M%S%f}"
         shutil.move(str(product_dir), str(target))

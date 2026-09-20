@@ -832,11 +832,14 @@ def serialize_draft_sku(db: Session, product: Product, draft: PlatformDraft,
     在此之上多带几个方案专属字段（base_sku_id / platform_sku_code / is_synced）。
     """
     ctx = _draft_cost_context(db, product, draft, row)
-    base = serialize_sku(row, rules, esettings, threshold, suggest_cache,
-                         product.source_shipping_fee_cents, ctx)
-    image = draft_image_for_sku(draft, row, base_images)
+    # 生效价 = 行自己的定价，没有就用「方案默认售价」兜底（就绪度与导出早就是按这个口径，
+    # 这里同步传给成本/利润计算，避免表格显示「未定价」而体检说「有定价」）
     price = row.list_price_cents if row.list_price_cents is not None \
         else draft.default_price_cents
+    base = serialize_sku(row, rules, esettings, threshold, suggest_cache,
+                         product.source_shipping_fee_cents, ctx,
+                         list_price_override=price)
+    image = draft_image_for_sku(draft, row, base_images)
     suggested = base["pricing"]["recommended_min_list_price_cents"]
     return {
         **base,
