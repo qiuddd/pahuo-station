@@ -1,0 +1,35 @@
+
+
+<!DOCTYPE html><html lang="en"><head><script>window.__index_html_load_time__ = new Date().getTime();</script>
+    <meta charset="UTF-8">
+    <meta name="data-spm" content="a360q">
+    <meta http-equiv="X-UA-Compatible" content="IE=edge,chrome=1">
+    <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+    <title>理赔</title>
+    <link rel="icon" href="https://gw.alicdn.com/imgextra/i1/O1CN01jXP3yZ24Mig6jikg9_!!6000000007377-55-tps-60-60.svg">
+    <script src="//o.alicdn.com/ce/create-pvid/index.js" crossorigin="anonymous"></script>
+    <script>
+      var g_config = window.g_config || {};
+      g_config.jstracker2 = g_config.jstracker2 || {};
+      g_config.jstracker2.pid = '12947-tracker';
+      g_config.jstracker2.sampling = 0.5;
+      g_config.jstracker2.p_sampling = 1;
+      g_config.jstracker2.uniqId = window._PVID;
+    </script>
+    <script crossorigin="anonymous" src="//g.alicdn.com/jstracker/sdk-assests/5.7.1/index.js"></script>
+  <script defer="" src="https://g.alicdn.com/ctf-m-page/trade-m-refund/0.0.213/js/compensation.js"></script><link href="https://g.alicdn.com/ctf-m-page/trade-m-refund/0.0.213/css/compensation.css" rel="stylesheet"></head>
+  <body data-spm="32360235"><script>
+with(document)with(body)with(insertBefore(createElement("script"),firstChild))setAttribute("exparams","category=&userid=&aplus&asid=AQAAAADk1oRq1XUAQwAAAAAxQpk9tY+SJA==&aat=&abb=&c_signed=false&hn=ens%2dcache11%2ecn6870&at_bu=cbu&sidx=0",id="beacon-aplus",src="//g.alicdn.com/alilog/??/aplus_plugin_b2bfront/index.js,mlog/aplus_v2.js")
+</script>
+
+    <input type="hidden" name="page" value="compensation">
+    <input type="hidden" name="sls-store" value="ali-ctf/m-refund">
+    <input type="hidden" name="sls-version" value="0.0.213">
+    <div id="root" style="background-color: rgba(0, 0, 0, 0.75);"></div>
+    <script crossorigin="anonymous" src="//polyfill.alicdn.com/polyfill.min.js?features=default,es2017,es6,fetch,RegeneratorRuntime,Promise.prototype.finally"></script>
+    <script type="text/javascript" src="//g.alicdn.com/??code/lib/react/17.0.2/umd/react.production.min.js,code/lib/react-dom/17.0.2/umd/react-dom.production.min.js" crossorigin=""></script>
+    <script crossorigin="anonymous" src="//g.alicdn.com/rox/lib-windvane/3.0.8/windvane.js"></script>
+    <script crossorigin="anonymous" src="//g.alicdn.com/??mtb/lib-mtop/2.6.1/mtop.js,code/npm/@ali/rom-next/0.1.20/index.umd.es5.production.js,zed/fmd/1.1.0/fmd.js"></script>
+    <script crossorigin="anonymous" src="//g.alicdn.com/code/npm/@alife/quark-design/3.0.84/quark.js"></script>
+  
+</body></html>

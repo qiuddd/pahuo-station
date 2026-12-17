@@ -1,0 +1,283 @@
+INFO:     Started server process [13376]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+INFO:     127.0.0.1:61309 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61310 - "GET /api/products?library=domestic&page_size=6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54399 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58293 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58293 - "GET /assets/index-CEiwGkx-.js HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61977 - "GET /assets/index-D6Fc0Qyo.css HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58293 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58293 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61977 - "GET /api/platforms HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58293 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58293 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61977 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51908 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61977 - "GET /files/products/domestic/A0003/main/001.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:51908 - "GET /files/products/domestic/A0002/main/001.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:58293 - "GET /files/products/domestic/A0001/main/001.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:58293 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54596 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58293 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58293 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64440 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=overseas HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54596 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49968 - "GET /api/products/overview?library=overseas HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64440 - "GET /api/import-jobs?limit=10 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64440 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58084 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54596 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54596 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53095 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49968 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54596 - "GET /api/products/overview?library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54596 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58293 - "GET /api/import-jobs/firecrawl-usage HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49968 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58293 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54596 - "GET /api/products/20 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49968 - "GET /api/products/20/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58084 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58293 - "GET /api/products/20/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56956 - "GET /api/products/20/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53095 - "GET /api/products/overview?library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52015 - "GET /api/products/20/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62221 - "GET /api/products/20 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64154 - "GET /api/products/20/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54759 - "GET /api/products/20/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53718 - "GET /api/products/6/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54911 - "GET /api/products/6/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52954 - "GET /api/products/6 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56365 - "GET /api/products/6/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61024 - "GET /api/products/1/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59052 - "GET /api/products/1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58187 - "GET /api/products/1/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61135 - "GET /api/products/1/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50783 - "GET /api/products/2 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64037 - "GET /api/products/2/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54196 - "GET /api/products/2/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63320 - "GET /api/products/2/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57728 - "GET /api/products/16/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61236 - "GET /api/products/16 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62149 - "GET /api/products/16/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58631 - "GET /api/products/16/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62840 - "GET /files/products/domestic/A0014/sku/A0014-055.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:64305 - "GET /files/products/domestic/A0014/sku/A0014-043.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:51530 - "GET /files/products/domestic/A0014/sku/A0014-011.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:61799 - "GET /files/products/domestic/A0014/sku/A0014-075.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:61418 - "GET /files/products/domestic/A0014/sku/A0014-049.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57526 - "GET /files/products/domestic/A0014/sku/A0014-089.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57526 - "GET /files/products/domestic/A0014/sku/A0014-056.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57526 - "GET /files/products/domestic/A0014/sku/A0014-016.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:61418 - "GET /files/products/domestic/A0014/sku/A0014-029.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:61799 - "GET /files/products/domestic/A0014/sku/A0014-040.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:64305 - "GET /files/products/domestic/A0014/sku/A0014-022.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:51530 - "GET /files/products/domestic/A0014/sku/A0014-062.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:62840 - "GET /files/products/domestic/A0014/sku/A0014-009.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57526 - "GET /files/products/domestic/A0014/sku/A0014-071.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57526 - "GET /files/products/domestic/A0014/sku/A0014-084.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:62840 - "GET /files/products/domestic/A0014/sku/A0014-094.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:52204 - "GET /api/products/3/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53007 - "GET /api/products/3 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60806 - "GET /api/products/3/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52383 - "GET /api/products/3/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63505 - "GET /api/products/17/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61894 - "GET /api/products/17 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61548 - "GET /api/products/17/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62567 - "GET /api/products/17/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55469 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&q=%E4%BA%9A%E9%A9%AC%E9%80%8A%E5%AE%A0%E7%89%A9%E8%BD%A6%E8%BD%BD%E5%8C%85%E5%A4%96%E5%87%BA%E5%AE%89%E5%85%A8%E5%BA%A7%E6%A4%85%E5%AE%A0%E7%89%A9%E6%B1%BD%E8%BD%A6%E5%9E%AB%E7%8C%AB%E5%92%AA%E7%8B%97%E7%8B%97%E9%98%B2%E8%84%8F%E8%BD%A6%E8%BD%BD%E5%AE%A0%E7%89%A9%E5%8C%85 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58987 - "GET /api/products/18/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55469 - "GET /api/products/18 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59896 - "GET /api/products/18/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55423 - "GET /api/products/18/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59428 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&q=%E4%BA%9A%E9%A9%AC%E9%80%8A%E7%88%86%E6%AC%BE%E8%BD%A6%E5%90%8E%E5%BA%A7%E5%AE%A0%E7%89%A9%E5%9E%AB%E6%B2%99%E5%8F%91%E5%9E%AB%E6%8A%BD%E6%9D%A1%E9%98%B2%E6%B0%B4%E6%AF%9B%E7%BB%92%E9%98%B2%E6%BB%91%E6%B2%99%E5%8F%91%E5%9D%90%E5%9E%AB%E5%AE%A0%E7%89%A9%E5%9E%AB HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55216 - "GET /api/products/11/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59428 - "GET /api/products/11 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56249 - "GET /api/products/11/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52149 - "GET /api/products/11/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55244 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&q=%E8%B7%A8%E5%A2%83%E6%96%B0%E6%AC%BE%E8%BD%A6%E8%BD%BD%E5%9E%AB%E9%98%B2%E6%B0%B4%E9%98%B2%E6%BB%91%E5%90%8E%E6%8E%92%E5%AE%A0%E7%89%A9%E8%BD%A6%E8%BD%BD%E5%9E%AB%E5%90%8E%E5%A4%87%E7%AE%B1%E4%BF%9D%E6%8A%A4%E5%9E%AB%E4%BA%BA%E5%AE%A0%E5%85%B1%E7%94%A8%E5%9D%90%E5%9E%AB HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56586 - "GET /api/products/12/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55244 - "GET /api/products/12 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63074 - "GET /api/products/12/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52897 - "GET /api/products/12/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59066 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&q=%E6%96%B0%E5%93%81%E5%AE%A0%E7%89%A9%E7%94%A8%E5%93%81%E7%8E%A9%E5%85%B7%E6%AF%9B%E7%BB%92%E5%8F%91%E5%A3%B0%E8%94%AC%E8%8F%9C%E6%B0%B4%E6%9E%9C%E7%B3%BB%E5%88%97%E7%8B%97%E7%8E%A9%E5%85%B7%E7%A3%A8%E7%89%99%E8%80%90%E5%95%83%E5%92%AC%E7%8B%97%E7%8B%97%E7%8E%A9%E5%85%B7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59066 - "GET /api/products/14 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60007 - "GET /api/products/14/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64675 - "GET /api/products/14/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65006 - "GET /api/products/14/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60422 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&q=%E5%8F%91%E5%A3%B0%E9%B8%A1%E8%85%BF%E5%AE%A0%E7%89%A9%E7%8E%A9%E5%85%B7%E7%8B%97%E7%8B%97%E6%AF%9B%E7%BB%92%E5%8F%91%E5%A3%B0%E7%8E%A9%E5%85%B7%E4%BA%92%E5%8A%A8%E8%AE%AD%E7%BB%83%E5%AE%A0%E7%89%A9%E7%94%A8%E5%93%81%E7%8C%AB%E5%92%AA%E7%8E%A9%E5%85%B7 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57118 - "GET /api/products/15/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60422 - "GET /api/products/15 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64388 - "GET /api/products/15/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52357 - "GET /api/products/15/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56243 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&q=%E8%B7%A8%E5%A2%83%E8%B4%A7%E6%BA%90%E8%93%9D%E7%89%99%E9%98%B2%E4%B8%A2%E5%99%A8%E5%AE%9A%E4%BD%8D%E5%99%A8%E9%92%A5%E5%8C%99%E6%89%A3%E5%91%BC%E5%94%A4%E5%99%A8%E8%B4%B4%E7%89%87%E8%80%81%E4%BA%BA%E5%B0%8F%E5%AD%A9%E5%AE%A0%E7%89%A9%E8%BF%BD%E8%B8%AA%E5%99%A8 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57476 - "GET /api/products/20/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56243 - "GET /api/products/20 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65531 - "GET /api/products/20/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59701 - "GET /api/products/20/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58902 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&q=%E5%AE%B6%E5%BA%AD%E7%8B%97%E7%8B%97%E7%8C%AB%E5%92%AA%E5%88%9B%E6%84%8F%E9%A9%AC%E6%A1%B6%E9%A5%AE%E6%B0%B4%E6%9C%BA%E9%98%B2%E6%89%93%E7%BF%BB%E6%82%AC%E6%8C%82%E5%BC%8F%E5%96%9D%E6%B0%B4%E7%A2%97%E7%A5%9E%E5%99%A8%E9%A3%9F%E7%9B%86%E4%B8%93%E7%94%A8 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50663 - "GET /api/products/19/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58902 - "GET /api/products/19 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59575 - "GET /api/products/19/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63918 - "GET /api/products/19/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64284 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64284 - "GET /api/products/overview?library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56479 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56479 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64284 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64284 - "GET /api/products/overview?library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56479 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56479 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64284 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54717 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54467 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54467 - "GET /assets/index-CEiwGkx-.js HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:54316 - "GET /assets/index-D6Fc0Qyo.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:54316 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54316 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54467 - "GET /api/platforms HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52609 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52609 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53257 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57431 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60046 - "GET /api/products/12 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57998 - "GET /api/products/12/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56465 - "GET /api/products/12/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51093 - "GET /api/products/12/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51093 - "GET /files/products/domestic/A0010/sku/A0010-001.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:56465 - "GET /files/products/domestic/A0010/sku/A0010-002.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57945 - "GET /api/products/19/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52877 - "GET /api/products/19 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50715 - "GET /api/products/19/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56647 - "GET /api/products/19/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50715 - "GET /files/products/domestic/A0017/sku/A0017-001.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:52877 - "GET /files/products/domestic/A0017/sku/A0017-002.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:56647 - "GET /files/products/domestic/A0017/sku/A0017-003.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:50842 - "GET /api/products/18/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56647 - "GET /api/products/18 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52877 - "GET /api/products/18/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50715 - "GET /api/products/18/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50715 - "GET /files/products/domestic/A0016/sku/A0016-009.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:52877 - "GET /files/products/domestic/A0016/sku/A0016-011.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:56647 - "GET /files/products/domestic/A0016/sku/A0016-006.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:50842 - "GET /files/products/domestic/A0016/sku/A0016-004.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57920 - "GET /files/products/domestic/A0016/sku/A0016-012.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:65222 - "GET /files/products/domestic/A0016/sku/A0016-007.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:57920 - "GET /files/products/domestic/A0016/sku/A0016-010.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:65222 - "GET /files/products/domestic/A0016/sku/A0016-001.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:50715 - "GET /files/products/domestic/A0016/sku/A0016-005.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:52877 - "GET /files/products/domestic/A0016/sku/A0016-002.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:56647 - "GET /files/products/domestic/A0016/sku/A0016-003.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:50842 - "GET /files/products/domestic/A0016/sku/A0016-013.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:50842 - "GET /files/products/domestic/A0016/sku/A0016-008.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:49369 - "GET /api/products/overview?library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49943 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59775 - "GET /api/products/20/offers HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51869 - "GET /api/products/20 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56102 - "GET /api/products/20/plans HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55043 - "GET /api/products/20/readiness HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55043 - "GET /api/products/20/text-audit?draft_id=1 HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52972 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:61413 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59443 - "GET /api/products/overview?library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49574 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49574 - "POST /api/products/bulk-update HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49574 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic&platform=ebay HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49574 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49574 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49574 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49574 - "GET /assets/index-CEiwGkx-.js HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:64237 - "GET /assets/index-D6Fc0Qyo.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:64237 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49574 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57099 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56393 - "GET /api/platforms HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62540 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52607 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:52607 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49287 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49287 - "GET /api/pricing-rules HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59071 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59189 - "GET /api/backups HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59189 - "GET /favicon.ico HTTP/1.1" 200 OK
+2026-09-20 15:22:56,618 INFO [app] 已创建备份：pre-restore-20260920-152251.zip
+INFO:     127.0.0.1:64674 - "POST /api/backups/backup-20260920-120610.zip/restore HTTP/1.1" 409 Conflict
+INFO:     127.0.0.1:54666 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55859 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62730 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65257 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55859 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57587 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57587 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54666 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57587 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55859 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65257 - "GET /api/platforms HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62730 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62077 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62077 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62077 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:55906 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54674 - "GET /api/pricing-rules HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57491 - "GET /api/backups HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57491 - "GET /favicon.ico HTTP/1.1" 200 OK
+2026-09-20 15:23:24,125 INFO [app] 已创建备份：backup-20260920-152320.zip
+INFO:     127.0.0.1:57290 - "POST /api/backup HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57290 - "GET /api/backups HTTP/1.1" 200 OK
+2026-09-20 15:23:34,392 INFO [app] 已创建备份：pre-restore-20260920-152330.zip
+INFO:     127.0.0.1:52814 - "POST /api/backups/backup-20260920-120610.zip/restore HTTP/1.1" 409 Conflict
+INFO:     127.0.0.1:54315 - "GET /api/health HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59580 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59580 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59580 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58750 - "GET /api/platforms HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53861 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59580 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58974 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:58974 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62111 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49788 - "GET /api/pricing-rules HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59111 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64502 - "GET /api/backups HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64502 - "GET /favicon.ico HTTP/1.1" 200 OK
+2026-09-20 15:24:13,166 INFO [app] 已创建备份：pre-restore-20260920-152409.zip
+INFO:     127.0.0.1:53946 - "POST /api/backups/backup-20260920-120610.zip/restore HTTP/1.1" 409 Conflict
+INFO:     127.0.0.1:53938 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:65451 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:49859 - "GET /api/platforms HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59449 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59449 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50851 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=overseas HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50476 - "GET /api/products/overview?library=overseas HTTP/1.1" 200 OK
+INFO:     127.0.0.1:50851 - "GET /files/products/overseas/A0001/main/001.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:50476 - "GET /files/products/overseas/A0002/main/001.jpg HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:53675 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51563 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51476 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51411 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53279 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:53279 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:56614 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:51335 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:60579 - "GET /api/pricing-rules HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54837 - "GET /api/backups HTTP/1.1" 200 OK
+INFO:     127.0.0.1:54837 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:57099 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63917 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62609 - "GET /api/platforms HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63662 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64631 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59023 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59023 - "GET /favicon.ico HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59023 - "GET / HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59023 - "GET /assets/index-CEiwGkx-.js HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:64631 - "GET /assets/index-D6Fc0Qyo.css HTTP/1.1" 304 Not Modified
+INFO:     127.0.0.1:64631 - "GET /api/settings HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63917 - "GET /api/sources/refresh/status HTTP/1.1" 200 OK
+INFO:     127.0.0.1:59023 - "GET /api/categories HTTP/1.1" 200 OK
+INFO:     127.0.0.1:62609 - "GET /api/products/overview?library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:63662 - "GET /api/platforms HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64631 - "GET /api/products?sort=created_desc&page=1&page_size=17&library=domestic HTTP/1.1" 200 OK
+INFO:     127.0.0.1:64631 - "GET /favicon.ico HTTP/1.1" 200 OK

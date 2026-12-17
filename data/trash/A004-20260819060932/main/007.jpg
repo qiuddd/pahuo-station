@@ -1,0 +1,69 @@
+
+
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"/><title>1688 收银台</title><meta name="data-spm" content="a360q"/><link rel="shortcut icon" href="//cbu01.alicdn.com/favicon.ico"><style>#root {
+            background: #f7f7f7;
+            border-top: 1px solid #ff7300;
+            padding-bottom: 50px;
+        }</style><script src="//o.alicdn.com/ce/create-pvid/index.js" crossorigin="anonymous"></script><script>window.__SLS_REQ_PROJECT__ = 'ali-ctf-req/cashier-req';
+        window.__SLS_REQ_PROJECT_HISTORY__ = 'ali-ctf-req/cashier-exception-history';
+        var g_config = window.g_config || {};
+        g_config.jstracker2 = g_config.jstracker2 || {};
+        g_config.jstracker2.pid = '21894-tracker';
+        g_config.jstracker2.sampling = 0.5;
+        g_config.jstracker2.p_sampling = 1;
+        g_config.jstracker2.uniqId = window._PVID;</script><script crossorigin="anonymous" src="//g.alicdn.com/jstracker/sdk-assests/5.6.33/index.js"></script><script src="//g.alicdn.com/mtb/lib-mtop/2.6.1/mtop.js" crossorigin="anonymous"></script><script src="//i.alicdn.com/s/polyfill.min.js?features=default,es2017,es6,fetch,RegeneratorRuntime" crossorigin="anonymous"></script><script crossorigin="anonymous" src="//g.alicdn.com/??code/lib/react/17.0.2/umd/react.production.min.js,code/lib/react-dom/17.0.2/umd/react-dom.production.min.js"></script><script charset="utf-8" src="https://o.alicdn.com/ce/ali-bar-for-trade/index.js" crossorigin="anonymous"></script><script charset="utf-8" src="https://o.alicdn.com/ce/ali-footer-for-trade/index.js" crossorigin="anonymous"></script><script charset="utf-8" src="//g.alicdn.com/code/npm/@alife/quark-design/3.0.87/quark.js" crossorigin="anonymous"></script><style>.cashier-error {
+            display: block;
+            width: 1190px;
+            margin: 0 auto;
+            padding-top: 100px;
+            padding-bottom: 50px;
+            padding-left: 30px;
+            padding-right: 30px;
+            background-color: #fff;
+        }
+
+        .app-loading {
+            width: 1190px;
+            margin: 27px auto;
+            border-radius: 6px;
+            background-color: #fff;
+            color: rgba(0, 0, 0, 0.87);
+        }
+
+        q-skeleton {
+            margin-bottom: 10px;
+        }
+
+        .app-title {
+            width: 1190px;
+            padding: 12px 4px;
+            margin: 0 auto;
+        }
+
+        .app-title-logo {
+            margin-top: 10px;
+            display: flex;
+        }
+
+        .logo-link {
+            margin-right: 0;
+            padding: 0 10px 0 0;
+            border-right: 1px solid #dfdfdf;
+            height: 38px;
+            display: block;
+            margin: 7px 0px 0 0;
+            border-radius: 2px;
+        }
+
+        .app-title-text {
+            padding-left: 10px;
+            font-family: "LanTing ZhongHei", "Microsoft Yahei";
+            height: 58px;
+            line-height: 58px;
+            font-size: 22px;
+            font-weight: 600;
+            color: #222;
+        }</style><link href="https://g.alicdn.com/ctf-page/payment-cashier-pc-air/0.0.131/bank-transfer-dispatcher.css" rel="stylesheet"></head><body data-spm="33172962"><script>
+with(document)with(body)with(insertBefore(createElement("script"),firstChild))setAttribute("exparams","category=&userid=&aplus&asid=AQAAAADj1oRqGJWXdAAAAADyiCwwzX/Zsw==&aat=&abb=&c_signed=false&hn=ens%2dcache11%2ecn6870&at_bu=cbu&sidx=0",id="beacon-aplus",src="//g.alicdn.com/alilog/??/aplus_plugin_b2bfront/index.js,mlog/aplus_v2.js")
+</script>
+<input type="hidden" name="page" value="bank-transfer-dispatcher"/> <input type="hidden" name="sls-store" value="ali-ctf/pc-cashier"/> <input type="hidden" name="sls-version" value="0.0.131"/><div id="doc"><div id="header"><ali-bar></ali-bar></div><div class="app-title"><div class="app-title-logo"><a class="logo-link" href="https://www.1688.com"><img width="108" height="38" alt="阿里巴巴" src="//cbu01.alicdn.com/cms/upload/2015/131/133/2331131_1367035968.png"> </a><span class="app-title-text" id="doc-app-title">余额支付</span></div></div><div id="root"><div class="app-loading"><q-skeleton height="20px"></q-skeleton><q-skeleton height="20px" width="700px"></q-skeleton><q-skeleton height="20px" width="600px"></q-skeleton></div><div class="app-loading"><q-skeleton height="20px"></q-skeleton><q-skeleton height="20px" width="700px"></q-skeleton><q-skeleton height="20px" width="600px"></q-skeleton></div><div class="app-loading"><q-skeleton height="20px"></q-skeleton><q-skeleton height="20px" width="700px"></q-skeleton><q-skeleton height="20px" width="600px"></q-skeleton></div><div class="app-loading"><q-skeleton height="20px"></q-skeleton><q-skeleton height="20px" width="700px"></q-skeleton><q-skeleton height="20px" width="600px"></q-skeleton></div><div class="app-loading"><q-skeleton height="20px"></q-skeleton><q-skeleton height="20px" width="700px"></q-skeleton><q-skeleton height="20px" width="600px"></q-skeleton></div><div class="app-loading"><q-skeleton height="20px"></q-skeleton><q-skeleton height="20px" width="700px"></q-skeleton><q-skeleton height="20px" width="600px"></q-skeleton></div><div class="app-loading"><q-skeleton height="20px"></q-skeleton><q-skeleton height="20px" width="700px"></q-skeleton><q-skeleton height="20px" width="600px"></q-skeleton></div></div><div id="footer"><ali-footer></ali-footer></div></div><script defer="defer" src="https://g.alicdn.com/ctf-page/payment-cashier-pc-air/0.0.131/bank-transfer-dispatcher.js"></script></body></html>

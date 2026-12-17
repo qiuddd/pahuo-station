@@ -1,0 +1,46 @@
+
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta http-equiv="X-UA-Compatible" content="IE=edge" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>批量发货 - 阿里巴巴1688.com, 全球最大的采购平台、批发市场和商人社区</title>
+  <meta name="data-spm" content="a360q" />
+  <link rel="shortcut icon" href="//cbu01.alicdn.com/favicon.ico" />
+  <script src="https://o.alicdn.com/ce/ali-bar/index.js" charset="utf-8" crossorigin="anonymous" async="true"></script>
+  <script src="//g.alicdn.com/mtb/lib-mtop/2.6.1/mtop.js" crossorigin="anonymous"></script>
+  <link href="//g.alicdn.com/code/lib/antd/4.22.6/antd.min.css" rel="stylesheet" />
+  <link href="//gw.alipayobjects.com/os/lib/alife/theme-ctf-dpl-blue/0.1.0/dist/next.min.css" rel="stylesheet" />
+  <link rel="stylesheet" href="https://g.alicdn.com/code/npm/@alife/quark-design/3.0.72/seller.css">
+  <script src="//o.alicdn.com/ce/create-pvid/index.js" crossorigin="anonymous"></script>
+  <script crossorigin="anonymous" src="https://g.alicdn.com/code/npm/@alife/quark-design/3.0.80/quark.js"></script>
+  <script>
+      var g_config = window.g_config || {};
+      g_config.jstracker2 = g_config.jstracker2 || {};
+      g_config.jstracker2.pid = '21894-tracker';
+      g_config.jstracker2.sampling = 0.5;
+      g_config.jstracker2.p_sampling = 1;
+      g_config.jstracker2.uniqId = window._PVID;
+  </script>
+  <script crossOrigin="anonymous" src="//g.alicdn.com/jstracker/sdk-assests/5.7.1/index.js"></script>
+<link rel="icon" href="https://g.alicdn.com/ctf-page/trade-order-pc-air/0.0.200/favicon.png"><script defer src="https://g.alicdn.com/ctf-page/trade-order-pc-air/0.0.200/js/vendor.js"></script><script defer src="https://g.alicdn.com/ctf-page/trade-order-pc-air/0.0.200/js/batch-delivery.js"></script><link href="https://g.alicdn.com/ctf-page/trade-order-pc-air/0.0.200/css/batch-delivery.css" rel="stylesheet"></head>
+
+<body data-spm="8309631" style="background-color: #f7f7f7;height: max-content;"><script>
+with(document)with(body)with(insertBefore(createElement("script"),firstChild))setAttribute("exparams","category=&userid=&aplus&asid=AQAAAADl1oRqfLYeTQAAAACr0Pu+Mu60mQ==&aat=&abb=&c_signed=false&hn=ens%2dcache11%2ecn6870&at_bu=cbu&sidx=0",id="beacon-aplus",src="//g.alicdn.com/alilog/??/aplus_plugin_b2bfront/index.js,mlog/aplus_v2.js")
+</script>
+
+  <ali-bar-new theme="normal"></ali-bar-new>
+  <div id="root"></div>
+  <script crossorigin="anonymous" type="text/javascript"
+    src="//i.alicdn.com/s/polyfill.min.js?features=default,es2017,es6,fetch,RegeneratorRuntime"></script>
+  <script type="text/javascript"
+    src="//g.alicdn.com/??code/lib/jquery/3.6.0/jquery.min.js,code/lib/react/16.14.0/umd/react.production.min.js,code/lib/react-dom/16.14.0/umd/react-dom.production.min.js,code/lib/moment.js/2.29.4/moment-with-locales.min.js"
+    crossorigin="anonymous"></script>
+  <script crossorigin="anonymous" type="text/javascript" src="//g.alicdn.com/code/lib/antd/4.22.6/antd.min.js"></script>
+  <script crossorigin="anonymous" type="text/javascript"
+    src="//gw.alipayobjects.com/os/lib/alife/theme-ctf-dpl-blue/0.1.0/dist/next.min.js"></script>
+</body>
+
+</html>

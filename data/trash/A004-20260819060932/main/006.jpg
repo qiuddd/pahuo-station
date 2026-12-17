@@ -1,0 +1,26 @@
+
+
+<!doctype html><html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>toast</title><script crossorigin="anonymous" src="https://o.alicdn.com/ce/create-pvid/index.js"></script><script crossorigin="anonymous" src="https://g.alicdn.com/??mtb/lib-windvane/3.0.7/windvane.js,mtb/lib-mtop/2.7.3/mtop.js,zed/fmd/1.1.0/fmd.js,zed/rom/0.6.49/rom.js"></script><script src="//g.alicdn.com/??code/lib/react/16.14.0/umd/react.production.min.js,code/lib/react-dom/16.14.0/umd/react-dom.production.min.js" crossorigin></script><style>body {
+            margin: 0;
+            padding: 0;
+        }</style><link href="https://g.alicdn.com/ctf-page/quark-test/0.0.48/toast.css" rel="stylesheet"></head><body><script>
+with(document)with(body)with(insertBefore(createElement("script"),firstChild))setAttribute("exparams","category=&userid=&aplus&asid=AQAAAADj1oRqEDR7JwAAAADAG8uvucrh8A==&aat=&abb=&c_signed=false&hn=ens%2dcache11%2ecn6870&at_bu=cbu&sidx=0",id="beacon-aplus",src="//g.alicdn.com/alilog/??/aplus_plugin_b2bfront/index.js,mlog/aplus_v2.js")
+</script>
+<div id="root"></div><script defer="defer" src="https://g.alicdn.com/ctf-page/quark-test/0.0.48/toast.js"></script></body><script crossorigin="anonymous" src="https://g.alicdn.com/code/npm/@alife/quark-design/3.1.7/quark.js"></script><script>function getQueryParams() {
+        const searchParams = new URLSearchParams(window.location.search);
+        const params = {};
+        for (let [key, value] of searchParams) {
+            params[key] = value;
+        }
+        return params;
+    }
+
+    const urlQuery = getQueryParams();
+
+    if (urlQuery.seller) {
+        const link = document.createElement("link");
+        link.setAttribute("rel", "stylesheet");
+        link.setAttribute("type", "text/css");
+        link.setAttribute("href", "https://g.alicdn.com/code/npm/@alife/quark-design/3.1.7/seller.css");
+        document.getElementsByTagName("head")[0].appendChild(link);
+    }</script></html>

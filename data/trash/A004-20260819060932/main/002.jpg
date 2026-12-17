@@ -1,0 +1,36 @@
+
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <link rel="icon" type="image/svg+xml" href="https://g.alicdn.com/ctf-page/payment-agent/0.0.25/vite.svg" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="data-spm" content="a360q"/>
+    <title>智付agent</title>
+    <script type="module" crossorigin src="https://g.alicdn.com/ctf-page/payment-agent/0.0.25/index.js"></script>
+    <link rel="stylesheet" crossorigin href="https://g.alicdn.com/ctf-page/payment-agent/0.0.25/index.css">
+  </head>
+  <body  data-spm="45744218"><script>
+with(document)with(body)with(insertBefore(createElement("script"),firstChild))setAttribute("exparams","category=&userid=&aplus&asid=AQAAAADh1oRqfQ7EFgAAAACIImcZOkPfZg==&aat=&abb=&c_signed=&hn=ens%2dcache11%2ecn6870&at_bu=cbu&sidx=0",id="beacon-aplus",src="//g.alicdn.com/alilog/??/aplus_plugin_b2bfront/index.js,mlog/aplus_v2.js")
+</script>
+
+    <div id="app" style="display: flex;">
+      <work-menu
+        sceneCode="buyer2017Base"
+        channelCode="2017buyerbase_trade"
+        activeMenuCode="aiPay"
+        autolog-ignore-node
+      ></work-menu>
+      <div id="root" style="flex: 1;"></div>
+    </div>
+    <script>
+      if (new URLSearchParams(window.location.search).get('popup') === '1') {
+        var __wm = document.querySelector('work-menu');
+        if (__wm) __wm.style.display = 'none';
+      }
+    </script>
+    <script charset="UTF-8" src="https://g.alicdn.com/ctf-universal/auto-log/1.0.22/main.js" crossorigin></script>
+    <script crossorigin="anonymous" src="https://gw.alipayobjects.com/render/p/yuyan_npm/@alipay_mdeduct-ai-pay/1.0.2/dist/umd/mdeduct-ai-pay.min.js"></script>
+  </body>
+</html>
