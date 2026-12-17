@@ -10,14 +10,13 @@ from app.models.platform import (ASSET_IMAGE_TYPES, CHANGE_SEVERITIES,
                                  PlatformDraft, PlatformTemplate,
                                  ProductListing, SourceChangeLog,
                                  SourcePriceHistory, SupplierOffer)
-from app.models.pricing import (AppSettings, PricingRuleDefinition,
-                                ProductRuleOverride)
+from app.models.pricing import AppSettings, PricingRuleDefinition
 
 __all__ = [
     "Category", "Product", "ProductImage", "ProductSku", "Supplier",
     "SALE_STATUSES", "EFFECTIVE_STATUSES",
     "ImportJob", "ImportJobItem", "SourceSnapshot",
-    "AppSettings", "PricingRuleDefinition", "ProductRuleOverride",
+    "AppSettings", "PricingRuleDefinition",
     "PlatformTemplate", "PlatformDraft", "DraftSku", "DraftImage",
     "AssetBackup", "SourcePriceHistory", "SourceChangeLog", "SupplierOffer",
     "ProductListing",

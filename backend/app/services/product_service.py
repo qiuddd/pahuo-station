@@ -10,13 +10,14 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.config import DATA_DIR, PRODUCTS_DIR, RAW_DIR, TRASH_DIR
 from app.models import (EFFECTIVE_STATUSES, SALE_STATUSES, Category, Product,
-                        ProductImage, ProductRuleOverride, ProductSku, Supplier)
+                        ProductImage, ProductSku, Supplier)
+from app.models.pricing import BASE_PLATFORM
 from app.pricing.engine import (compute_pricing, cents_to_yuan,
                                 yuan_to_cents)
 from app.scrapers.alibaba1688.parsers import (clean_text, unescape_text,
                                               extract_sku_container_from_html)
 from app.services import code_service
-from app.services.pricing_service import resolve_rules
+from app.services.pricing_service import rules_for_platform
 
 
 class DuplicateProductError(Exception):
@@ -187,7 +188,7 @@ def serialize_sku(sku: ProductSku, rules, esettings, threshold: int,
 
     context（V2.1）：平台方案要用自己的市场/平台/重量算成本（关税、跨境物流等），
     基础素材不传（None）—— 引擎里新基准默认关闭，不传的行为与以前完全一致。
-    list_price_override：平台方案用「方案默认售价」兜底（行自己没定价时），
+    list_price_override：平台方案传入「行自己的定价」（v0.2.12 起无方案默认价兜底），
     只影响本次计算；基础素材不传，行为与以前完全一致。
     """
     source_price = sku.source_unit_price_cents
@@ -244,9 +245,18 @@ def _minmax(values: list) -> dict:
     return {"min": min(vals) if vals else None, "max": max(vals) if vals else None}
 
 
+def shipping_addon_cents(rules) -> int:
+    """当前这套规则里的「运费叠加」（公共参数 shipping 规则；未启用/没配置 = 0）。
+
+    必须传**当前视图那一套** rules：底座与各方案的覆盖不同，取错了会出现
+    「总成本里算了运费叠加、运费列却显示 +0.00」这种对不上的情况（v0.2.8 修）。
+    """
+    return next((r.value for r in rules
+                 if r.system_key == "shipping" and r.enabled), 0)
+
+
 def serialize_product(db: Session, product: Product, rules, esettings,
-                      threshold: int, override_map: dict[int, dict] | None = None
-                      ) -> dict:
+                      threshold: int) -> dict:
     suggest_cache: dict = {}
     ordered_skus = sort_skus_by_page_order(db, product, list(product.skus))
     skus = [serialize_sku(s, rules, esettings, threshold, suggest_cache,
@@ -267,8 +277,7 @@ def serialize_product(db: Session, product: Product, rules, esettings,
     desc_changed = (product.work_description or "") != (product.source_description or "")
 
     # 运费叠加（公共参数 shipping 规则，商品覆盖后取覆盖值）
-    shipping_addon = next((r.value for r in rules
-                           if r.system_key == "shipping" and r.enabled), 0)
+    shipping_addon = shipping_addon_cents(rules)
 
     source_prices = [s["source_unit_price_cents"] for s in skus]
     suggested = [s["pricing"]["recommended_min_list_price_cents"] for s in skus]
@@ -325,9 +334,6 @@ def serialize_product(db: Session, product: Product, rules, esettings,
         "detail_image_count": len(detail_images),
         "is_priced": priced,
         "is_organized": priced or title_changed or desc_changed,
-        "has_override": bool(override_map and override_map.get(product.id)),
-        "override_rules": (list(override_map.get(product.id, {}).values())
-                           if override_map else []),
         "created_at": product.created_at.isoformat() if product.created_at else None,
         "updated_at": product.updated_at.isoformat() if product.updated_at else None,
         "stock_summary": {
@@ -352,10 +358,33 @@ def serialize_product(db: Session, product: Product, rules, esettings,
 
 # ---------- 列表（搜索/筛选/排序/分页） ----------
 
+def serialize_for_view(db: Session, product: Product, *,
+                       plan_mode: bool, plan, platform: str,
+                       plan_rules, esettings, threshold: int) -> dict:
+    """按**当前视图**序列化一行：整表统一用「当前方案那一套规则」。
+
+    有该方案的行出方案自己的数据；还没建该方案的行按**本方案的规则**试算
+    （**绝不回落基础素材那套规则**——否则在 1688 方案里改一个开关，会牵动
+    其他方案视图里那些「还没建该方案」的商品数字，用户实测反馈过，v0.2.10 修）。
+
+    列表与「概览条」共用这一个函数——两边口径必须同源（概览条数字与
+    点进去筛选出的条数要对得上，DEVELOPMENT 里的红线）。
+    """
+    if plan_mode and plan is not None:
+        from app.services import draft_service as _ds
+        return _ds.serialize_product_plan(
+            db, product, plan, plan_rules, esettings, threshold)
+    serialized = serialize_product(db, product, plan_rules, esettings, threshold)
+    if plan_mode:
+        # 这个商品还没有该平台的方案：按本方案规则试算，并明确标出来
+        serialized["plan"] = {"exists": False, "platform": platform}
+    return serialized
+
+
 def list_products(db: Session, *, q: str | None = None,
                   category_id: int | None = None, status: str | None = None,
                   stock: str | None = None, margin_below_target: bool = False,
-                  has_override: bool = False, unorganized: bool = False,
+                  unorganized: bool = False,
                   library: str | None = None,
                   not_ready: bool = False, stale_source: bool = False,
                   loss: bool = False, missing_images: bool = False,
@@ -373,23 +402,14 @@ def list_products(db: Session, *, q: str | None = None,
         stmt = stmt.where(Product.source_platform != "1688")
     products = db.execute(stmt).scalars().unique().all()
 
-    rules, esettings = resolve_rules(db)
-    settings_row = db.execute(select(ProductRuleOverride.product_id)
-                              ).scalars().all()
-    override_product_ids = set(settings_row)
-    override_map: dict[int, dict[int, dict]] = {}
-    if products:
-        ovs = db.execute(select(ProductRuleOverride).where(
-            ProductRuleOverride.product_id.in_([p.id for p in products]))
-        ).scalars().all()
-        for o in ovs:
-            override_map.setdefault(o.product_id, {})[o.rule_definition_id] = {
-                "rule_definition_id": o.rule_definition_id,
-                "override_value": o.override_value,
-                "enabled_override": o.enabled_override,
-            }
+    # V2.1：商品库顶部的「当前方案」—— 选了某个平台就整表切到那个方案的数据；
+    # v0.2.9：规则也按这个平台取（base = 基础素材那一套）
+    view_platform = platform if (platform and platform != "base") else BASE_PLATFORM
+    plan_mode = view_platform != BASE_PLATFORM
+    from app.services.pricing_service import (get_settings_row,
+                                              rules_for_platform)
+    view_rules, esettings = rules_for_platform(db, view_platform)
 
-    from app.services.pricing_service import get_settings_row
     settings_row = get_settings_row(db)
     threshold = settings_row.low_stock_threshold
     target = esettings.target_margin_bps / 10000
@@ -418,15 +438,20 @@ def list_products(db: Session, *, q: str | None = None,
                  or latest_refresh[p.id] < cutoff}
 
     # V2.1：商品库顶部的「当前方案」—— 选了某个平台就整表切到那个方案的数据
-    plan_mode = bool(platform and platform != "base")
     plan_map: dict[int, object] = {}
     if plan_mode:
         from app.models import PlatformDraft
         drafts = db.execute(select(PlatformDraft).where(
             PlatformDraft.product_id.in_([p.id for p in products]),
-            PlatformDraft.platform == platform)
+            PlatformDraft.platform == view_platform)
             .options(selectinload(PlatformDraft.skus))).scalars().all()
         plan_map = {d.product_id: d for d in drafts}
+        # 2026-09-21 用户口径：方案视图**只显示已建该方案的商品**。
+        # 以前没建方案的商品按底座数据兜底混进来，看起来像「方案里的商品删不掉」——
+        # 实际那是底座行；删除方案后行也退回底座展示，怎么删都「还在」。
+        products = [p for p in products if p.id in plan_map]
+
+    # 「有参数覆盖」筛选已随 v0.2.9 取消（规则改成方案一套，不再有商品级例外）
 
     dup_ids: set[int] = set()
     if duplicate:
@@ -463,8 +488,6 @@ def list_products(db: Session, *, q: str | None = None,
             priced = any(s.list_price_cents is not None for s in p.skus)
             if title_changed and priced:
                 continue
-        if has_override and p.id not in override_product_ids:
-            continue
         # V2.1 新筛选（口径与概览条、就绪度列完全一致）
         if stale_source and p.id not in stale_ids:
             continue
@@ -480,16 +503,12 @@ def list_products(db: Session, *, q: str | None = None,
             if not ready_map.get(p.id, {}).get("not_ready"):
                 continue
 
-        if plan_mode and p.id in plan_map:
-            from app.services import draft_service as _ds
-            serialized = _ds.serialize_product_plan(
-                db, p, plan_map[p.id], rules, esettings, threshold)
-        else:
-            serialized = serialize_product(db, p, rules, esettings, threshold,
-                                           override_map=override_map)
-            if plan_mode:
-                # 这个商品还没有该平台的方案：仍按基础素材显示，但明确标出来
-                serialized["plan"] = {"exists": False, "platform": platform}
+        serialized = serialize_for_view(
+            db, p,
+            plan_mode=plan_mode, plan=plan_map.get(p.id),
+            platform=view_platform,
+            plan_rules=view_rules,
+            esettings=esettings, threshold=threshold)
         # 就绪度 / 数据陈旧标记（V2.1 F10、§9）
         serialized["readiness"] = ready_map.get(p.id, {})
         serialized["active_platform"] = active_platform
@@ -525,6 +544,18 @@ def list_products(db: Session, *, q: str | None = None,
 
     items.sort(key=sort_key, reverse=sort.endswith("_desc"))
 
+    # v0.2.11：库存总成本 = 范围内**全部**商品（不只本页）每个 SKU 的
+    # 库存数量 × 单件总成本 之和。单件总成本走与表格「总成本」列完全同一份序列化
+    # （含参数覆盖的运费叠加/运费宝/佣金/提现费等），参数一改这个值就跟着变；
+    # 库存未知或算不出成本的规格不计入。
+    stock_total_cost_cents = 0
+    for _, s in items:
+        for sk in s["skus"]:
+            st = sk.get("source_stock")
+            tc = sk["pricing"].get("total_cost_cents")
+            if st and tc:
+                stock_total_cost_cents += st * tc
+
     total = len(items)
     start = (page - 1) * page_size
     page_items = items[start:start + page_size]
@@ -534,6 +565,7 @@ def list_products(db: Session, *, q: str | None = None,
         "page": page,
         "page_size": page_size,
         "sort": sort,
+        "stock_total_cost_cents": stock_total_cost_cents,
     }
 
 
@@ -561,7 +593,9 @@ def _sort_value(p: Product, s: dict, sort: str) -> Any:
     return p.id
 
 
-def get_product_detail(db: Session, product_id: int) -> dict | None:
+def get_product_detail(db: Session, product_id: int,
+                       platform: str | None = None) -> dict | None:
+    """商品详情。platform 指定按哪个方案口径算（默认基础素材 base）。"""
     stmt = (select(Product)
             .options(selectinload(Product.skus), selectinload(Product.images),
                      selectinload(Product.category), selectinload(Product.supplier))
@@ -569,7 +603,7 @@ def get_product_detail(db: Session, product_id: int) -> dict | None:
     product = db.execute(stmt).scalars().unique().first()
     if not product:
         return None
-    rules, esettings = resolve_rules(db, product_id)
+    rules, esettings = rules_for_platform(db, platform or BASE_PLATFORM)
     from app.services.pricing_service import get_settings_row
     threshold = get_settings_row(db).low_stock_threshold
     serialized = serialize_product(db, product, rules, esettings, threshold)
@@ -578,15 +612,6 @@ def get_product_detail(db: Session, product_id: int) -> dict | None:
          "url": f"/files/{i.local_path}" if i.local_path else None,
          "sort_order": i.sort_order}
         for i in product.images
-    ]
-    # 该商品生效的规则（用于详情展示与覆盖编辑）
-    serialized["effective_rules"] = [
-        {"id": r.id, "name": r.name, "rule_group": r.rule_group,
-         "calculation_type": r.calculation_type,
-         "calculation_basis": r.calculation_basis, "value": r.value,
-         "enabled": r.enabled, "system_key": r.system_key,
-         "overridden": r.overridden}
-        for r in rules
     ]
     return serialized
 
@@ -847,18 +872,26 @@ def bulk_update(db: Session, action: str, product_ids: list[int],
             raise ValueError(f"非法商品状态：{status}")
         for p in products:
             p.manual_sale_status = status
+    elif action == "set_shipping_fee":
+        # 批量修改原运费（v0.2.12 用户口径）：1688 采到的是「单件发货」运费，
+        # 自己进货（如 10 件起批）往往免运费，手动改 0 才是真实进货成本。
+        # 运费是商品（底座）字段，方案成本试算实时读它，改完全部方案即时联动。
+        v = params.get("shipping_fee_cents")
+        if v in (None, ""):
+            fee = None
+        else:
+            try:
+                fee = int(v)
+            except (TypeError, ValueError):
+                raise ValueError("运费格式不对（应为分或留空清除）")
+            if fee < 0:
+                raise ValueError("运费不能为负数")
+        for p in products:
+            p.source_shipping_fee_cents = fee
     elif action == "delete":
         for p in products:
             db.refresh(p)
             delete_product_without_commit(db, p)
-    elif action == "clear_overrides":
-        rule_id = params.get("rule_definition_id")
-        stmt = select(ProductRuleOverride).where(
-            ProductRuleOverride.product_id.in_(product_ids))
-        if rule_id:
-            stmt = stmt.where(ProductRuleOverride.rule_definition_id == rule_id)
-        for ov in db.execute(stmt).scalars().all():
-            db.delete(ov)
     else:
         raise ValueError(f"不支持的批量操作：{action}")
     db.commit()

@@ -19,6 +19,10 @@ export function usePlanInvalidator() {
       qc.invalidateQueries({ queryKey: ['readiness'] })
       // ['readiness-all', productId] 是另一个键，前缀匹配不到，必须单独失效
       qc.invalidateQueries({ queryKey: ['readiness-all'] })
+      // 翻译/改规格/改文案都会改变体检结论（疑似含中文、标题字数、残留中文），
+      // 不失效的话体检页签一直端着旧结果（2026-09-23 用户实测）
+      qc.invalidateQueries({ queryKey: ['image-audit'] })
+      qc.invalidateQueries({ queryKey: ['text-audit'] })
       qc.invalidateQueries({ queryKey: ['product', productId] })
       qc.invalidateQueries({ queryKey: ['products'] })
       qc.invalidateQueries({ queryKey: ['overview'] })
@@ -173,7 +177,47 @@ export function useAssetMutations(productId: number | null) {
     mutationFn: (batchId: string) => api.post(`/api/assets/undo/${batchId}`),
     onSuccess: () => inv.assets(pid),
   })
-  return { preview, doImport, importBatch, undo }
+  /** 导出素材 = 直接复制到本机目录（v0.2.12：免 zip 下载） */
+  const copyOut = useMutation({
+    mutationFn: ({ folder, draftId, includeVideo }:
+      { folder: string; draftId?: number; includeVideo?: boolean }) =>
+      api.post<{ copied: number; dest: string }>(
+        `/api/products/${pid}/asset-package/copy`,
+        { folder, draft_id: draftId, include_video: includeVideo ?? true }),
+  })
+  return { preview, doImport, importBatch, undo, copyOut }
+}
+
+/** 批量导出素材（库页工具栏，v0.2.12）：复制到 root。
+ *  productIds 给定时只导勾选的这些（勾几个导几个，2026-09-24 用户口径）；
+ *  为空 = 当前库+方案视图全部。 */
+export function useCopyAssetPackageBatch() {
+  return useMutation({
+    mutationFn: ({ root, library, platform, includeVideo, productIds }: {
+      root: string; library: string; platform?: string; includeVideo?: boolean
+      productIds?: number[]
+    }) => api.post<{ copied: number; skipped: string[]
+        products: { product_code: string; copied: number; folder: string }[] }>(
+      '/api/products/asset-package/copy-batch',
+      { root, library, platform: platform ?? null,
+        include_video: includeVideo ?? false, product_ids: productIds ?? [] }),
+  })
+}
+
+/** 批量传回素材（库页工具栏，v0.2.12）：root 下子目录按货号归位到各自方案。 */
+export function useImportAssetPackageBatch() {
+  return useMutation({
+    mutationFn: ({ root, library, platform }: {
+      root: string; library: string; platform?: string
+    }) => api.post<{ matched_products: number; skipped: string[]
+        total_folders: number
+        results: { folder: string; product_code: string; matched: boolean
+          skipped?: boolean; imported?: { main: number; detail: number
+            spec: number; video: number }
+          missing_spec_values?: string[]; message?: string; error?: string }[] }>(
+      '/api/products/asset-package/import-batch',
+      { root, library, platform: platform ?? null }),
+  })
 }
 
 /** 最近一次可撤销的素材传回批次（F5「撤销本次导入」）。 */
@@ -191,6 +235,7 @@ export function useLatestUndoBatch(enabled = true) {
 /** 货源：重新采集（单个 / 批量）/ 切换主货源 / 备选货源 CRUD / 供应商备注。 */
 export function useSourceMutations() {
   const inv = usePlanInvalidator()
+  const qc = useQueryClient()
   const estimate = useMutation({
     mutationFn: (productIds: number[]) =>
       api.post<{ count: number; minutes: number; firecrawl_max: number
@@ -219,6 +264,19 @@ export function useSourceMutations() {
         `/api/products/${productId}/offers/primary`, { offer_id: offerId }),
     onSuccess: () => inv.sources(),
   })
+  /** 重新采集指定货源（2026-09-24 用户口径修订）：与商品导入同一条采集通道，
+   *  素材不采。主货源=数据应用到商品；备选=只更新该货源自己的快照。 */
+  const scrapeOffer = useMutation({
+    mutationFn: ({ productId, offerId }:
+      { productId: number; offerId: number }) =>
+      api.post<{ mode: string; missing_fields: string[] }>(
+        `/api/products/${productId}/offers/${offerId}/scrape`),
+    onSuccess: (_r, vars) => {
+      inv.sources()
+      inv.plans(vars.productId)
+      qc.invalidateQueries({ queryKey: ['offers', vars.productId] })
+    },
+  })
   const addOffer = useMutation({
     mutationFn: ({ productId, data }:
       { productId: number; data: Record<string, unknown> }) =>
@@ -242,7 +300,7 @@ export function useSourceMutations() {
     onSuccess: () => inv.sources(),
   })
   return {
-    estimate, startRefresh, cancelRefresh, refreshOne, setPrimary,
+    estimate, startRefresh, cancelRefresh, refreshOne, setPrimary, scrapeOffer,
     addOffer, patchOffer, removeOffer, saveSupplierNotes,
   }
 }
@@ -340,6 +398,44 @@ export function useBatchCreatePlans() {
       inv.plans(0)
       inv.sources()
     },
+  })
+}
+
+/** 商品库切在某个平台方案时：删除动作只作用于该方案，不碰基础素材（2026-09-20 修）。
+ *  以前这里走的是「删商品」，在 eBay 方案视图里一删就把 1688 底座连同图片一起删了。 */
+export function useBatchDeletePlans() {
+  const inv = usePlanInvalidator()
+  return useMutation({
+    mutationFn: ({ productIds, platform }:
+      { productIds: number[]; platform: string }) =>
+      api.post<{ deleted: number }>('/api/products/plans/batch-delete',
+        { product_ids: productIds, platform }),
+    onSuccess: () => inv.plans(0),
+  })
+}
+
+/** 单行删除方案（商品库方案视图里那一行的删除按钮）。 */
+export function useDeletePlanRow() {
+  const inv = usePlanInvalidator()
+  return useMutation({
+    mutationFn: (draftId: number) => api.del(`/api/drafts/${draftId}`),
+    onSuccess: () => inv.plans(0),
+  })
+}
+
+/** 一键翻译（v0.2.12 单按钮口径）：标题/副标题/描述/规格走 DeepSeek AI 改写，
+ *  商品属性/包装信息走 Google gtx 直译（后端分工，副本强制无中文）。
+ *  mode 可不传：后端按方案平台自动推导（ebay→ebay_au，亚马逊系→amazon_au）。 */
+export function useLocalizePlans() {
+  const inv = usePlanInvalidator()
+  return useMutation({
+    mutationFn: ({ platform, mode, productIds }:
+      { platform: string; mode?: string; productIds?: number[] }) =>
+      api.post<{ products: number; texts: number; skipped: number
+        failed: { text: string; error: string }[] }>(
+        '/api/products/plans/localize',
+        { platform, mode, product_ids: productIds ?? [] }),
+    onSuccess: () => inv.plans(0),
   })
 }
 

@@ -1,20 +1,28 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  App, Button, Checkbox, Input, Modal, Popconfirm, Select, Tooltip,
+  App, Button, Checkbox, Input, InputNumber, Modal, Popconfirm, Select,
+  Tooltip,
 } from 'antd'
 import {
-  CaretRightOutlined, DeleteOutlined, DownloadOutlined, PlusOutlined,
-  SearchOutlined, SyncOutlined, TableOutlined,
+  CaretRightOutlined, DeleteOutlined, DownloadOutlined, InboxOutlined,
+  PlusOutlined, SearchOutlined, SlidersOutlined, SyncOutlined, TableOutlined,
+  TranslationOutlined,
 } from '@ant-design/icons'
 import {
   useAutoPrice, useBulkUpdate, useCategories, useDeleteProduct, useOverview,
-  usePatchProduct, usePlatformTemplates, useProducts, useRefreshStatus, useSettings,
+  usePatchProduct, usePickFolder, usePlatformTemplates, useProducts,
+  useRefreshStatus, useSettings,
   type ProductFilters,
 } from '../api/hooks'
-import { useBatchCreatePlans, useSourceMutations } from '../api/planHooks'
-import type { Product, Sku } from '../api/types'
+import {
+  useBatchCreatePlans, useBatchDeletePlans, useCopyAssetPackageBatch,
+  useDeletePlanRow, useImportAssetPackageBatch, useLocalizePlans,
+  useSourceMutations,
+} from '../api/planHooks'
+import type { DraftSku, Product, Sku } from '../api/types'
 import { SALE_STATUS_LABELS } from '../api/types'
 import HoverScroll from '../components/HoverScroll'
+import PlanRulesModal from '../components/PlanRulesModal'
 import { ReadyPill } from '../components/Readiness'
 import { StockTag } from '../components/StatusTag'
 import { fmtMargin, marginColor, marginTone, readyTone } from '../utils/format'
@@ -26,7 +34,7 @@ interface Row {
   key: string
   kind: 'parent' | 'child'
   product: Product
-  sku: Sku | null
+  sku: (Sku & Partial<DraftSku>) | null
   /** 该商品最后一个子行（组末，收边更重一档） */
   isLastChild?: boolean
 }
@@ -119,10 +127,15 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       ...f, page: 1,
       platform: activePlatform === 'base' ? undefined : activePlatform,
     }))
+    setOverrideOpen(false)   // 换方案 = 换覆盖作用域，弹窗直接关掉重开
   }, [activePlatform])
   /** 本库**实际建过**方案的平台（v0.2.3 用户口径：方案全部由用户自己新建，
    *  一个都没建时顶部不显示「当前方案」切换条，进来只看到 1688 原方案） */
   const planPlatforms = useMemo(() => overview?.plan_platforms ?? [], [overview])
+  /** 当前方案的名字：删除按钮与提示里要说清「删的是哪个方案」 */
+  const activePlanLabel = planPlatforms.find((p) => p.platform === activePlatform)?.label
+    ?? templates?.find((t) => t.code === activePlatform)?.label
+    ?? activePlatform
   useEffect(() => {
     // 选中的方案被删掉后自动回到底座，避免整表停在「未建该方案」的空视图。
     // 必须等概览数据到位再判断：概览按当前方案取数，切换方案的瞬间 overview 会是空的
@@ -141,6 +154,16 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const [selectedRowKeys, setSelectedRowKeys] = useState<React.Key[]>([])
   const [drawerId, setDrawerId] = useState<number | null>(null)
   const [autoPriceOpen, setAutoPriceOpen] = useState(false)
+  /** 参数覆盖弹窗（v0.2.9：编辑当前方案那一套规则，作用到该方案下全部商品） */
+  const [overrideOpen, setOverrideOpen] = useState(false)
+  /** 一键翻译（v0.2.12 单按钮口径）：标题/描述/规格走 AI 改写，属性/包装走 gtx 直译，
+   *  模式按方案平台自动推导，不再弹三选 */
+  /** 批量导出/传回素材（v0.2.12）：当前视图全部商品按「货号-平台」子目录整包复制/归位 */
+  const [assetExportOpen, setAssetExportOpen] = useState(false)
+  const [assetExportRoot, setAssetExportRoot] = useState('')
+  const [assetExportVideo, setAssetExportVideo] = useState(false)
+  const [assetImportOpen, setAssetImportOpen] = useState(false)
+  const [assetImportRoot, setAssetImportRoot] = useState('')
   const [autoMargin, setAutoMargin] = useState<number | null>(null)
   const [costDetailOpen, setCostDetailOpen] = useState(false)
   /** 已展开全部 SKU 的商品 id（规格多的商品默认只展开前几行，免得把别的商品挤出屏幕） */
@@ -170,6 +193,12 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   const patchProduct = usePatchProduct()
   const deleteProduct = useDeleteProduct()
   const bulkUpdate = useBulkUpdate()
+  const batchDeletePlans = useBatchDeletePlans()
+  const deletePlanRow = useDeletePlanRow()
+  const localizePlans = useLocalizePlans()
+  const copyAssets = useCopyAssetPackageBatch()
+  const importAssets = useImportAssetPackageBatch()
+  const pickFolder = usePickFolder()
   const autoPrice = useAutoPrice()
 
   // ---------- 行数据：默认一个货号一行；点货号后的三角展开，展开就是全部规格 ----------
@@ -304,7 +333,9 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       render: (row) => {
         const p = row.product
         const skuImg = row.sku
-          ? (row.sku.local_sku_image_path ? `/files/${row.sku.local_sku_image_path}` : row.sku.source_sku_image_url)
+          ? (row.sku.spec_image_url
+            || (row.sku.local_sku_image_path ? `/files/${row.sku.local_sku_image_path}` : null)
+            || row.sku.source_sku_image_url)
           : null
         // 父行 38px 主图，子行 26px 规格图（原型 .thumb / .thumb.sm）
         const url = skuImg || p.main_image_url
@@ -662,7 +693,6 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         return (
           <span className="num-cell price-hint">
             {item?.amount_cents != null ? fmt(item.amount_cents) : '-'}
-            {item?.overridden ? <span className="tag ovr" style={{ marginLeft: 3 }}>覆</span> : null}
           </span>
         )
       },
@@ -748,13 +778,16 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
       stick: 'right',
       render: (row) => {
         if (row.kind !== 'parent') return null
+        // 方案视图下删除删的是**本平台的方案**，不是商品（基础素材与其他方案不动）
+        const planMode = activePlatform !== 'base'
+        const planId = row.product.plan?.exists ? row.product.plan.id : undefined
         return (
           <div className="row-act">
             <button type="button" className="txt" onClick={() => setDrawerId(row.product.id)}>详情</button>
             <button
               type="button"
               className="txt"
-              title="只重新采集这一个商品的货源数据（你整理过的标题/描述/规格不会被覆盖）"
+              title="只重新采集货源数据；如遇 1688 验证，请在浏览器完成，程序会等待并继续"
               onClick={() => sourceMut.refreshOne.mutate(row.product.id, {
                 onSuccess: (r) => message.success(
                   `${r.product_code} 已重新采集${r.change_labels.length ? `：${r.change_labels.join('、')}` : '（无变化）'}`),
@@ -763,18 +796,38 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
             >
               重采
             </button>
-            <Popconfirm
-              title={`删除商品 ${row.product.product_code}？`}
-              description="商品数据与图片将移入回收目录"
-              onConfirm={() => deleteProduct.mutate(row.product.id, {
-                onSuccess: () => message.success('已删除'),
-                onError: (e) => message.error(e.message),
-              })}
-            >
-              <button type="button" className="del" title="删除">
-                <DeleteOutlined style={{ fontSize: 13 }} />
-              </button>
-            </Popconfirm>
+            {planMode ? (
+              <Popconfirm
+                title={`删除「${activePlanLabel}」方案？`}
+                description="只删这个商品在本平台的方案（规格/价格/图片），基础素材与其他方案不受影响"
+                onConfirm={() => planId && deletePlanRow.mutate(planId, {
+                  onSuccess: () => message.success('已删除方案'),
+                  onError: (e) => message.error(e.message),
+                })}
+              >
+                <button
+                  type="button"
+                  className="del"
+                  disabled={!planId}
+                  title={planId ? '删除本平台方案' : '该商品还没有这个平台的方案'}
+                >
+                  <DeleteOutlined style={{ fontSize: 13 }} />
+                </button>
+              </Popconfirm>
+            ) : (
+              <Popconfirm
+                title={`删除商品 ${row.product.product_code}？`}
+                description="商品数据与图片将移入回收目录"
+                onConfirm={() => deleteProduct.mutate(row.product.id, {
+                  onSuccess: () => message.success('已删除'),
+                  onError: (e) => message.error(e.message),
+                })}
+              >
+                <button type="button" className="del" title="删除">
+                  <DeleteOutlined style={{ fontSize: 13 }} />
+                </button>
+              </Popconfirm>
+            )}
           </div>
         )
       },
@@ -805,6 +858,8 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
 
   // ---------- 批量操作 ----------
   const modalRef = { current: undefined as number | undefined }
+  /** 批量改运费弹窗的暂存值（元） */
+  const shipFeeRef = { current: undefined as number | undefined }
 
   const bulk = (action: string, params: Record<string, unknown> = {}, tip: string) => {
     bulkUpdate.mutate(
@@ -814,6 +869,41 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         onError: (e) => message.error(e.message),
       },
     )
+  }
+
+  /** 批量修改原运费（v0.2.12）：1688 采到的是单件发货运费，自己进货（起批）通常免运费 */
+  const bulkSetShipping = () => {
+    shipFeeRef.current = undefined
+    modal.confirm({
+      title: `批量修改原运费（${selectedProductIds.length} 个商品）`,
+      content: (
+        <div>
+          <div style={{ fontSize: 12.5, color: 'var(--label-2)', margin: '8px 0 10px', lineHeight: 1.8 }}>
+            1688 采集到的是「单件零售发货」的运费；自己进货（如 10 件起批）通常免运费，
+            填 <b>0</b> 才是真实进货成本。运费是商品（底座）字段，
+            改动会<b>即时影响所有方案</b>的总成本、利润与就绪度试算。
+          </div>
+          <InputNumber
+            style={{ width: '100%' }}
+            min={0}
+            step={0.5}
+            precision={2}
+            placeholder="运费（元），0 = 免运费"
+            onChange={(v) => (shipFeeRef.current = v ?? undefined)}
+          />
+        </div>
+      ),
+      okButtonProps: { danger: shipFeeRef.current === 0 },
+      onOk: () => {
+        const yuan = shipFeeRef.current
+        if (yuan == null) {
+          message.warning('请输入运费金额')
+          return Promise.reject()
+        }
+        bulk('set_shipping_fee', { shipping_fee_cents: Math.round(yuan * 100) },
+          `已批量修改 ${selectedProductIds.length} 个商品的原运费`)
+      },
+    })
   }
 
   const bulkSetCategory = () => {
@@ -854,12 +944,143 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
   }
 
   const bulkDelete = () => {
+    // 方案视图下「删除」删的是本平台的方案：方案是独立副本，不能动到基础素材
+    if (activePlatform !== 'base') {
+      modal.confirm({
+        title: `删除「${activePlanLabel}」方案（${selectedProductIds.length} 个商品）？`,
+        content: '只删这些商品在本平台的方案（方案自己的规格/价格/图片），'
+          + '基础素材与其他方案不受影响。',
+        okButtonProps: { danger: true },
+        onOk: () => batchDeletePlans.mutate(
+          { productIds: selectedProductIds, platform: activePlatform },
+          {
+            onSuccess: (r) => {
+              message.success(r.deleted
+                ? `已删除 ${r.deleted} 个方案` : '选中的商品都没有该平台的方案')
+              setSelectedRowKeys([])
+            },
+            onError: (e) => message.error(e.message),
+          }),
+      })
+      return
+    }
     modal.confirm({
       title: `批量删除 ${selectedProductIds.length} 个商品？`,
       content: '商品数据与图片将移入回收目录，此操作不可撤销。',
       okButtonProps: { danger: true },
       onOk: () => bulk('delete', {}, '已批量删除'),
     })
+  }
+
+  // ---------- 一键翻译（跨境方案） ----------
+  /** 当前方案的模板：自定义方案（code=custom-<名称>）回落 custom 定义 */
+  const activeTemplate = useMemo(() => {
+    if (activePlatform === 'base') return undefined
+    return templates?.find((t) => t.code === activePlatform)
+      ?? templates?.find((t) => t.code === 'custom')
+  }, [templates, activePlatform])
+  /** 只给跨境平台出「一键翻译」（market 非 CN，如 eBay/AU） */
+  const translateAvailable = activePlatform !== 'base'
+    && activeTemplate != null && activeTemplate.market !== 'CN'
+
+  /** 一键翻译（v0.2.12 单按钮口径）：标题/描述/规格 AI 改写 + 属性/包装 gtx 直译，
+   *  模式按方案平台由后端自动推导，只改本方案 */
+  const translateAll = () => {
+    localizePlans.mutate(
+      { platform: activePlatform },
+      {
+        onSuccess: (r) => {
+          message.success(
+            `翻译完成：${r.products} 个商品、改写 ${r.texts} 处，另有 ${r.skipped} 个无需处理`
+            + (r.failed.length ? `，${r.failed.length} 处失败（见日志）` : ''))
+        },
+        onError: (e) => message.error(e.message),
+      })
+  }
+
+  /** 批量导出素材（v0.2.12）：选目录 → 当前视图全部商品按「货号-平台」子目录复制过去 */
+  const pickAssetFolder = async () => {
+    try {
+      const r = await pickFolder.mutateAsync()
+      if (r.path) setAssetExportRoot(r.path)
+    } catch (e) {
+      message.error((e as Error).message)
+    }
+  }
+
+  const runAssetExport = async () => {
+    try {
+      const r = await copyAssets.mutateAsync({
+        root: assetExportRoot, library,
+        platform: activePlatform === 'base' ? undefined : activePlatform,
+        includeVideo: assetExportVideo,
+        // 勾几个导几个（2026-09-24 用户口径）；没勾选 = 当前视图全部
+        productIds: selectedProductIds,
+      })
+      const scope = selectedProductIds.length
+        ? `勾选的 ${selectedProductIds.length} 个商品`
+        : '当前视图全部商品'
+      message.success(`已复制 ${r.copied} 个文件（${r.products.length} 个商品 · ${scope}）到 ${assetExportRoot}`
+        + (r.skipped.length
+          ? `；跳过未建方案：${r.skipped.slice(0, 5).join('、')}${r.skipped.length > 5 ? '…' : ''}`
+          : ''))
+      setAssetExportOpen(false)
+    } catch (e) {
+      message.error((e as Error).message)
+    }
+  }
+
+  const pickAssetImportFolder = async () => {
+    try {
+      const r = await pickFolder.mutateAsync()
+      if (r.path) setAssetImportRoot(r.path)
+    } catch (e) {
+      message.error((e as Error).message)
+    }
+  }
+
+  const runAssetImport = async () => {
+    try {
+      const r = await importAssets.mutateAsync({
+        root: assetImportRoot, library,
+        platform: activePlatform === 'base' ? undefined : activePlatform,
+      })
+      const withWarn = r.results.filter((x) => (x.missing_spec_values?.length ?? 0) > 0)
+      const failed = r.results.filter((x) => x.error)
+      message.success(`已传回 ${r.matched_products} 个商品到`
+        + `${activePlatform === 'base' ? '基础素材' : `「${activePlanLabel}」方案`}`
+        + (r.skipped.length ? `；跳过 ${r.skipped.length} 个（未建方案/非本库）` : ''))
+      if (withWarn.length) {
+        message.warning(`${withWarn.length} 个商品规格图有缺失（按规格值匹配，缺的不阻断）：`
+          + withWarn.slice(0, 3).map((x) => x.product_code).join('、')
+          + (withWarn.length > 3 ? '…' : ''))
+      }
+      if (failed.length) {
+        message.error(`${failed.length} 个商品传回失败：${failed.slice(0, 3).map((x) => x.product_code).join('、')}`)
+      }
+      if (r.matched_products === 0) {
+        // 一个都没匹配上：几乎都是「选了商品文件夹本身，而不是它的上一级总目录」
+        // （子目录变成 01-主图/02-详情图…，按货号匹配必然全落空，2026-09-23 用户实测）
+        modal.error({
+          title: '一个货号都没匹配上',
+          width: 520,
+          content: (
+            <div style={{ fontSize: 12.5, lineHeight: 1.9 }}>
+              「传回素材」要选的是<strong>总目录</strong>（里面是「货号-平台」子目录），
+              不是商品文件夹本身。
+              <br />
+              例如素材放在 <code>D:\素材\A0022-ebay</code>，这里要选 <code>D:\素材</code>。
+              <br />
+              只传一个商品的话，去该商品抽屉的「素材包」页签用「批量传回」直接选
+              <code>A0022-ebay</code> 那层。
+            </div>
+          ),
+        })
+      }
+      setAssetImportOpen(false)
+    } catch (e) {
+      message.error((e as Error).message)
+    }
   }
 
   // ---------- 自动定价 ----------
@@ -951,6 +1172,7 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           <div style={{ fontSize: 12.5, lineHeight: 1.9 }}>
             将重新采集 <b>{est.count}</b> 个商品 · 预计 <b>{est.minutes}</b> 分钟
             （每条间隔 {est.default_interval_seconds} 秒）<br />
+            如弹出 1688 登录或人机验证，请在浏览器完成；当前商品会等待，不跳下一条。<br />
             可能消耗 Firecrawl 额度最多 <b>{est.firecrawl_max * est.count}</b> 次<br />
             <span style={{ color: 'var(--label-3)' }}>
               只更新采集数据（货源价/库存/运费/上游状态），
@@ -1100,19 +1322,16 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
             maxTagCount={0}
             options={[
               { value: 'margin', label: '加成率低于目标' },
-              { value: 'override', label: '有参数覆盖' },
               { value: 'unorganized', label: '未整理' },
               { value: 'duplicate', label: '疑似同款重复' },
             ]}
             value={[
               filters.margin_below_target ? 'margin' : null,
-              filters.has_override ? 'override' : null,
               filters.unorganized ? 'unorganized' : null,
               filters.duplicate ? 'duplicate' : null,
             ].filter(Boolean) as string[]}
             onChange={(vals) => setFilter({
               margin_below_target: vals.includes('margin'),
-              has_override: vals.includes('override'),
               unorganized: vals.includes('unorganized'),
               duplicate: vals.includes('duplicate'),
             })}
@@ -1138,6 +1357,17 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           </button>
         </div>
         <div className="grow" />
+
+        {/* 参数覆盖（v0.2.9）：常显，编辑的是**当前方案那一套规则**，作用到该方案下全部商品 */}
+        <button
+          type="button"
+          className="btn sm"
+          title={`编辑「${activePlatform === 'base' ? '1688 方案' : activePlanLabel}」这一套规则（改值 / 开关 / 增删），只影响该方案`}
+          onClick={() => setOverrideOpen(true)}
+        >
+          <SlidersOutlined style={{ fontSize: 12 }} /> 参数覆盖
+        </button>
+        <div className="div" />
 
         {/* 方案在外围建（选中 N 个商品一次建好），详情页里不再新建。
             v0.2.3：点了弹窗选平台 / 自己起名，而不是直接套预设列表 */}
@@ -1165,12 +1395,44 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           <SyncOutlined /> 一键重新获取（{selectedProductIds.length}）
         </button>
 
+        {/* 一键翻译（v0.2.12 单按钮口径）：只给跨境方案显示（market 非 CN）。
+            标题/描述/规格 AI 改写 + 属性/包装 gtx 直译（强制无中文），
+            模式按方案平台自动推导，只改本方案 */}
+        {translateAvailable && (
+          <button
+            type="button"
+            className="btn sm"
+            disabled={localizePlans.isPending}
+            title={`为「${activePlanLabel}」方案生成全英文文案：标题/描述/规格 AI 改写，属性/包装 Google 直译（只改本方案）`}
+            onClick={translateAll}
+          >
+            <TranslationOutlined style={{ fontSize: 12 }} />
+            {localizePlans.isPending ? '翻译中…' : '一键翻译'}
+          </button>
+        )}
+
         <button
           type="button"
           className="btn sm"
           onClick={() => window.open(`/api/products/export?library=${library}`, '_blank')}
         >
           <DownloadOutlined style={{ fontSize: 12 }} /> 导出表格
+        </button>
+        <button
+          type="button"
+          className="btn sm"
+          title="把当前视图每个商品的主图/详情图/规格图复制到本地目录（每个商品一个子目录），改完图可整批传回"
+          onClick={() => setAssetExportOpen(true)}
+        >
+          <DownloadOutlined style={{ fontSize: 12 }} /> 导出素材
+        </button>
+        <button
+          type="button"
+          className="btn sm"
+          title="把改好的素材总目录传回：子目录按货号匹配商品，方案视图里归位到各商品自己的方案"
+          onClick={() => setAssetImportOpen(true)}
+        >
+          <InboxOutlined style={{ fontSize: 12 }} /> 传回素材
         </button>
         <button
           type="button"
@@ -1207,14 +1469,55 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
         <span className="pill gray no-dot">
           {total} 个商品 · {parents.reduce((n, r) => n + r.product.skus.length, 0)} 个 SKU（本页）
         </span>
+        {/* 当前方案（当前筛选范围）的库存总成本：Σ(库存 × 单件总成本)，含参数覆盖费用，
+            参数一改就跟着变；按的是筛选范围内全部商品，不只本页（2026-09-21 用户口径） */}
+        <span
+          className="pill no-dot red"
+          title={`当前${activePlatform === 'base' ? '基础素材' : `「${activePlanLabel}」方案`}的库存总成本 =`
+            + '范围内全部 SKU 的 库存数量 × 单件总成本 之和（单件总成本含参数覆盖的'
+            + '运费、佣金、提现费等，改参数后这个值实时变化；按筛选范围内全部商品统计，'
+            + '库存未知或算不出成本的规格不计入）'}
+        >
+          库存总成本&nbsp;
+          <b>{data?.stock_total_cost_cents != null ? fmt(data.stock_total_cost_cents) : '—'}</b>
+        </span>
         <span className={`pill no-dot ${selectedProductIds.length ? 'blue' : 'gray'}`}>
           已选 {selectedProductIds.length}
         </span>
         {selectedProductIds.length > 0 && (
           <>
             <div className="div" />
-            <button type="button" className="btn sm" onClick={bulkSetCategory}>设置分类</button>
-            <button type="button" className="btn sm" onClick={bulkSetStatus}>设置状态</button>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={activePlatform !== 'base'}
+              title={activePlatform !== 'base'
+                ? '分类属于基础素材；先切回 1688 方案再操作'
+                : '批量设置商品分类'}
+              onClick={bulkSetCategory}
+            >
+              设置分类
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              disabled={activePlatform !== 'base'}
+              title={activePlatform !== 'base'
+                ? '商品状态属于基础素材；方案里的上架状态请在方案里改'
+                : '批量设置商品状态'}
+              onClick={bulkSetStatus}
+            >
+              设置状态
+            </button>
+            <button
+              type="button"
+              className="btn sm"
+              title={'批量修改原运费（1688 采到的是单件发货运费；'
+                + '自己进货起批免运费就改成 0）。改动即时影响所有方案的成本试算'}
+              onClick={bulkSetShipping}
+            >
+              修改运费
+            </button>
             <button
               type="button"
               className="btn sm tinted"
@@ -1228,16 +1531,14 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
             </button>
             <button
               type="button"
-              className="btn sm"
-              disabled={activePlatform !== 'base'}
-              title={activePlatform !== 'base'
-                ? '参数覆盖作用于基础素材；先切回 1688 方案再操作'
-                : '清除商品级参数覆盖，恢复继承全局设置'}
-              onClick={() => bulk('clear_overrides', {}, '已清除参数覆盖')}
+              className="btn sm danger-ghost"
+              title={activePlatform === 'base'
+                ? '删除选中的商品（数据与图片移入回收目录）'
+                : '只删这些商品在本平台的方案，基础素材与其他方案不受影响'}
+              onClick={bulkDelete}
             >
-              清除覆盖
+              {activePlatform === 'base' ? '删除' : '删除方案'}
             </button>
-            <button type="button" className="btn sm danger-ghost" onClick={bulkDelete}>删除</button>
             <button type="button" className="btn sm ghost" onClick={() => setSelectedRowKeys([])}>取消选择</button>
           </>
         )}
@@ -1351,6 +1652,15 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
 
       {/* 商品详情侧栏 */}
       <ProductDetailDrawer productId={drawerId} platform={activePlatform} onClose={() => setDrawerId(null)} />
+      <PlanRulesModal
+        open={overrideOpen}
+        onClose={() => setOverrideOpen(false)}
+        platform={activePlatform === 'base' ? 'base' : activePlatform}
+        platformLabel={activePlatform === 'base' ? '1688 方案（基础素材）' : `${activePlanLabel}方案`}
+        scopeCount={activePlatform === 'base'
+          ? (overview?.total ?? 0)
+          : (planPlatforms.find((p) => p.platform === activePlatform)?.count ?? 0)}
+      />
 
       {/* 新建方案弹窗（v0.2.3）：选预设平台，或自己给方案起名；建好后顶部才出现切换条 */}
       <Modal
@@ -1391,6 +1701,78 @@ export default function ProductLibrary({ library = 'domestic' }: Props) {
           maxLength={20}
           onChange={(e) => { setCustomName(e.target.value); setPresetCode(null) }}
         />
+      </Modal>
+
+      {/* 批量导出素材弹窗（v0.2.12）：直接复制到本地目录，每商品一个「货号-平台」子目录 */}
+      <Modal
+        title="导出素材（复制到本地目录）"
+        open={assetExportOpen}
+        onCancel={() => setAssetExportOpen(false)}
+        width={580}
+        okText="开始复制"
+        cancelText="取消"
+        okButtonProps={{ disabled: !assetExportRoot.trim(), loading: copyAssets.isPending }}
+        onOk={runAssetExport}
+      >
+        <div style={{ fontSize: 12.5, color: 'var(--label-2)', lineHeight: 1.8, margin: '4px 0 12px' }}>
+          把商品的主图 / 详情图 / 规格图复制到你选的目录，每个商品一个「货号-平台」子目录，
+          改完图后可在详情抽屉「素材包」里整批传回归位。
+          <br />
+          <b>导出范围跟勾选走</b>：勾了多少个就导多少个（选 A0001 就只导 A0001；
+          选 10 个就导 10 个）；<b>一个都不勾 = 导出当前视图全部</b>
+          （{activePlatform === 'base' ? '基础素材' : `「${activePlanLabel}」方案`}）。
+          {activePlatform !== 'base' && ' 未建本方案的商品会自动跳过。'}
+        </div>
+        <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+          <Input
+            className="mono"
+            placeholder="目标目录，例如 C:\Users\你\Desktop\素材包"
+            value={assetExportRoot}
+            onChange={(e) => setAssetExportRoot(e.target.value)}
+          />
+          <button type="button" className="btn" onClick={pickAssetFolder}>
+            <DownloadOutlined style={{ fontSize: 12 }} /> 选择目录
+          </button>
+        </div>
+        <Checkbox checked={assetExportVideo}
+          onChange={(e) => setAssetExportVideo(e.target.checked)}>
+          包含视频（文件较大，默认只导图片）
+        </Checkbox>
+      </Modal>
+
+      {/* 批量传回素材弹窗（v0.2.12）：子目录按货号匹配商品，方案视图归位到各自方案 */}
+      <Modal
+        title="传回素材（按货号自动归位）"
+        open={assetImportOpen}
+        onCancel={() => setAssetImportOpen(false)}
+        width={580}
+        okText="开始传回"
+        cancelText="取消"
+        okButtonProps={{
+          disabled: !assetImportRoot.trim(), loading: importAssets.isPending,
+          danger: true,
+        }}
+        onOk={runAssetImport}
+      >
+        <div style={{ fontSize: 12.5, color: 'var(--label-2)', lineHeight: 1.8, margin: '4px 0 12px' }}>
+          选改好素材的<strong>总目录</strong>（里面是「货号-平台」子目录），
+          程序按子目录开头的货号匹配商品：
+          {activePlatform === 'base'
+            ? '归位到基础素材。'
+            : `归位到各商品自己的「${activePlanLabel}」方案（未建方案的商品自动跳过）。`}
+          传回前自动备份，可撤销；规格图按规格值匹配，缺了警告但不阻断。
+        </div>
+        <div style={{ display: 'flex', gap: 8 }}>
+          <Input
+            className="mono"
+            placeholder="素材总目录，例如 C:\Users\你\Desktop\素材包"
+            value={assetImportRoot}
+            onChange={(e) => setAssetImportRoot(e.target.value)}
+          />
+          <button type="button" className="btn" onClick={pickAssetImportFolder}>
+            <DownloadOutlined style={{ fontSize: 12 }} /> 选择目录
+          </button>
+        </div>
       </Modal>
 
       {/* 自动定价弹窗 */}

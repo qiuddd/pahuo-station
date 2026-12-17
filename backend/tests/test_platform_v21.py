@@ -237,6 +237,49 @@ def test_delete_draft_keeps_base_and_other_drafts(db, product):
         ProductImage.product_id == product.id).count() == 5
 
 
+def test_delete_plans_only_removes_that_platform(db, product):
+    """商品库切在方案视图点「删除」= 删方案：底座与其他方案都不动（2026-09-20 修）。
+
+    以前这个按钮走的是删商品接口，在 eBay 方案视图里一删，1688 底座连同图片
+    和其他方案全被删掉了。
+    """
+    ebay = ds.create_draft(db, product, "ebay")
+    ds.create_draft(db, product, "xiaohongshu")
+    base_sku_ids = sorted(s.id for s in product.skus)
+    base_image_ids = sorted(i.id for i in product.images)
+
+    assert ds.delete_plans(db, [product.id], "ebay") == 1
+
+    assert db.get(Product, product.id) is not None            # 商品还在
+    assert sorted(s.id for s in product.skus) == base_sku_ids  # 基础规格一行没少
+    assert sorted(i.id for i in product.images) == base_image_ids
+    assert db.get(PlatformDraft, ebay.id) is None             # 该方案没了
+    left = {d["platform"] for d in ds.product_plans(db, product)["drafts"]}
+    assert left == {"xiaohongshu"}
+
+
+def test_delete_plans_endpoint_skips_products_without_plan(db, product):
+    """接口层：只删指定平台的方案；没建过该方案的商品自动跳过，空选择直接报错。"""
+    from fastapi import HTTPException
+
+    from app.api.drafts import BatchDeletePlansIn, delete_plans_batch
+
+    ds.create_draft(db, product, "ebay")
+    other = Product(product_code="T200", source_platform="1688",
+                    source_title="没建过方案的商品")
+    db.add(other)
+    db.commit()
+
+    res = delete_plans_batch(BatchDeletePlansIn(
+        product_ids=[product.id, other.id], platform="ebay"), db)
+    assert res == {"deleted": 1}
+    assert db.get(Product, product.id) is not None
+    assert db.get(Product, other.id) is not None
+
+    with pytest.raises(HTTPException):
+        delete_plans_batch(BatchDeletePlansIn(product_ids=[], platform="ebay"), db)
+
+
 # ---------- 从底座同步 ----------
 
 def test_sync_adds_only_new_specs(db, product):
@@ -285,21 +328,110 @@ def test_sync_fills_missing_spec_images(db, product):
     assert row.local_sku_image_path
 
 
-# ---------- 规格文案映射 ----------
+# ---------- 规格文案映射（v0.2.12 已下线，守门：传了也不能有副作用） ----------
 
-def test_spec_mapping_applies_to_rows(db, product):
+def test_spec_text_mapping_removed(db, product):
     draft = ds.create_draft(db, product, "ebay")
-    ds.update_draft(db, draft, {"spec_text": {"黑色/带帽": "Black Hooded",
-                                              "白色": "White"}})
+    before = [json.loads(r.work_specification_json) for r in _rows(draft)]
+    ds.update_draft(db, draft, {"spec_text": {"黑色/带帽": "Black Hooded"},
+                                "default_price_cents": 9900,
+                                "default_stock": 5})
     db.refresh(draft)
-    values = []
-    for row in _rows(draft):
-        values += [i["value"] for i in ds.localized_spec(row, draft)]
-    assert "Black Hooded" in values and "White" in values
-    # 底座规格没被改
-    base_values = [i["value"] for s in product.skus
-                   for i in json.loads(s.work_specification_json)]
-    assert "黑色/带帽" in base_values
+    assert draft.default_price_cents is None
+    assert draft.default_stock is None
+    assert [json.loads(r.work_specification_json) for r in _rows(draft)] == before
+    # localized_spec 不再吃 draft 参数（映射层已删）
+    assert ds.localized_spec(_rows(draft)[0])[0]["value"] == "黑色/带帽"
+
+
+def test_no_default_price_fallback(db, product):
+    """v0.2.12：行没定价就如实报未定价，不再拿方案默认售价兜底。"""
+    draft = ds.create_draft(db, product, "ebay")
+    row = _rows(draft)[0]
+    row.list_price_cents = None
+    db.commit()
+
+    result = ds.score_draft(db, product, draft)
+    item = next(i for i in result["items"] if i["key"] == "priced")
+    assert item["passed"] is False and "1 个" in item["detail"]
+
+    payload = ds.serialize_draft(db, product, draft)
+    unpriced = next(s for s in payload["skus"]
+                    if s["internal_sku_code"] == row.internal_sku_code)
+    assert unpriced["draft_price_cents"] is None
+
+
+def test_bulk_set_shipping_fee(db, product):
+    """批量修改原运费（v0.2.12）：0 = 起批免运费，空 = 清除，负数拒绝。"""
+    from app.services import product_service as ps
+    assert product.source_shipping_fee_cents == 500
+    ps.bulk_update(db, "set_shipping_fee", [product.id], {"shipping_fee_cents": 0})
+    db.refresh(product)
+    assert product.source_shipping_fee_cents == 0
+    ps.bulk_update(db, "set_shipping_fee", [product.id], {"shipping_fee_cents": None})
+    db.refresh(product)
+    assert product.source_shipping_fee_cents is None
+    with pytest.raises(ValueError):
+        ps.bulk_update(db, "set_shipping_fee", [product.id],
+                       {"shipping_fee_cents": -1})
+
+
+# ---------- 素材包导出/传回（v0.2.12：方案删掉的规格不再出包 + 直接复制） ----------
+
+def test_asset_items_spec_filtered_by_plan_rows(db, product):
+    """方案里删掉的规格，其规格图不再出现在素材包（A0022 用户口径）。"""
+    from app.services import image_asset_service as ias
+    draft = ds.create_draft(db, product, "ebay")
+    items = ias.asset_items(db, product, draft)
+    assert {i["spec_value"] for i in items["spec"]} == {"黑色/带帽", "白色"}
+
+    row = next(r for r in draft.skus
+               if json.loads(r.work_specification_json)[0]["value"] == "白色")
+    ds.delete_draft_sku(db, draft, row)
+    db.expire(draft, ["skus"])
+    items = ias.asset_items(db, product, draft)
+    assert {i["spec_value"] for i in items["spec"]} == {"黑色/带帽"}, \
+        "删掉的规格（含图片组遗留的孤儿规格图）不该再出包"
+
+
+def test_copy_asset_package_to_folder(db, product, tmp_path):
+    """导出 = 直接复制到本地目录：无 商品信息.txt，四类目录齐全，
+    重复导出受管子目录先清后拷（文件数不翻倍）。"""
+    from app.services import image_asset_service as ias
+    draft = ds.create_draft(db, product, "ebay")
+    dest = tmp_path / "out"
+    r = ias.copy_asset_package(db, product, draft, dest, include_video=True)
+    assert r["copied"] >= 1
+    assert (dest / "01-主图").is_dir() and (dest / "03-规格图").is_dir()
+    assert (dest / "04-视频").is_dir()
+    assert not (dest / "商品信息.txt").exists(), "商品信息不该进素材包"
+    n_first = sum(1 for p in dest.rglob("*") if p.is_file())
+    ias.copy_asset_package(db, product, draft, dest, include_video=True)
+    n_second = sum(1 for p in dest.rglob("*") if p.is_file())
+    assert n_second == n_first, "重复导出不该堆积旧文件"
+
+
+def test_import_draft_ignores_deleted_spec_files(db, product, tmp_path):
+    """传回方案：方案里删掉的规格，包里多出的 spec-xxx 文件被忽略不写回。"""
+    from app.services import image_asset_service as ias
+    draft = ds.create_draft(db, product, "ebay")
+    row = next(r for r in draft.skus
+               if json.loads(r.work_specification_json)[0]["value"] == "白色")
+    ds.delete_draft_sku(db, draft, row)
+    db.expire(draft, ["skus"])
+
+    folder = tmp_path / "pack"
+    (folder / "01-主图").mkdir(parents=True)
+    (folder / "03-规格图").mkdir()
+    (folder / "01-主图" / "main-01.jpg").write_bytes(b"new-main")
+    (folder / "03-规格图" / "spec-黑色_带帽.jpg").write_bytes(b"new-black")
+    (folder / "03-规格图" / "spec-白色.jpg").write_bytes(b"orphan")
+
+    r = ias.import_asset_folder(db, product, str(folder), "draft", draft)
+    assert r["imported"]["spec"] == 1, "只有方案现存规格的规格图被归位"
+    db.expire(draft, ["images"])          # expire_on_commit=False，集合是提交前的旧引用
+    values = {img.spec_value for img in draft.images if img.image_type == "spec"}
+    assert values == {"黑色/带帽"}, "孤儿规格不应被写回"
 
 
 # ---------- 按规格值批量设上下架 ----------
@@ -411,12 +543,18 @@ def test_readiness_counts_only_listed_rows(db, product):
     assert listed_item["passed"] is False
 
 
-def test_readiness_spec_localized_after_mapping(db, product):
+def test_readiness_spec_localized_after_edit(db, product):
+    """海外方案规格值改成英文后就绪度得分（映射已删，直接改行编辑稿）。"""
     draft = ds.create_draft(db, product, "ebay")
     ds.update_draft(db, draft, {
-        "title": "Pet Plush Toy", "description": "Cute plush toy",
-        "spec_text": {"黑色/带帽": "Black Hooded", "白色": "White"}})
-    db.refresh(draft)
+        "title": "Pet Plush Toy", "description": "Cute plush toy"})
+    for r in _rows(draft):
+        spec = json.loads(r.work_specification_json)
+        for item in spec:
+            item["value"] = {"黑色/带帽": "Black Hooded", "白色": "White"}.get(
+                item["value"], item["value"])
+        r.work_specification_json = json.dumps(spec, ensure_ascii=False)
+    db.commit()
     result = ds.score_draft(db, product, draft)
     item = next(i for i in result["items"] if i["key"] == "spec_localized")
     assert item["passed"] is True
@@ -668,6 +806,121 @@ def test_import_empty_folder_keeps_everything(db, product, tmp_path):
     assert res["imported"]["main"] == 0
     assert db.query(ProductImage).filter(
         ProductImage.product_id == product.id).count() == 5
+
+
+def test_import_draft_twice_is_idempotent(db, product, tmp_path):
+    """同包传回两次（压图重传场景）：整类重建，绝不追加重复行。
+
+    2026-09-23 用户实测「同名图重传后每类多一张一模一样的」——事后查明是
+    后端旧进程内存里的追加式实现，磁盘代码本就是重建语义。本用例锁死
+    「同名重传 = 覆盖」，防止再退化。
+    """
+    ebay = ds.create_draft(db, product, "ebay")
+    folder = _make_package_folder(tmp_path)
+    ias.import_asset_folder(db, product, str(folder), "draft", ebay)
+
+    def snapshot():
+        db.expire(ebay, ["images"])
+        rows = list(ebay.images)
+        pick = lambda t: sorted(r.local_path for r in rows if r.image_type == t)
+        return {t: pick(t) for t in ("main", "detail", "spec")}
+
+    first = snapshot()
+    assert len(first["main"]) == 1 and len(first["detail"]) == 2
+
+    # 第二次传回：命名数量不变，只换内容（模拟压缩后重传）
+    (folder / "01-主图" / "main-01.jpg").write_bytes(b"compressed-main-1")
+    ias.import_asset_folder(db, product, str(folder), "draft", ebay)
+
+    second = snapshot()
+    assert second == first, "同包重传必须整类重建，不能多出重复行"
+    db.expire(ebay, ["images"])
+    main_row = next(r for r in ebay.images if r.image_type == "main")
+    assert (ias.DATA_DIR / main_row.local_path).read_bytes() == b"compressed-main-1"
+
+
+def test_translated_spec_values_bridge_export_and_import(db, product, tmp_path):
+    """翻译把方案规格值改成外文后，规格图链路必须仍然通畅（2026-09-23 用户实测）。
+
+    方案行 work=英文、图片行/底座还挂中文源值（旧数据未同步的状态）：
+    导出按英文现值命名出包；传回英文命名与旧中文命名的文件都能归位。
+    """
+    ebay = ds.create_draft(db, product, "ebay")
+    mapping = {"黑色/带帽": "Black w/ Hood", "白色": "White"}
+    for r in _rows(ebay):
+        spec = json.loads(r.work_specification_json)
+        spec[0]["value"] = mapping[spec[0]["value"]]
+        r.work_specification_json = json.dumps(spec, ensure_ascii=False)
+    db.commit()
+
+    # 导出：规格图按方案现值（英文）命名，内容取底座/图片行里的旧文件
+    items = ias.asset_items(db, product, ebay)
+    names = [i["name"] for i in items["spec"]]
+    assert any("Black w_ Hood" in n for n in names), names
+    assert any("White" in n for n in names), names
+    assert not any("黑色" in n or "白色" in n for n in names), names
+
+    # 传回：英文命名的包能归位
+    folder = tmp_path / "pack-en"
+    (folder / "03-规格图").mkdir(parents=True)
+    (folder / "03-规格图" / "spec-Black w_ Hood.jpg").write_bytes(b"img-black-en")
+    res = ias.import_asset_folder(db, product, str(folder), "draft", ebay)
+    assert res["imported"]["spec"] == 1
+    assert res["missing_spec_values"] == ["White"]
+    db.expire(ebay, ["images"])
+    own = [r for r in ebay.images if r.image_type == "spec" and r.local_path
+           and "/platform/ebay/" in r.local_path]
+    assert len(own) == 1 and own[0].spec_value == "Black w/ Hood"
+
+    # 传回：旧中文命名的包（翻译前的导出）也能按别名归位；包里没有的规格照常报缺失
+    folder2 = tmp_path / "pack-legacy"
+    (folder2 / "03-规格图").mkdir(parents=True)
+    (folder2 / "03-规格图" / "spec-白色.jpg").write_bytes(b"img-white-legacy")
+    res2 = ias.import_asset_folder(db, product, str(folder2), "draft", ebay)
+    assert res2["imported"]["spec"] == 1
+    assert res2["missing_spec_values"] == ["Black w/ Hood"]
+
+
+def test_copy_batch_respects_product_ids(db, product, tmp_path):
+    """导出素材勾几个导几个：product_ids 过滤（2026-09-24 用户实测「选一个也全导」）。"""
+    from app.api.drafts import CopyAssetBatchIn, copy_asset_package_batch
+
+    p2 = Product(product_code="T101", source_platform="1688",
+                 source_product_id="101", source_title="第二件",
+                 source_url="https://detail.1688.com/offer/101.html",
+                 source_shipping_fee_cents=500, manual_sale_status="unlisted")
+    db.add(p2)
+    db.commit()
+
+    payload = CopyAssetBatchIn(root=str(tmp_path / "out"), library="domestic",
+                               product_ids=[product.id])
+    res = copy_asset_package_batch(payload, db)
+    assert [x["product_code"] for x in res["products"]] == ["T100"], "勾了谁就只导谁"
+
+    payload_all = CopyAssetBatchIn(root=str(tmp_path / "out2"), library="domestic")
+    res2 = copy_asset_package_batch(payload_all, db)
+    assert sorted(x["product_code"] for x in res2["products"]) == ["T100", "T101"]
+
+
+def test_update_draft_sku_overwrites_existing_spec_image(db, product):
+    """抽屉单独换规格图：图片组里已有规格图行（own/共享）时必须覆盖指向，
+    否则上传成功但抽屉/导出/上架包永远显示旧图（2026-09-23 用户实测）。"""
+    ebay = ds.create_draft(db, product, "ebay")
+    row = _rows(ebay)[0]
+    db.expire(ebay, ["images"])
+    before = next(i for i in ebay.images
+                  if i.image_type == "spec" and (i.spec_value or "") == "黑色/带帽")
+    assert before.local_path, "create_draft 出的规格图行应带路径（own 或共享）"
+
+    new_rel = "products/domestic/T100/platform/ebay/spec-new.jpg"
+    _write(ias.DATA_DIR / new_rel, b"new-upload")
+    ds.update_draft_sku(db, ebay, row, {"local_sku_image_path": new_rel})
+
+    db.expire(ebay, ["images"])
+    img = next(i for i in ebay.images
+               if i.image_type == "spec" and (i.spec_value or "") == "黑色/带帽")
+    assert img.local_path == new_rel, "已有规格图行也必须被替换指向"
+    assert ds.draft_image_for_sku(ebay, row, {}) == new_rel
 
 
 # ---------- F6 清空 + 上传 ----------

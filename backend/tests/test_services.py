@@ -6,13 +6,14 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db import Base
-from app.models import (AppSettings, Product, ProductRuleOverride,
-                        PricingRuleDefinition)
+from app.models import AppSettings, PricingRuleDefinition, Product
+from app.models.pricing import BASE_PLATFORM
 from app.scrapers.alibaba1688.models import (ScrapedProduct, ScrapedShop,
                                              ScrapedSku)
+from app.services import draft_service as ds
 from app.services import product_service as ps
 from app.services.import_service import save_product_from_scrape
-from app.services.pricing_service import resolve_rules
+from app.services.pricing_service import rules_for_platform
 from app.services.product_service import DuplicateProductError
 from app.services.settings_service import ensure_defaults
 
@@ -76,31 +77,36 @@ def test_sku_codes(db):
     assert [s.internal_sku_code for s in product.skus] == ["A0001-001", "A0001-002"]
 
 
-def test_global_inheritance_and_override(db):
-    """验收用例 F：全局 ¥5，A002 覆盖 ¥8；全局改 ¥6 后 A001=6 A002=8（PRD #144）。"""
+def test_plan_rule_sets_are_independent(db):
+    """验收用例 F（v0.2.9 口径）：规则按方案各存一套，base 与方案改值互不影响。"""
     p1 = save_product_from_scrape(db, _scraped("111"), "u1")
     p2 = save_product_from_scrape(db, _scraped("222"), "u2")
-    shipping = db.execute(select(PricingRuleDefinition).where(
+    base_shipping = db.execute(select(PricingRuleDefinition).where(
+        PricingRuleDefinition.platform == BASE_PLATFORM,
         PricingRuleDefinition.system_key == "shipping")).scalars().one()
 
-    def shipping_value(product_id):
-        rules, _ = resolve_rules(db, product_id)
+    def shipping_value(platform):
+        rules, _ = rules_for_platform(db, platform)
         return next(r.value for r in rules if r.system_key == "shipping")
 
-    assert shipping_value(p1.id) == 500
-    assert shipping_value(p2.id) == 500
+    assert shipping_value(BASE_PLATFORM) == 500
 
-    db.add(ProductRuleOverride(product_id=p2.id,
-                               rule_definition_id=shipping.id,
-                               override_value=800))
-    db.commit()
-    assert shipping_value(p1.id) == 500
-    assert shipping_value(p2.id) == 800
+    # eBay 方案首次使用：从 base 深拷贝一整套
+    ds.create_draft(db, p1, "ebay")
+    assert shipping_value("ebay") == 500
 
-    shipping.default_value = 600
+    ebay_shipping = db.execute(select(PricingRuleDefinition).where(
+        PricingRuleDefinition.platform == "ebay",
+        PricingRuleDefinition.system_key == "shipping")).scalars().one()
+    ebay_shipping.default_value = 800
     db.commit()
-    assert shipping_value(p1.id) == 600
-    assert shipping_value(p2.id) == 800
+    assert shipping_value("ebay") == 800
+    assert shipping_value(BASE_PLATFORM) == 500        # 底座不受影响
+
+    base_shipping.default_value = 600
+    db.commit()
+    assert shipping_value(BASE_PLATFORM) == 600
+    assert shipping_value("ebay") == 800               # 方案不受影响
 
 
 def test_effective_status_out_of_stock(db):
@@ -195,7 +201,7 @@ def test_sku_page_order_follows_snapshot(db, tmp_path, monkeypatch):
                           file_path=rel))
     db.commit()
     db.refresh(product)
-    rules, esettings = resolve_rules(db)
+    rules, esettings = rules_for_platform(db)
     out = ps.serialize_product(db, product, rules, esettings, 50)
     # 页面顺序：红S, 红M, 蓝M；页面上没有的「绿」排最后（保持组内稳定）
     codes = [s["internal_sku_code"] for s in out["skus"]]
@@ -216,7 +222,7 @@ def test_sku_page_order_bad_snapshot_path_fallback(db, tmp_path, monkeypatch):
     db.commit()
     db.refresh(product)
     assert ps.page_prop_order(db, product) is not None
-    rules, esettings = resolve_rules(db)
+    rules, esettings = rules_for_platform(db)
     out = ps.serialize_product(db, product, rules, esettings, 50)
     assert [s["internal_sku_code"] for s in out["skus"]] == \
         ["C0002-003", "C0002-002", "C0002-001"]
@@ -228,7 +234,7 @@ def test_sku_order_without_snapshot_unchanged(db, tmp_path, monkeypatch):
     monkeypatch.setattr(ps, "RAW_DIR", tmp_path / "raw")
     product = _mk_matrix_product(
         db, "C0003", [("蓝", "M"), ("红", "M"), ("红", "S")])
-    rules, esettings = resolve_rules(db)
+    rules, esettings = rules_for_platform(db)
     out = ps.serialize_product(db, product, rules, esettings, 50)
     assert [s["internal_sku_code"] for s in out["skus"]] == \
         ["C0003-001", "C0003-002", "C0003-003"]

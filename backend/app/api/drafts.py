@@ -122,6 +122,81 @@ def create_plans_batch(payload: BatchPlanIn, db: Session = Depends(get_db)):
             "created_count": len(created), "skipped_count": len(skipped)}
 
 
+class BatchDeletePlansIn(BaseModel):
+    """商品库切在某个平台的方案视图里点「删除」：删的是方案，不是商品。"""
+    product_ids: list[int]
+    platform: str
+
+
+@router.post("/products/plans/batch-delete")
+def delete_plans_batch(payload: BatchDeletePlansIn, db: Session = Depends(get_db)):
+    """批量删除方案：只删这些商品在指定平台的方案，基础素材与其他方案完全不动。
+
+    （商品库的「删除」按钮在方案视图下走这里——2026-09-20 修：
+    以前它走的是删商品接口，会把 1688 底座连同图片一起删掉。）
+    """
+    if not payload.product_ids:
+        raise HTTPException(400, "请先选择商品")
+    deleted = ds.delete_plans(db, payload.product_ids, payload.platform)
+    return {"deleted": deleted}
+
+
+class TranslatePlansIn(BaseModel):
+    """一键翻译（2026-09-21）：把方案里的中文文案翻译成英文。
+
+    只动方案自己的 title/subtitle/description 与规格行，基础素材不变；
+    product_ids 为空 = 该平台全部方案。
+    """
+    platform: str
+    product_ids: list[int] = []
+
+
+@router.post("/products/plans/translate")
+def translate_plans(payload: TranslatePlansIn, db: Session = Depends(get_db)):
+    from app.services import translation_service as ts
+
+    if not payload.platform or payload.platform == "base":
+        raise HTTPException(400, "请指定要翻译的平台方案")
+    result = ts.translate_plan_texts(db, payload.platform,
+                                     payload.product_ids or None)
+    return result
+
+
+class LocalizePlansIn(BaseModel):
+    """一键翻译（v0.2.12 单按钮口径）：标题/副标题/描述/规格走 DeepSeek AI 改写，
+    商品属性/包装信息走 Google gtx 逐字段直译（副本强制无中文）。
+
+    只动方案自己的 draft_* 数据，基础素材不变；product_ids 为空 = 该平台全部方案。
+    mode 可不传：按方案平台自动推导（ebay→ebay_au，亚马逊系→amazon_au）。
+    """
+    platform: str
+    mode: Optional[str] = None
+    product_ids: list[int] = []
+
+
+@router.get("/products/plans/localize-modes")
+def list_localize_modes():
+    """返回支持的本地化模式列表（调试用；界面已改为单按钮自动推导）。"""
+    from app.services import localization_service as ls
+    return {"modes": ls.list_modes()}
+
+
+@router.post("/products/plans/localize")
+def localize_plans(payload: LocalizePlansIn, db: Session = Depends(get_db)):
+    from app.services import localization_service as ls
+
+    if not payload.platform or payload.platform == "base":
+        raise HTTPException(400, "请指定要本地化的平台方案")
+    try:
+        result = ls.localize_plan_texts(db, payload.platform, payload.mode,
+                                        payload.product_ids or None)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except RuntimeError as e:
+        raise HTTPException(500, str(e))
+    return result
+
+
 @router.patch("/drafts/{draft_id}")
 def patch_draft(draft_id: int, payload: dict, db: Session = Depends(get_db)):
     draft = _get_draft(db, draft_id)
@@ -516,6 +591,88 @@ def import_asset_batch(product_id: int, payload: dict, db: Session = Depends(get
     draft = _get_draft(db, payload["draft_id"]) if (payload or {}).get("draft_id") else None
     try:
         return ias.import_asset_batch(db, root, target, draft)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class CopyAssetPackageIn(BaseModel):
+    """导出素材 = 直接复制到本机目录（v0.2.12：文件就在本机，不走浏览器 zip 下载）。"""
+    folder: str
+    draft_id: Optional[int] = None
+    include_video: bool = True
+
+
+@router.post("/products/{product_id}/asset-package/copy")
+def copy_asset_package(product_id: int, payload: CopyAssetPackageIn,
+                       db: Session = Depends(get_db)):
+    from pathlib import Path
+
+    product = _get_product(db, product_id)
+    draft = _get_draft(db, payload.draft_id) if payload.draft_id else None
+    if draft is not None and draft.product_id != product_id:
+        raise HTTPException(400, "方案不属于该商品")
+    if not payload.folder:
+        raise HTTPException(400, "请先选择目标目录")
+    try:
+        return ias.copy_asset_package(db, product, draft, Path(payload.folder),
+                                      payload.include_video)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class CopyAssetBatchIn(BaseModel):
+    """批量导出素材：库页工具栏「导出素材」，按当前库+方案视图复制到 root 下
+    每商品一个「货号-平台」子目录（与批量传回的匹配规则一致）。
+    product_ids 给定时只导勾选的那些（勾几个导几个，2026-09-24 用户口径）；
+    为空 = 当前视图全部。"""
+    root: str
+    library: str = "domestic"
+    platform: Optional[str] = None
+    include_video: bool = False
+    product_ids: list[int] = []
+
+
+@router.post("/products/asset-package/copy-batch")
+def copy_asset_package_batch(payload: CopyAssetBatchIn,
+                             db: Session = Depends(get_db)):
+    from pathlib import Path
+
+    if not payload.root:
+        raise HTTPException(400, "请先选择目标目录")
+    stmt = select(Product)
+    if payload.product_ids:
+        stmt = stmt.where(Product.id.in_(payload.product_ids))
+    if payload.library == "domestic":
+        stmt = stmt.where(Product.source_platform == "1688")
+    elif payload.library == "overseas":
+        stmt = stmt.where(Product.source_platform != "1688")
+    products = db.execute(stmt).scalars().unique().all()
+    if not products:
+        raise HTTPException(400, "该库没有商品")
+    try:
+        return ias.copy_asset_package_batch(
+            db, products, payload.platform or None, Path(payload.root),
+            payload.include_video)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+
+
+class ImportAssetBatchIn(BaseModel):
+    """批量传回素材（库页工具栏「传回素材」，v0.2.12）：root 下的子目录按货号
+    匹配商品；方案视图里每个商品归位到它自己的方案，未建方案的商品跳过。"""
+    root: str
+    library: str = "domestic"
+    platform: Optional[str] = None
+
+
+@router.post("/products/asset-package/import-batch")
+def import_asset_package_batch_all(payload: ImportAssetBatchIn,
+                                   db: Session = Depends(get_db)):
+    if not payload.root:
+        raise HTTPException(400, "请先选择素材总目录")
+    try:
+        return ias.import_asset_batch(db, payload.root, "base", None,
+                                      payload.platform or None, payload.library)
     except ValueError as e:
         raise HTTPException(400, str(e))
 

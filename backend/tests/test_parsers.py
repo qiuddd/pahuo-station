@@ -61,16 +61,16 @@ def test_parse_fixture_skus():
     sku1 = product.skus[0]
     assert sku1.source_sku_id == "4288111"
     assert sku1.spec == [{"name": "颜色", "value": "黑色"}]
-    assert sku1.price_cents == 500      # 一件代发价（PRD #28）
-    assert sku1.price_certain is True
+    assert sku1.price_cents is None      # fixture 没有规格行价，不能用接口价顶替
+    assert sku1.price_certain is False
     assert sku1.stock == 126
     sku2 = product.skus[1]
     assert sku2.stock == 0
     sku3 = product.skus[2]
     assert sku3.spec == [{"name": "颜色", "value": "蓝色"},
                          {"name": "套餐", "value": "套餐一"}]
-    # 无 SKU 价时回退商品级价格
-    assert sku3.price_cents == 500
+    # 商品级价格也不能回填采购价
+    assert sku3.price_cents is None
 
 
 def test_parse_fixture_tier_prices():

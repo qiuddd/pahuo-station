@@ -1,5 +1,6 @@
 import { App, Tooltip } from 'antd'
-import { InfoCircleOutlined } from '@ant-design/icons'
+import { InfoCircleOutlined, SyncOutlined } from '@ant-design/icons'
+import { useIsFetching, useQueryClient } from '@tanstack/react-query'
 import { useImageAudit, useTextAudit } from '../api/hooks'
 import { ReadinessCard } from './Readiness'
 import type { PlatformDraft, Product } from '../api/types'
@@ -15,6 +16,9 @@ const KIND_LABELS: Record<string, string> = {
   title_too_long: '标题超长',
 }
 
+/** 体检涉及的查询键前缀（重新体检按钮 + 转圈判断都用它） */
+const AUDIT_KEYS = ['image-audit', 'text-audit', 'readiness', 'readiness-all']
+
 interface Props {
   product: Product
   draft: PlatformDraft | null   // null = 基础素材
@@ -22,8 +26,20 @@ interface Props {
 
 /** 体检（V2.1 F10 就绪度 / F16 图片体检 / F17 文案合规）—— 当前平台的待办清单。 */
 export default function AuditPane({ product, draft }: Props) {
+  const qc = useQueryClient()
   const { data: img, isLoading: imgLoading } = useImageAudit(product.id, draft?.id ?? null)
   const { data: txt, isLoading: txtLoading } = useTextAudit(product.id, draft?.id ?? null)
+  // 任一体检查询在请求中就转圈（就绪度卡片里的查询也算）
+  const fetching = useIsFetching({
+    predicate: (q) => AUDIT_KEYS.includes(String(q.queryKey[0])),
+  })
+
+  /** 重新体检：作废全部体检缓存按当前数据重算（改过定价/翻译/换图后用） */
+  const refresh = () => {
+    for (const key of AUDIT_KEYS) {
+      qc.invalidateQueries({ queryKey: [key] })
+    }
+  }
 
   const imgCounts = img?.counts
   const problems = (imgCounts?.missing ?? 0) + (imgCounts?.small ?? 0)
@@ -32,6 +48,17 @@ export default function AuditPane({ product, draft }: Props) {
   return (
     <div className="scroller">
       <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
+        {/* ── 重新体检 ── */}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', alignItems: 'center', gap: 10 }}>
+          <span style={{ fontSize: 12, color: 'var(--label-3)' }}>
+            改过定价 / 翻译 / 换图后点一下，按当前数据重新检查
+          </span>
+          <button type="button" className="btn sm" disabled={fetching > 0} onClick={refresh}>
+            <SyncOutlined spin={fetching > 0} style={{ fontSize: 12 }} />
+            <span style={{ marginLeft: 5 }}>{fetching > 0 ? '体检中…' : '重新体检'}</span>
+          </button>
+        </div>
+
         {draft && <ReadinessCard draftId={draft.id} defaultOpen />}
 
         {/* ── 图片体检 ── */}

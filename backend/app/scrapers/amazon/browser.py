@@ -65,12 +65,15 @@ async def get_context():
             raise BrowserLaunchError(f"亚马逊浏览器启动失败：{msg}")
 
 
-async def switch_to_headed() -> None:
-    """切换为有头浏览器（同一 profile，登录态保留），供人工接管验证。"""
+async def switch_to_headed():
+    """切换为有头浏览器（同一 profile，登录态保留），供人工接管验证。
+
+    返回切换后的上下文（调用方要用它开验证页；曾经漏了 return，见 1688 同名函数注释）。
+    """
     global _context, _headless
     async with _lock:
         if not _headless:
-            return
+            return _context
         if _context is not None:
             try:
                 await _context.close()
@@ -81,6 +84,7 @@ async def switch_to_headed() -> None:
             _context = await _launch(headless=False)
             _headless = False
             logger.info("亚马逊已切换为有头浏览器，等待人工接管验证")
+            return _context
         except Exception as e:  # noqa: BLE001
             logger.exception("亚马逊切换有头浏览器失败")
             raise BrowserLaunchError(f"亚马逊切换有头浏览器失败：{e}")

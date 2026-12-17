@@ -1,5 +1,6 @@
 """备份还原 / 保留上限 / 目录选择弹窗接口测试。"""
 import json
+import os
 import sqlite3
 import zipfile
 
@@ -90,6 +91,38 @@ def test_restore_rejects_bad_names(db, sandbox):
         bs.restore_backup(db, "../app.db")
     with pytest.raises(ValueError):
         bs.restore_backup(db, "backup-20990101-000000.zip")  # 不存在
+
+
+@pytest.mark.skipif(os.name != "nt", reason="换不掉被占用的文件是 Windows 的行为")
+def test_restore_gives_up_cleanly_when_db_locked(db, sandbox, monkeypatch):
+    """数据库被占用时：还原报错但数据零改动（旧库放回原处、图片没动）。
+
+    2026-09-20 修的问题：还原接口原来先 dispose 再 db.close()，请求会话的连接
+    还进了已丢弃的旧池，SQLite 句柄一直不放 → 换库必然 WinError 32，还原从来没成功过。
+    """
+    name = bs.create_backup(db)
+    db_path = sandbox / "app.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute("INSERT INTO t VALUES (2)")
+    conn.commit()
+    conn.close()
+    (sandbox / "products" / "pic.txt").write_text("changed", encoding="utf-8")
+
+    lock = sqlite3.connect(str(db_path))         # 没关掉的连接 = 文件被占用
+    lock.execute("SELECT * FROM t").fetchall()
+    monkeypatch.setattr(bs, "SWAP_RETRY_TIMES", 2)
+    monkeypatch.setattr(bs, "SWAP_RETRY_INTERVAL", 0)
+    try:
+        with pytest.raises(OSError):
+            bs.restore_backup(db, name)
+    finally:
+        lock.close()
+
+    # 数据既没被换掉也没丢：备份后新增的行还在，图片也还是改过的版本
+    assert _sandbox_rows(db_path) == [(1,), (2,)]
+    assert (sandbox / "products" / "pic.txt").read_text(encoding="utf-8") == "changed"
+    # 挪出去的旧库文件要放回原位，不能留残骸
+    assert not (sandbox / ".restore-old.db").exists()
 
 
 def test_prune_keeps_at_most_seven(db, sandbox):

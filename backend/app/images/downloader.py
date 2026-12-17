@@ -33,7 +33,7 @@ def _ext_from_url(url: str) -> str:
 
 
 async def download_images(items: list[dict], product_code: str,
-                          lib: str = "domestic") -> list[dict]:
+                          lib: str = "domestic", strict: bool = False) -> list[dict]:
     """items: [{source_url, image_type}]，保持原始顺序；返回已保存记录。
 
     URL 与文件 hash 去重（PRD #24）：工作图片列表默认去除完全重复图片。
@@ -60,6 +60,8 @@ async def download_images(items: list[dict], product_code: str,
                 content = resp.content
             except Exception as e:
                 logger.warning("图片下载失败 [%s]：%s", url, e)
+                if strict:
+                    raise ValueError(f"图片下载失败：{url}") from e
                 continue
             file_hash = hashlib.sha256(content).hexdigest()
             if file_hash in seen_hashes:
@@ -115,7 +117,8 @@ async def download_video(source_url: str, product_code: str,
 
 
 async def download_sku_images(skus: list, product_code: str,
-                              lib: str = "domestic") -> dict[int, str]:
+                              lib: str = "domestic",
+                              strict: bool = False) -> dict[int, str]:
     """下载 SKU 规格图到 products/{lib}/{code}/sku/{internal_sku_code}.{ext}。
 
     返回 {sku_id: local_path}（仅成功下载的）。带 Referer 请求规避防盗链。
@@ -138,6 +141,8 @@ async def download_sku_images(skus: list, product_code: str,
                 content = resp.content
             except Exception as e:
                 logger.warning("规格图下载失败 [%s]：%s", url, e)
+                if strict:
+                    raise ValueError(f"规格图下载失败：{url}") from e
                 continue
             file_name = f"{sku.internal_sku_code}{_ext_from_url(url)}"
             (directory / file_name).write_bytes(content)

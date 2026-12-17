@@ -70,6 +70,150 @@ def test_parse_sales_count_variants():
     assert f("无") is None
 
 
+# ---------- 页面级批发阶梯（2026-09-21 A0022 采样） ----------
+
+def _dropship_raw(prices=("3.76", "3.76", "3.76")):
+    """一件代发 offer 的最小结构：XHR skuInfoMap 全是代发价，
+    真实批发阶梯只在内嵌 orderParam 的 skuParam.skuRangePrices（A0022 实采）。"""
+    colors = ["绿色六爪球", "红色六爪球", "蓝色六爪球一个"]
+    sku_map = {}
+    for i, (c, p) in enumerate(zip(colors, prices), start=1):
+        sku_map[f"{c}&gt;球直径4cm"] = {
+            "skuId": 5108796548660 + i, "price": p, "discountPrice": p,
+            "multiPrice": "1.26", "canBookCount": 882060,
+            "specAttrs": f"{c}&gt;球直径4cm",
+        }
+    return {
+        "responses": [{"data": {"skuSelectorBizModel": {
+            "skuInfoMap": sku_map,
+            "skuProps": [{"prop": "颜色", "value": [{"name": c} for c in colors]}],
+        }}}],
+        "html": '<html><head><title>网红猫玩具网智绘线球金银猫咪咪自嗨玩具逗猫球咪六爪球批发'
+                '</title></head><body><script>var x = {"orderParamModel":{'
+                '"orderParam":{"skuParam":{"skuPriceType":"rangePrice",'
+                '"skuRangePrices":[{"price":"1.31","beginAmount":"1"},'
+                '{"price":"1.21","beginAmount":"300"},'
+                '{"price":"1.16","beginAmount":"3000"}]}}}};</script></body></html>',
+    }
+
+
+A0022_URL = "https://detail.1688.com/offer/654082285576.html"
+
+
+def test_range_ladder_does_not_replace_visible_sku_price():
+    """没有规格行价时，阶梯价与代发接口价都不能冒充采购价。"""
+    product = parse_product(_dropship_raw(), A0022_URL)
+    assert len(product.skus) == 3
+    for s in product.skus:
+        assert s.price_cents is None
+        assert s.price_certain is False
+        assert [(t["min_qty"], t["unit_price_cents"]) for t in s.tier_prices] == [
+            (1, 131), (300, 121), (3000, 116)], "阶梯应为真实成交阶梯"
+
+
+def test_api_prices_never_replace_visible_sku_prices():
+    """即使接口里每个 SKU 价格不同，也不能拿它当规格旁价格。"""
+    product = parse_product(_dropship_raw(prices=("3.76", "5.99", "7.77")), A0022_URL)
+    assert [s.price_cents for s in product.skus] == [None, None, None]
+
+
+def test_no_range_ladder_still_requires_visible_price():
+    raw = _dropship_raw()
+    raw["html"] = '<html><head><title>网红猫玩具网智绘线球猫咪逗猫球批发</title></head></html>'
+    product = parse_product(raw, A0022_URL)
+    assert all(s.price_cents is None for s in product.skus)
+
+
+# ---------- 规格行展开价（2026-09-21 用户采样：每行右侧的成交价） ----------
+
+def test_selector_row_prices_win_per_sku():
+    """单维商品展开列表逐行渲染真实成交价（¥1.9/¥2 互不相同）——
+    行标签唯一命中时逐行覆盖 XHR 里的代发价。"""
+    raw = {
+        "responses": [{"data": {"skuSelectorBizModel": {
+            "skuInfoMap": {
+                "红色小号&gt;": {"skuId": 1, "price": "9.90",
+                                 "discountPrice": "9.90", "specAttrs": "红色小号"},
+                "蓝色大号&gt;": {"skuId": 2, "price": "12.80",
+                                 "discountPrice": "12.80", "specAttrs": "蓝色大号"},
+            },
+            "skuProps": [{"prop": "颜色", "value": [
+                {"name": "红色小号"}, {"name": "蓝色大号"}]}],
+        }}}],
+        "html": '<html><head><title>宠物玩具咬胶套装批发</title></head><body>'
+                '<div class="expand-view-item"><div class="v-flex">'
+                '<span class="item-label" title="红色小号">红色小号</span></div>'
+                '<span class="item-price-stock">¥1.9</span>'
+                '<span class="item-price-stock">库存8827个</span></div>'
+                '<div class="expand-view-item"><div class="v-flex">'
+                '<span class="item-label" title="蓝色大号">蓝色大号</span></div>'
+                '<span class="item-price-stock">¥2</span>'
+                '<span class="item-price-stock">库存8868个</span></div>'
+                '</body></html>',
+    }
+    product = parse_product(raw, "https://detail.1688.com/offer/654082285577.html")
+    by_value = {s.spec[0]["value"]: s.price_cents for s in product.skus}
+    assert by_value == {"红色小号": 190, "蓝色大号": 200}, \
+        "逐行成交价应覆盖 XHR 代发价"
+
+
+def test_selector_row_prices_skipped_when_ambiguous():
+    """多维商品行标签不全时不猜价格，也不回退阶梯价。"""
+    raw = _dropship_raw()
+    raw["html"] = raw["html"].replace(
+        "</script></body>",
+        ',"x":{}};</script><div class="expand-view-item">'
+        '<span class="item-label" title="球直径4cm">球直径4cm</span>'
+        '<span class="item-price-stock">¥0.99</span></div></body>')
+    product = parse_product(raw, A0022_URL)
+    assert all(s.price_cents is None for s in product.skus)
+
+
+def test_sku_row_price_with_extra_class_is_the_only_purchase_price():
+    raw = _dropship_raw(prices=("6.80", "9.90", "12.80"))
+    raw["html"] = raw["html"].replace(
+        "</script></body>",
+        '</script><div id="skuSelection"><div class="expand-view-item v-flex">'
+        '<span class="item-label" title="绿色六爪球">绿色六爪球</span>'
+        '<span class="item-label" title="球直径4cm">球直径4cm</span>'
+        '<span class="item-price-stock">¥7.8</span></div></div></body>')
+    product = parse_product(raw, A0022_URL)
+    prices = {s.spec[0]["value"]: s.price_cents for s in product.skus}
+    assert prices == {"绿色六爪球": 780, "红色六爪球": None,
+                      "蓝色六爪球一个": None}
+    assert "SKU价格" in check_completeness(product)
+
+
+def test_clicked_filter_rows_cover_every_multidimensional_sku():
+    raw = _dropship_raw()
+    raw["sku_row_prices"] = [
+        {"labels": [color, "球直径4cm"], "price_cents": price}
+        for color, price in zip(
+            ["绿色六爪球", "红色六爪球", "蓝色六爪球一个"],
+            [131, 159, 179])]
+    product = parse_product(raw, A0022_URL)
+    assert {s.spec[0]["value"]: s.price_cents for s in product.skus} == {
+        "绿色六爪球": 131, "红色六爪球": 159, "蓝色六爪球一个": 179}
+    assert all(s.price_certain for s in product.skus)
+
+
+def test_conflicting_visible_row_prices_are_not_guessed():
+    raw = _dropship_raw()
+    raw["sku_row_prices"] = [
+        {"labels": ["绿色六爪球", "球直径4cm"], "price_cents": 131},
+        {"labels": ["绿色六爪球", "球直径4cm"], "price_cents": 199}]
+    product = parse_product(raw, A0022_URL)
+    green = next(s for s in product.skus if s.spec[0]["value"] == "绿色六爪球")
+    assert green.price_cents is None and not green.price_certain
+
+
+def test_visible_row_price_rejects_ranges_and_starting_prices():
+    assert parsers.parse_visible_row_price("¥7.8") == 780
+    assert parsers.parse_visible_row_price("￥1,299.00") == 129900
+    assert parsers.parse_visible_row_price("¥7.8 起") is None
+    assert parsers.parse_visible_row_price("¥7.8~9.8") is None
+
+
 def test_detail_url_extraction_prefers_itemcdn():
     url = parsers.find_detail_url_from_html(FIXTURE["html"])
     assert url == "https://itemcdn.tmall.com/1688offer/icoss3470083686232c7e2a6042ebf4"

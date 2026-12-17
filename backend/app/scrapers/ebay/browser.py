@@ -60,11 +60,15 @@ async def get_context():
             raise BrowserLaunchError(f"eBay 浏览器启动失败：{e}")
 
 
-async def switch_to_headed() -> None:
+async def switch_to_headed():
+    """切换为有头浏览器（同一 profile，登录态保留），供人工接管验证。
+
+    返回切换后的上下文（与 1688 / 亚马逊同名函数保持一致，见那边注释）。
+    """
     global _context, _headless
     async with _lock:
         if not _headless:
-            return
+            return _context
         if _context is not None:
             try:
                 await _context.close()
@@ -75,6 +79,7 @@ async def switch_to_headed() -> None:
             _context = await _launch(headless=False)
             _headless = False
             logger.info("eBay 已切换为有头浏览器，等待人工接管验证")
+            return _context
         except Exception as e:  # noqa: BLE001
             logger.exception("eBay 切换有头浏览器失败")
             raise BrowserLaunchError(f"eBay 切换有头浏览器失败：{e}")

@@ -40,6 +40,11 @@ def check_completeness(product: ScrapedProduct, platform: str = "1688") -> list[
         missing.append("详情图")
     if product.shipping_fee_cents is None:
         missing.append("运费")
+    if platform == "1688":
+        if any(s.price_cents is None or not s.price_certain for s in product.skus):
+            missing.append("SKU价格")
+        if any(s.stock is None for s in product.skus):
+            missing.append("SKU库存")
     return missing
 
 
@@ -102,21 +107,25 @@ async def scrape_product_reliable(
         url: str, allow_firecrawl: bool = True,
         local_attempts: int = 2,
         allow_human_popup: bool = True,
+        wait_for_human: bool = False,
 ) -> tuple[ScrapedProduct, dict, list[str]]:
     """可靠采集入口。返回 (商品数据, 原始快照, 缺失项清单)。
 
     流程：本地尝试 N 次（含完整性择优）→ 仍失败/不完整时
     Firecrawl 兜底一次（allow_firecrawl 且已配置）→ 全败抛最后一个异常。
 
-    allow_human_popup=False 时（验证环境已被风控拉黑的场景），
-    人机验证不再弹窗转人工，而是记为失败继续走云端兜底。
+    遇到人工验证时始终保留浏览器页面。导入任务交给调用方暂停，
+    单条重采可设置 wait_for_human，在当前页面等用户完成验证。
+    allow_human_popup 仅保留旧调用兼容，不再跳过人工验证。
     """
     last_error: Exception | None = None
     best: ScrapedProduct | None = None
     best_raw: dict | None = None
 
-    for attempt in range(1, local_attempts + 1):
+    attempt = 0
+    while attempt < local_attempts:
         try:
+            attempt += 1
             product, raw = await s1688.scrape_product(url)
             missing = check_completeness(product)
             candidate = _better(best, product)
@@ -127,10 +136,11 @@ async def scrape_product_reliable(
             logger.info("第 %s 次采集不完整（缺 %s）：%s",
                         attempt, "、".join(missing), url)
         except s1688.HumanVerificationRequired as e:
-            if allow_human_popup:
-                raise  # 人机验证交给上层人工接管流程，不做自动重试
-            last_error = e
-            logger.warning("人工验证被风控拒绝（%s），转云端通道：%s", e, url)
+            if wait_for_human:
+                await s1688.wait_for_human(url)
+                attempt -= 1  # 人工验证耗时不算一次采集失败
+                continue
+            raise  # 导入任务暂停；保留当前页，不转云端或跳下条
         except ScrapeError as e:
             last_error = e
             if getattr(e, "raw", None):

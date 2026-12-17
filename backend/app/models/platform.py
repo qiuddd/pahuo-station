@@ -114,6 +114,9 @@ class PlatformDraft(TimestampMixin, Base):
     status: Mapped[str] = mapped_column(Text, default="draft")
     ready_score: Mapped[Optional[int]] = mapped_column(Integer)   # 最近一次就绪度评分
     note: Mapped[Optional[str]] = mapped_column(Text)
+    # v0.2.12：方案级「商品属性 / 包装信息」AI 本地化副本（红线 8：只写方案表）
+    attr_table_json: Mapped[Optional[str]] = mapped_column(Text)
+    packaging_json: Mapped[Optional[str]] = mapped_column(Text)
 
     product: Mapped["Product"] = relationship()  # noqa: F821
     skus: Mapped[list["DraftSku"]] = relationship(
@@ -284,6 +287,9 @@ class SupplierOffer(TimestampMixin, Base):
     source_price_cents: Mapped[Optional[int]] = mapped_column(Integer)
     shipping_fee_cents: Mapped[Optional[int]] = mapped_column(Integer)
     stock: Mapped[Optional[int]] = mapped_column(Integer)
+    # 该货源**自己 listing** 的规格价格清单快照（采集所得，[{spec, price_cents, stock}]）。
+    # 备选货源采集只更新这张快照，不碰商品的规格列表（2026-09-24 用户口径）
+    skus_json: Mapped[Optional[str]] = mapped_column(Text)
     is_primary: Mapped[bool] = mapped_column(Boolean, default=False)  # 主货源=定价与成本依据
     last_captured_at: Mapped[Optional[datetime]] = mapped_column(DateTime)
     note: Mapped[Optional[str]] = mapped_column(Text)

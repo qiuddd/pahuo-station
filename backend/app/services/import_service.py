@@ -1,12 +1,14 @@
 """导入任务：批量链接 → 后台串行采集 → 商品/SKU/图片入库（PRD #39~#49）。"""
 import asyncio
 import json
+import shutil
 from datetime import datetime
+from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.config import RAW_DIR
+from app.config import PRODUCTS_DIR, RAW_DIR
 from app.images.downloader import download_images, download_video
 from app.logging_setup import init_logging
 from app.models import (ImportJob, ImportJobItem, Product, ProductImage,
@@ -74,31 +76,9 @@ def _allow_firecrawl_fallback(db: Session) -> bool:
         return True
 
 
-def _skip_human_popup(db: Session) -> bool:
-    """是否跳过人工验证弹窗直接走云端（风控拉黑浏览器时由系统置真，设置页可改）。"""
-    try:
-        from app.services.pricing_service import get_settings_row
-        return bool(getattr(get_settings_row(db),
-                            "skip_1688_human_verification", False))
-    except Exception:  # noqa: BLE001
-        return False
-
-
-def _mark_human_blacklisted(db: Session) -> None:
-    """人工验证反复失败 → 记住该状态，后续商品不再弹窗等验证。"""
-    try:
-        from app.services.pricing_service import get_settings_row
-        row = get_settings_row(db)
-        if row is not None and not getattr(row, "skip_1688_human_verification", False):
-            row.skip_1688_human_verification = True
-            db.commit()
-            logger.warning("1688 人工验证反复失败，已自动切换为云端采集（可在设置页改回）")
-    except Exception:  # noqa: BLE001
-        logger.warning("记录人工验证失败状态失败", exc_info=True)
-
-
 async def scrape_by_url(url: str, allow_firecrawl_fallback: bool = True,
-                        allow_human_popup: bool = True):
+                        allow_human_popup: bool = True,
+                        wait_for_human: bool = False):
     """按平台分流到对应爬虫，统一返回 (商品, 快照, 缺失项清单)。
 
     1688 走可靠采集（重试 + Firecrawl 兜底）；亚马逊/eBay 采集后
@@ -108,7 +88,8 @@ async def scrape_by_url(url: str, allow_firecrawl_fallback: bool = True,
     if platform == "1688":
         return await s1688_reliable.scrape_product_reliable(
             url, allow_firecrawl=allow_firecrawl_fallback,
-            allow_human_popup=allow_human_popup)
+            allow_human_popup=allow_human_popup,
+            wait_for_human=wait_for_human)
     if platform == "amazon":
         product, raw = await samazon.scrape_product(url)
         return product, raw, s1688_reliable.check_completeness(product, platform)
@@ -191,7 +172,8 @@ def upsert_supplier(db: Session, shop) -> Supplier | None:
 
 # ---------- 采集结果入库（source/work 分离，PRD #14） ----------
 
-def save_product_from_scrape(db: Session, scraped, source_url: str) -> Product:
+def save_product_from_scrape(db: Session, scraped, source_url: str,
+                             commit: bool = True) -> Product:
     platform = detect_platform(source_url)
     existing = db.execute(select(Product).where(
         Product.source_platform == platform,
@@ -272,11 +254,15 @@ def save_product_from_scrape(db: Session, scraped, source_url: str) -> Product:
             tier_prices_json=(json.dumps(s.tier_prices, ensure_ascii=False)
                               if s.tier_prices else None),
         ))
-    db.commit()
+    if commit:
+        db.commit()
+    else:
+        db.flush()
     return product
 
 
-def save_snapshot(db: Session, product: Product, raw: dict) -> None:
+def save_snapshot(db: Session, product: Product, raw: dict,
+                  commit: bool = True) -> None:
     """首次采集快照（PRD #38）：data/raw/{lib}/{code}/initial-{ts}.json。"""
     code = product.product_code
     lib = "domestic" if product.source_platform == "1688" else "overseas"
@@ -289,7 +275,8 @@ def save_snapshot(db: Session, product: Product, raw: dict) -> None:
     db.add(SourceSnapshot(product_id=product.id, snapshot_type="initial_import",
                           file_path=str(file_path.relative_to(RAW_DIR.parent))
                           .replace("\\", "/")))
-    db.commit()
+    if commit:
+        db.commit()
 
 
 # ---------- 后台任务运行器 ----------
@@ -358,46 +345,32 @@ class ImportRunner:
             scraped = None
             raw = None
             missing_fields: list[str] = []
-            human_fails = 0
             job.current_title = None
             db.commit()
-            attempts = 0
-            while attempts < 4:
-                attempts += 1
+            while True:
                 try:
                     item.status = "scraping"
                     db.commit()
                     allow_fb = _allow_firecrawl_fallback(db)
-                    # 已判定浏览器被风控拉黑 → 不再弹窗等验证，直接走云端通道
-                    allow_popup = (not _skip_human_popup(db)) and human_fails < 2
                     scraped, raw, missing_fields = await scrape_by_url(
                         item.source_url, allow_firecrawl_fallback=allow_fb,
-                        allow_human_popup=allow_popup)
+                        allow_human_popup=True)
                     job.current_title = scraped.title
                     db.commit()
                     break
                 except (s1688.HumanVerificationRequired,
                         samazon.HumanVerificationRequired,
-                        sebays.HumanVerificationRequired):
-                    human_fails += 1
+                        sebays.HumanVerificationRequired) as e:
                     platform = detect_platform(item.source_url)
-                    if human_fails < 2:
-                        item.status = "human_required"
-                        item.error_code = "human_verification"
-                        item.error_message = (
-                            f"{platform} 需要人工验证，请在打开的浏览器中完成验证后点击“继续”")
-                        job.status = "paused_for_human"
-                        job.current_stage = "等待人工验证"
-                        db.commit()
-                        self.resume_event.clear()
-                        await self.resume_event.wait()
-                        job.status = "running"
-                        db.commit()
-                        continue
-                    # 第二次验证仍失败：判定浏览器被风控拉黑（持久化），转云端兜底
-                    _mark_human_blacklisted(db)
+                    item.status = "human_required"
                     item.error_code = "human_verification"
-                    item.error_message = "人工验证未通过，改用云端采集"
+                    item.error_message = (f"{platform} {e}；请在打开的浏览器中完成验证后点击“继续”")
+                    job.status = "paused_for_human"
+                    job.current_stage = "等待人工验证"
+                    db.commit()
+                    self.resume_event.clear()
+                    await self.resume_event.wait()
+                    job.status = "running"
                     db.commit()
                     continue
                 except (BrowserError1688, BrowserErrorAmazon, BrowserErrorEbay):
@@ -422,14 +395,17 @@ class ImportRunner:
                     break
 
             if scraped is None:
-                if item.status == "human_required":
-                    # 多次验证仍未通过
-                    item.status = "failed"
-                    item.error_message = "多次人工验证未通过，请重试"
-                    job.failed_count += 1
-                    db.commit()
                 continue
 
+            if missing_fields and detect_platform(item.source_url) == "1688":
+                item.status = "failed"
+                item.error_code = "incomplete_data"
+                item.error_message = f"数据未入库，缺失：{'、'.join(missing_fields)}"
+                job.failed_count += 1
+                db.commit()
+                continue
+
+            created_dir: Path | None = None
             try:
                 job.current_stage = "保存商品数据"
                 db.commit()
@@ -454,17 +430,21 @@ class ImportRunner:
                                 break
                 except Exception:  # noqa: BLE001 — 提示失败不影响导入本身
                     logger.exception("疑似同款检测失败")
-                product = save_product_from_scrape(db, scraped, item.source_url)
+                product = save_product_from_scrape(db, scraped, item.source_url,
+                                                   commit=False)
+                lib = ("domestic" if detect_platform(item.source_url) == "1688"
+                       else "overseas")
+                product_dir = PRODUCTS_DIR / lib / product.product_code
+                if not product_dir.exists():
+                    created_dir = product_dir
                 job.current_stage = "下载图片"
-                db.commit()
                 images = [{"source_url": u, "image_type": "main"}
                           for u in scraped.main_images] + \
                          [{"source_url": u, "image_type": "detail"}
                           for u in scraped.detail_images]
                 saved = await download_images(
                     images, product.product_code,
-                    lib=("domestic" if detect_platform(item.source_url) == "1688"
-                         else "overseas"))
+                    lib=lib, strict=(lib == "domestic"))
                 for rec in saved:
                     db.add(ProductImage(product_id=product.id,
                                         image_type=rec["image_type"],
@@ -474,27 +454,22 @@ class ImportRunner:
                                         file_hash=rec["file_hash"]))
                 # SKU 规格图下载到本地（防盗链/协议相对 URL 导致前端破图）
                 job.current_stage = "下载规格图"
-                db.commit()
                 from app.images.downloader import download_sku_images
                 fresh_skus = db.execute(select(ProductSku).where(
                     ProductSku.product_id == product.id)).scalars().all()
                 await download_sku_images(
                     fresh_skus, product.product_code,
-                    lib=("domestic" if detect_platform(item.source_url) == "1688"
-                         else "overseas"))
-                db.commit()
+                    lib=lib, strict=(lib == "domestic"))
                 # 商品视频（有则下载，无则跳过）
                 if scraped.video_url:
                     job.current_stage = "下载视频"
-                    db.commit()
                     local_video = await download_video(
-                        scraped.video_url, product.product_code,
-                        lib=("domestic" if detect_platform(item.source_url) == "1688"
-                             else "overseas"))
+                        scraped.video_url, product.product_code, lib=lib)
+                    if lib == "domestic" and not local_video:
+                        raise ValueError("商品视频下载失败")
                     if local_video:
                         product.local_video_path = local_video
-                        db.commit()
-                save_snapshot(db, product, raw)
+                save_snapshot(db, product, raw, commit=False)
                 item.product_id = product.id
                 item.error_code = None
                 if missing_fields:
@@ -507,10 +482,19 @@ class ImportRunner:
                     item.error_message = None
                 job.success_count += 1
             except DuplicateProductError as dup:
+                db.rollback()
                 item.status = "duplicate"
                 item.product_id = dup.product.id
                 item.error_message = "该商品已经存在于商品库"
             except Exception as e:  # noqa: BLE001
+                db.rollback()
+                if created_dir is not None:
+                    # 只清理本次新建且位于商品素材根目录内的目录。
+                    try:
+                        created_dir.resolve().relative_to(PRODUCTS_DIR.resolve())
+                        shutil.rmtree(created_dir)
+                    except (OSError, ValueError):
+                        logger.warning("未能清理失败导入的临时素材目录：%s", created_dir)
                 logger.exception("商品入库失败：%s", item.source_url)
                 item.status = "failed"
                 item.error_code = "save_error"

@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { App, Alert, Upload } from 'antd'
 import {
-  CloudDownloadOutlined, FolderOpenOutlined, HistoryOutlined, InboxOutlined,
+  CopyOutlined, FolderOpenOutlined, HistoryOutlined, InboxOutlined,
 } from '@ant-design/icons'
 import { useAssetMutations, useLatestUndoBatch, usePlanMutations } from '../api/planHooks'
 import { usePickFolder } from '../api/hooks'
@@ -28,6 +28,7 @@ export default function AssetPackagePane({ product, plans, draft }: Props) {
   const { data: undoable } = useLatestUndoBatch()
 
   const [folder, setFolder] = useState('')
+  const [exportFolder, setExportFolder] = useState('')
   const [batchRoot, setBatchRoot] = useState('')
   const [preview, setPreview] = useState<AssetPreview | null>(null)
   const [lastResult, setLastResult] = useState<AssetImportResult | null>(null)
@@ -38,6 +39,17 @@ export default function AssetPackagePane({ product, plans, draft }: Props) {
     try {
       const r = await pickFolder.mutateAsync()
       if (r.path) setter(r.path)
+    } catch (e) {
+      message.error((e as Error).message)
+    }
+  }
+
+  const doExport = async () => {
+    if (!exportFolder.trim()) { message.warning('先选导出目录'); return }
+    try {
+      const r = await asset.copyOut.mutateAsync({
+        folder: exportFolder, draftId: draft?.id, includeVideo: true })
+      message.success(`已复制 ${r.copied} 个文件到 ${r.dest}`)
     } catch (e) {
       message.error((e as Error).message)
     }
@@ -103,40 +115,45 @@ export default function AssetPackagePane({ product, plans, draft }: Props) {
         <div className="card">
           <div className="card-hd">
             <div>
-              <h3>1. 导出素材包</h3>
+              <h3>1. 导出素材</h3>
               <div className="sub">
-                解压后按「序号-类型」分好目录，文件名带类型前缀，改完才好自动归位
+                选一个本地目录，系统把素材直接复制过去（文件本来就在本机，不走浏览器下载）；
+                改完图再从下面「批量传回」归位
               </div>
-            </div>
-            <div className="sp">
-              <button
-                type="button"
-                className="btn primary"
-                onClick={() => window.open(draft
-                  ? `/api/products/${product.id}/asset-package?draft_id=${draft.id}`
-                  : `/api/products/${product.id}/asset-package`)}
-              >
-                <CloudDownloadOutlined /> 导出素材包
-              </button>
             </div>
           </div>
           <div className="card-bd">
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 12 }}>
+              <input
+                className="field mono"
+                style={{ flex: '1 1 380px', minWidth: 260 }}
+                placeholder="导出到哪？例如 C:\Users\你\Desktop\A0022-素材"
+                value={exportFolder}
+                onChange={(e) => setExportFolder(e.target.value)}
+              />
+              <button type="button" className="btn" onClick={() => choose(setExportFolder)}>
+                <FolderOpenOutlined /> 选择目录
+              </button>
+              <button type="button" className="btn primary" onClick={doExport}
+                disabled={asset.copyOut.isPending}>
+                <CopyOutlined /> 复制素材到该目录
+              </button>
+            </div>
             <pre style={{
               margin: 0, fontSize: 11.5, lineHeight: 1.7, color: 'var(--label-2)',
               background: 'var(--bg-card-sunk)', padding: '10px 12px', borderRadius: 9,
               overflow: 'auto',
-            }}>{`${product.product_code}-商品标题/
+            }}>{`${product.product_code}-${targetLabel}/
 ├─ 01-主图/    main-01.jpg  main-02.jpg …    数量自由增减
 ├─ 02-详情图/  detail-01.jpg …               数量自由增减
-├─ 03-规格图/  spec-黑色.jpg …               按规格值命名，必须齐
-├─ 04-视频/    video-01.mp4                  0~1 个
-└─ 商品信息.txt  标题、规格清单、SKU、货源价、运费、来源链接`}</pre>
+├─ 03-规格图/  spec-规格值.jpg …             只含方案现存规格（删过的不出）
+└─ 04-视频/    video-01.mp4                  0~1 个`}</pre>
             <Alert
               type="info"
               showIcon
               style={{ marginTop: 10 }}
               message="改图建议：只改图片内容，别改文件名（除非删除）；要调顺序就改文件名前面的数字。"
-              description="规格图尤其要保留 spec-规格值 这个命名，否则传回无法自动归位。规格值里的 / \ : * ? 等非法字符导出时会变成下划线，传回按同一套规则匹配。"
+              description="规格图尤其要保留 spec-规格值 这个命名，否则传回无法自动归位。规格值里的 / \\ : * ? 等非法字符导出时会变成下划线，传回按同一套规则匹配；方案里删掉的规格，目录里遗留的对应文件传回时会被自动忽略。"
             />
           </div>
         </div>

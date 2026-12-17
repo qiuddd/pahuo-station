@@ -16,7 +16,6 @@ import type { Sku, SpecItem } from '../api/types'
 import { SALE_STATUS_LABELS } from '../api/types'
 import EditablePrice from '../components/EditablePrice'
 import EditableText from '../components/EditableText'
-import RuleOverrides from '../components/RuleOverrides'
 import { StockTag } from '../components/StatusTag'
 import AssetPackagePane from '../components/AssetPackagePane'
 import AuditPane from '../components/AuditPane'
@@ -36,8 +35,12 @@ interface Props {
 /** SKU 实际生效的规格字段（优先编辑稿，缺省用采集稿） */
 const specOf = (s: Sku): SpecItem[] => (s.work_spec?.length ? s.work_spec : (s.source_spec ?? []))
 
-/** 规格图地址：本地落盘优先（1688 图有防盗链），远程补协议 */
-const skuImgUrl = (s: Sku): string | null => {
+/** 规格图地址：方案行优先用方案感知的规格图（own 图优先，其次方案登记的共享图，
+ *  serialize_draft_sku 的 spec_image_url）——传回的英文素材必须在抽屉立即生效；
+ *  以前只读 local_sku_image_path（方案行上复制来的底座路径），抽屉永远显示底座旧图
+ *  （2026-09-23 用户实测）。基础素材行没有该字段，维持原回落链。 */
+const skuImgUrl = (s: Sku & { spec_image_url?: string | null }): string | null => {
+  if (s.spec_image_url) return s.spec_image_url
   const raw = s.source_sku_image_url
   const remote = raw ? (raw.startsWith('//') ? `https:${raw}` : raw) : null
   return s.local_sku_image_path ? `/files/${s.local_sku_image_path}` : remote
@@ -73,11 +76,54 @@ type Col = {
 }
 
 const SKU_W = {
-  sel: 36, code: 96, status: 60, img: 64, spec: 220, stock: 116, source: 80, freight: 92,
+  sel: 36, code: 96, status: 60, img: 64, spec: 220, stock: 168, source: 80, freight: 92,
   list: 92, landed: 80, discount: 72, cost: 88, costItem: 72, profit: 78, margin: 72,
   suggest: 112, act: 72, dim1: 170, dim2: 160,
 }
 const SKU_LEFT_CODE = SKU_W.sel
+
+/**
+ * 库存单元格（2026-09-21 修）：
+ * 以前直接在单元格里渲染受控 InputNumber 但**没写 onChange**——antd 失焦时会把
+ * 输入框重置回 props 值，onBlur 再读 e.target.value 拿到的已是旧值，`n === source_stock`
+ * 直接 return，结果就是「库存怎么改都存不上、低库存标签永远不刷新」。Enter 也没绑定。
+ * 现在照 EditablePrice 的模式：本地草稿态 + onChange 同步 + Enter/失焦统一提交。
+ */
+function StockInput({ value, onCommit }: {
+  value: number | null
+  onCommit: (n: number | null) => void
+}) {
+  const [draft, setDraft] = useState<number | null>(value)
+  const inputRef = useRef<any>(null)
+  const focusedRef = useRef(false)
+
+  // props 变化同步草稿；正在输入时不覆盖（别的单元格保存会触发 refetch）
+  useEffect(() => {
+    if (!focusedRef.current) setDraft(value)
+  }, [value])
+
+  const commit = () => {
+    focusedRef.current = false
+    if (draft === value) return
+    onCommit(draft)
+  }
+
+  return (
+    <InputNumber
+      ref={inputRef}
+      size="small"
+      min={0}
+      precision={0}
+      value={draft ?? undefined}
+      placeholder="未知"
+      style={{ width: 78, flexShrink: 0 }}
+      onFocus={() => { focusedRef.current = true }}
+      onChange={(v) => setDraft(v)}
+      onPressEnter={() => inputRef.current?.blur()}
+      onBlur={commit}
+    />
+  )
+}
 
 export default function ProductDetailDrawer({ productId, platform = 'base', onClose }: Props) {
   const { message, modal } = App.useApp()
@@ -100,6 +146,9 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
   const setPlatform = (_p: string) => { /* 方案只在商品库切换，详情页不再自己切 */ }
   const activeDraft = planMode
     ? (plans?.drafts.find((d) => d.platform === platform) ?? null) : null
+  // 方案里翻译过的「商品属性 / 包装信息」优先（AI 本地化副本），否则回落底座
+  const viewAttrTable = activeDraft?.attr_table ?? p?.attr_table
+  const viewPackaging = activeDraft?.packaging ?? p?.packaging
   const { data: allReadiness } = useProductReadiness(productId)
   const planScores = useMemo(() => {
     const out: Record<number, number> = {}
@@ -215,12 +264,11 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
   }
 
   // 金额显示一律跟随右上角手动选择的币种（v0.2.4 用户口径：外围切的币种要对详情页 SKU 生效）。
-  // 不再按方案币种自动切换——那会顶掉用户手动选的币种（存储仍是 CNY 分，方案币种只用于
-  // 「方案默认售价」这类方案级设置的标注）。
+  // 不再按方案币种自动切换——那会顶掉用户手动选的币种（存储仍是 CNY 分）。
 
   const [tab, setTab] = useState<
     'info' | 'attrs' | 'packaging' | 'skus' | 'images' | 'assets' | 'audit'
-    | 'offers' | 'rules'>('info')
+    | 'offers'>('info')
   const tabsRef = useRef<HTMLDivElement>(null)
   const [ink, setInk] = useState({ left: 0, width: 0 })
 
@@ -357,7 +405,8 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
       .filter((x): x is number => x != null))]
     if (!prices.length) return
     suggestPrices.mutate(
-      { source_price_cents: prices, margin_bps: Math.round(marginPct * 100),
+      { platform: platform === 'base' ? 'base' : platform,
+        source_price_cents: prices, margin_bps: Math.round(marginPct * 100),
         source_shipping_fee_cents: p?.source_shipping_fee_cents ?? null },
       {
         onSuccess: (res) => setSuggestCache((c) => ({ ...c, ...res.prices })),
@@ -575,22 +624,20 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
       align: 'right',
       render: (s) => (
         <div className="cell-edit" style={{ justifyContent: 'flex-end' }}>
-          <InputNumber
-            size="small"
-            min={0}
-            precision={0}
-            value={s.source_stock ?? undefined}
-            placeholder="未知"
-            style={{ width: 78 }}
-            onBlur={(e) => {
-              const raw = (e.target as HTMLInputElement).value.trim()
-              const n = raw === '' ? null : parseInt(raw, 10)
-              if (Number.isNaN(n as number) || n === s.source_stock) return
-              saveSkuRow(s.id, { source_stock: n }, { onSuccess: () => message.success('库存已更新'), onError: (e) => message.error(e.message) })
-            }}
+          <StockInput
+            value={s.source_stock}
+            onCommit={(n) => saveSkuRow(s.id, { source_stock: n },
+              { onSuccess: () => message.success('库存已更新'), onError: (e) => message.error(e.message) })}
           />
-          {/* 有货不重复显示数字（输入框里已经有了），只有低库存 / 缺货才补状态胶囊 */}
-          {s.stock_status !== 'in_stock' && <StockTag status={s.stock_status} stock={s.source_stock} />}
+          {/* 有货不重复显示数字（输入框里已经有了），只有低库存 / 缺货才补状态胶囊。
+              compact：胶囊不带数字（输入框里就是），避免把输入框挤到看不见
+              （2026-09-21 实测 116px 列里 78px 输入框 + 81px 胶囊 = 输入框被压剩 5px，
+              用户看到的就是「有胶囊没输入框、低库存行没法编辑」） */}
+          {s.stock_status !== 'in_stock' && (
+            <Tooltip title={`${s.source_stock ?? '?'} · ${s.stock_status === 'out_of_stock' ? '缺货' : '低库存'}`}>
+              <StockTag status={s.stock_status} stock={s.source_stock} compact />
+            </Tooltip>
+          )}
         </div>
       ),
     },
@@ -611,10 +658,12 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
       align: 'right',
       render: () => {
         const src = p?.source_shipping_fee_cents
-        const addon = p?.shipping_addon_cents ?? 0
+        // 运费叠加按**当前模式**取：方案模式下用这个方案自己的（各方案覆盖不同，
+        // 拿底座的会出现「总成本算了 5 元、运费列却显示 +0.00」，2026-09-20 修）
+        const addon = (editingPlan ? activeDraft?.shipping_addon_cents : p?.shipping_addon_cents) ?? 0
         const srcStr = src != null ? (src / 100).toFixed(2) : '?'
         return (
-          <Tooltip title={`源运费 ${srcStr} + 运费叠加 ${(addon / 100).toFixed(2)}（点源运费可编辑，叠加在设置-定价规则改）`}>
+          <Tooltip title={`源运费 ${srcStr} + 运费叠加 ${(addon / 100).toFixed(2)}（点源运费可编辑；叠加值在商品库「参数覆盖」里按方案改）`}>
             <span className="num-cell price-ship">
               <EditablePrice
                 cents={src}
@@ -638,8 +687,8 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
       cls: 'acc',
       render: (s) => (
         <EditablePrice
-          // 方案模式显示「生效价」：行自己的定价，没有就用方案默认售价兜底
-          // （后端就绪度与上架包导出用的就是这个口径，显示要对齐）
+          // 方案模式显示「生效价」= 行自己的定价（v0.2.12 起没有方案默认价兜底，
+          // 后端就绪度/导出/表格同一口径：没定价就如实显示空）
           cents={editingPlan ? (s.draft_price_cents ?? s.list_price_cents) : s.list_price_cents}
           onSave={(cents) => saveSkuRow(s.id, { list_price_cents: cents }, { onError: (e) => message.error(e.message) })}
         />
@@ -697,7 +746,6 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
         return (
           <span className="num-cell price-hint">
             {item?.amount_cents != null ? fmt(item.amount_cents) : '-'}
-            {item?.overridden ? <span className="tag ovr" style={{ marginLeft: 3 }}>覆</span> : null}
           </span>
         )
       },
@@ -1066,14 +1114,14 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
               {/* v0.2.5：商品属性 / 包装信息（1688 页面模块，只在抽屉里看） */}
               <button type="button" className={tab === 'attrs' ? 'on' : ''} onClick={() => setTab('attrs')}>
                 商品属性
-                {!!p.attr_table?.items?.length && (
-                  <span className="cnt">{p.attr_table.items.length}</span>
+                {!!viewAttrTable?.items?.length && (
+                  <span className="cnt">{viewAttrTable.items.length}</span>
                 )}
               </button>
               <button type="button" className={tab === 'packaging' ? 'on' : ''} onClick={() => setTab('packaging')}>
                 包装信息
-                {!!p.packaging?.rows?.length && (
-                  <span className="cnt">{p.packaging.rows.length}</span>
+                {!!viewPackaging?.rows?.length && (
+                  <span className="cnt">{viewPackaging.rows.length}</span>
                 )}
               </button>
               <button type="button" className={tab === 'skus' ? 'on' : ''} onClick={() => setTab('skus')}>
@@ -1096,7 +1144,6 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
               <button type="button" className={tab === 'offers' ? 'on' : ''} onClick={() => setTab('offers')}>
                 货源<span className="cnt">{offersCount}</span>
               </button>
-              <button type="button" className={tab === 'rules' ? 'on' : ''} onClick={() => setTab('rules')}>参数覆盖</button>
               <span className="ink" style={{ left: ink.left, width: ink.width }} />
             </div>
 
@@ -1263,10 +1310,9 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
                         </div>
                       </div>
 
-                      {/* 方案专属设置（规格文案映射 / 默认价与库存）只在这里出现 */}
-                      {editingPlan && activeDraft && plans && (
-                        <PlanExtrasCard productId={p.id} draft={activeDraft}
-                          plans={plans} settings={settings} audit={textAudit} />
+                      {/* 方案文案检查（v0.2.12 起只剩这一块；映射/默认价库存已下线） */}
+                      {editingPlan && activeDraft && (
+                        <PlanExtrasCard draft={activeDraft} audit={textAudit} />
                       )}
                     </div>
                   </div>
@@ -1278,7 +1324,7 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
             {tab === 'attrs' && (
               <div className="scroller" style={paneScroll}>
                 <div style={{ maxWidth: 1080, margin: '0 auto' }}>
-                  {!(p.attr_table?.items?.length || p.attr_table?.highlights?.length) ? (
+                  {!(viewAttrTable?.items?.length || viewAttrTable?.highlights?.length) ? (
                     <div className="card">
                       <div className="empty">
                         <b>还没有采集到商品属性</b>
@@ -1289,11 +1335,11 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
                     </div>
                   ) : (
                     <>
-                      {!!p.attr_table?.highlights?.length && (
+                      {!!viewAttrTable?.highlights?.length && (
                         <div className="card" style={{ marginBottom: 12 }}>
                           <div className="card-bd" style={{ padding: '14px 18px' }}>
                             <div className="rowflex" style={{ flexWrap: 'wrap', gap: '14px 40px' }}>
-                              {p.attr_table.highlights.map((h, i) => (
+                              {viewAttrTable.highlights.map((h, i) => (
                                 <div key={i} style={{ minWidth: 140 }}>
                                   <div style={{ fontSize: 11.5, color: 'var(--label-3)' }}>{h.name}</div>
                                   <div style={{ fontSize: 13.5, fontWeight: 600, marginTop: 3 }}>{h.value}</div>
@@ -1303,12 +1349,12 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
                           </div>
                         </div>
                       )}
-                      {!!p.attr_table?.items?.length && (
+                      {!!viewAttrTable?.items?.length && (
                         <div className="card">
                           <div className="tbl-wrap">
                             <table className="tbl auto">
                               <tbody>
-                                {p.attr_table.items.map((it, i) => (
+                                {viewAttrTable.items.map((it, i) => (
                                   <tr key={i}>
                                     <td style={{ width: 150, color: 'var(--label-2)' }}>{it.name}</td>
                                     <td style={{ whiteSpace: 'pre-wrap', wordBreak: 'break-all' }}>{it.value}</td>
@@ -1329,7 +1375,7 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
             {tab === 'packaging' && (
               <div className="scroller" style={paneScroll}>
                 <div style={{ maxWidth: 1080, margin: '0 auto' }}>
-                  {!p.packaging?.rows?.length ? (
+                  {!viewPackaging?.rows?.length ? (
                     <div className="card">
                       <div className="empty">
                         <b>还没有采集到包装信息</b>
@@ -1350,9 +1396,9 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
                         <table className="tbl auto">
                           <thead>
                             <tr>
-                              {(p.packaging.headers?.length
-                                ? p.packaging.headers
-                                : p.packaging.rows[0].map((_, i) => `列 ${i + 1}`)
+                              {(viewPackaging.headers?.length
+                                ? viewPackaging.headers
+                                : viewPackaging.rows[0].map((_, i) => `列 ${i + 1}`)
                               ).map((h, i) => (
                                 <th key={i} className={i ? 'right' : undefined}
                                   style={i === 0 ? { paddingLeft: 18 } : undefined}>{h}</th>
@@ -1360,7 +1406,7 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
                             </tr>
                           </thead>
                           <tbody>
-                            {p.packaging.rows.map((row, ri) => (
+                            {viewPackaging.rows.map((row, ri) => (
                               <tr key={ri}>
                                 {row.map((cell, ci) => (
                                   <td key={ci} className={ci ? 'right num-cell' : 'strong'}
@@ -1765,25 +1811,6 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
             {tab === 'offers' && (
               <OffersPane product={p} />
             )}
-
-            {/* ── 参数覆盖 ── */}
-            {tab === 'rules' && (
-              <div className="scroller" style={paneScroll}>
-                <div style={{ maxWidth: 1080, margin: '0 auto' }}>
-                  <div className="card">
-                    <div className="card-bd" style={{ padding: '14px 18px' }}>
-                      <div className="rowflex">
-                        <span className="pill blue no-dot">以下为全局规则在当前商品的覆盖值</span>
-                        <span style={{ fontSize: 11.5, color: 'var(--label-3)' }}>清除后恢复继承全局设置</span>
-                      </div>
-                    </div>
-                  </div>
-                  {p.effective_rules
-                    ? <RuleOverrides productId={p.id} rules={p.effective_rules} />
-                    : <div className="card"><div className="empty"><b>无规则数据</b></div></div>}
-                </div>
-              </div>
-            )}
           </div>
         </>
       )}
@@ -1877,7 +1904,7 @@ export default function ProductDetailDrawer({ productId, platform = 'base', onCl
             </div>
           </div>
           <div style={{ marginTop: 10, color: 'var(--label-3)', fontSize: 11.5 }}>
-            运费使用商品的源运费；到手价/利润由定价与全局成本规则自动计算。
+            运费使用商品的源运费；到手价/利润由定价与本方案的成本规则自动计算。
           </div>
         </div>
       </Modal>

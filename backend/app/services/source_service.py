@@ -116,6 +116,13 @@ def set_primary_offer(db: Session, product: Product, offer_id: int) -> dict:
 
 def serialize_offer(db: Session, offer: SupplierOffer) -> dict:
     supplier = db.get(Supplier, offer.supplier_id) if offer.supplier_id else None
+    # 快照里的规格价格区间（该 listing 自己的最低~最高）
+    try:
+        snap = json.loads(offer.skus_json or "[]")
+    except Exception:
+        snap = []
+    snap_prices = [s.get("price_cents") for s in snap
+                   if isinstance(s, dict) and s.get("price_cents") is not None]
     return {
         "id": offer.id, "product_id": offer.product_id,
         "supplier_id": offer.supplier_id,
@@ -123,6 +130,9 @@ def serialize_offer(db: Session, offer: SupplierOffer) -> dict:
                           if supplier else None),
         "source_url": offer.source_url,
         "source_price_cents": offer.source_price_cents,
+        "price_min_cents": min(snap_prices) if snap_prices else None,
+        "price_max_cents": max(snap_prices) if snap_prices else None,
+        "skus_json": offer.skus_json,
         "shipping_fee_cents": offer.shipping_fee_cents,
         "stock": offer.stock,
         "is_primary": bool(offer.is_primary),
@@ -409,7 +419,8 @@ def cur_specs(product: Product) -> list[str]:
 
 # ---------- 重新采集（F9） ----------
 
-def apply_scrape_to_product(db: Session, product: Product, scraped) -> dict:
+def apply_scrape_to_product(db: Session, product: Product, scraped,
+                            new_source_url: Optional[str] = None) -> dict:
     r"""把重新采集的结果写回商品：**只动 source_ 字段，绝不覆盖 work_**。
 
     SKU 按 source_sku_id 匹配：已存在的只更新 source 价/库存；
@@ -440,6 +451,18 @@ def apply_scrape_to_product(db: Session, product: Product, scraped) -> dict:
     old_specs = cur_specs(product)
     old_source_title = product.source_title
     old_source_description = product.source_description
+
+    if new_source_url and scraped.source_product_id != product.source_product_id:
+        # 换到另一 listing 时，旧 SKU 仍保留在基础池供人工资料追溯，
+        # 但旧货源价格/库存不再参与当前主货源成本与断货计算。
+        for row in product.skus:
+            row.source_unit_price_cents = None
+            row.source_stock = None
+            row.stock_status = stock_status(None, threshold)
+        product.source_url = new_source_url
+        product.source_product_id = scraped.source_product_id
+    elif new_source_url:
+        product.source_url = new_source_url
 
     # ---- 只写 source_*（work_title/work_description/notes 一律不碰）----
     product.source_title = scraped.title
@@ -554,17 +577,111 @@ async def refresh_one(db: Session, product: Product,
     """重新采集单个已入库商品（走与导入完全相同的采集通道）。"""
     from app.scrapers.alibaba1688 import reliable as s1688_reliable
     from app.services.import_service import (detect_platform, scrape_by_url,
-                                             _allow_firecrawl_fallback,
-                                             _skip_human_popup)
+                                             _allow_firecrawl_fallback)
     url = product.source_url
     if not url:
         raise ValueError("该商品没有来源链接，无法重新采集")
     fb = allow_firecrawl_fallback and _allow_firecrawl_fallback(db)
-    popup = allow_human_popup and not _skip_human_popup(db)
     scraped, _raw, missing = await scrape_by_url(
-        url, allow_firecrawl_fallback=fb, allow_human_popup=popup)
+        url, allow_firecrawl_fallback=fb,
+        allow_human_popup=allow_human_popup,
+        wait_for_human=(product.source_platform == "1688"))
+    data_missing = [x for x in missing if x not in ("主图", "规格图", "详情图")]
+    if data_missing:
+        raise ValueError(f"采集数据不完整，原数据未修改：{'、'.join(data_missing)}")
     result = apply_scrape_to_product(db, product, scraped)
     result["missing_fields"] = missing
+    return result
+
+
+async def scrape_offer_to_product(db: Session, product: Product, offer_id: int,
+                                  allow_firecrawl_fallback: bool = True,
+                                  allow_human_popup: bool = True) -> dict:
+    """重新采集**指定货源**（换货源配套，2026-09-24 用户口径修订）。
+
+    采集通道与商品导入完全同源（scrape_by_url → 可靠采集，采购价只认规格行价格），
+    **素材一概不采**。语义按主/备分流：
+    - 主货源：apply_scrape_to_product 把最新数据（价格/运费/库存/属性/参数/包装）
+      应用到商品（只写 source_*，红线 13）；
+    - 备选货源：**只更新该货源自己的快照**（规格价格清单 skus_json + 运费/库存/
+      上次采集），**商品的规格列表与数据完全不动**——两家 listing 的规格集不同，
+      混在一起会把最低价搅乱（实测 ¥2 贴片款拉低整个口径）。
+
+    返回 result（apply 结果或快照摘要）+ missing_fields。
+    """
+    from app.services.import_service import (scrape_by_url,
+                                             _allow_firecrawl_fallback)
+    offer = db.execute(select(SupplierOffer).where(
+        SupplierOffer.id == offer_id,
+        SupplierOffer.product_id == product.id)).scalars().first()
+    if offer is None:
+        raise ValueError("货源不属于该商品")
+    if not offer.source_url:
+        raise ValueError("该货源没有链接，无法采集")
+    fb = allow_firecrawl_fallback and _allow_firecrawl_fallback(db)
+    scraped, _raw, missing = await scrape_by_url(
+        offer.source_url, allow_firecrawl_fallback=fb,
+        allow_human_popup=allow_human_popup,
+        wait_for_human=(product.source_platform == "1688"))
+    data_missing = [x for x in missing if x not in ("主图", "规格图", "详情图")]
+    if data_missing:
+        raise ValueError(f"采集数据不完整，原数据未修改：{'、'.join(data_missing)}")
+
+    switching_source = (offer.is_primary and
+                        scraped.source_product_id != product.source_product_id)
+    if switching_source:
+        existing_source = db.execute(select(Product).where(
+            Product.id != product.id,
+            Product.source_platform == product.source_platform,
+            Product.source_product_id == scraped.source_product_id)).scalars().first()
+        if existing_source:
+            raise ValueError("这条新主货源已经属于另一商品，未修改当前商品")
+
+    # 该 listing 自己的规格价格清单快照（主/备都存，行上可看每规格价格）
+    rate = None
+    if product.source_platform in ("amazon", "ebay"):
+        from app.services.exchange_rate_service import get_usd_rate
+        rate = get_usd_rate(db)
+
+    def to_cny(cents: Optional[int]) -> Optional[int]:
+        if cents is None:
+            return None
+        return cents if rate is None else round(cents / rate)
+
+    prices = [to_cny(s.price_cents) for s in scraped.skus
+              if s.price_certain and s.price_cents is not None]
+    offer.skus_json = json.dumps(
+        [{"spec": s.spec,
+          "price_cents": to_cny(s.price_cents) if s.price_certain else None,
+          "stock": s.stock} for s in scraped.skus],
+        ensure_ascii=False)
+    offer.last_captured_at = datetime.now()
+
+    if offer.is_primary:
+        # 主货源：数据应用到商品（红线 13 合并刷新），行价取商品口径最小值
+        result = apply_scrape_to_product(
+            db, product, scraped,
+            new_source_url=offer.source_url if switching_source else None)
+        offer.source_price_cents = _min_source_price(product)
+        if scraped.shipping_fee_cents is not None:
+            offer.shipping_fee_cents = scraped.shipping_fee_cents
+        stocks = [s.stock for s in scraped.skus if s.stock is not None]
+        if stocks:
+            offer.stock = sum(stocks)
+        result["mode"] = "primary"
+    else:
+        # 备选货源：只更新自己的快照，商品/SKU 完全不动
+        offer.source_price_cents = min(prices) if prices else None
+        if scraped.shipping_fee_cents is not None:
+            offer.shipping_fee_cents = scraped.shipping_fee_cents
+        stocks = [s.stock for s in scraped.skus if s.stock is not None]
+        offer.stock = sum(stocks) if stocks else None
+        result = {"product_id": product.id,
+                  "product_code": product.product_code,
+                  "offer_price_cents": offer.source_price_cents,
+                  "snapshot_skus": len(scraped.skus), "mode": "snapshot"}
+    result["missing_fields"] = missing
+    db.commit()
     return result
 
 
@@ -663,7 +780,8 @@ async def _run_refresh(product_ids: list[int], interval: int) -> None:
                 if idx > 0:
                     _runner.stage = f"限速等待（已完成 {idx} 条，每条间隔 {interval}s）"
                     await asyncio.sleep(interval)
-                _runner.stage = "正在重新采集"
+                _runner.stage = ("正在重新采集；如遇登录或人机验证，"
+                                 "请在浏览器完成，当前商品会等待")
                 try:
                     result = await refresh_one(db, product)
                     _runner.results.append(result)

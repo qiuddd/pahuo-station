@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import DEFAULTS, MAX_BACKUP_KEEP
 from app.models import (AppSettings, PlatformTemplate,
                         PricingRuleDefinition)
+from app.models.pricing import BASE_PLATFORM
 
 # 默认规则：优惠 3 项（可删除，system_key=null）+ 成本 6 项（带 system_key）
 #              + V2.1 跨境成本 7 项（默认关闭，开启前不影响任何现有数字）
@@ -55,6 +56,23 @@ DEFAULT_PLATFORMS = [
 ]
 
 
+def builtin_rule_dicts() -> list[dict]:
+    """出厂内置的那一套规则（DEFAULT_RULES → 建表字段字典）。
+
+    `ensure_defaults` 种 base 用它，「恢复默认规则」按钮也用它——
+    两处必须同源，否则恢复出来的东西和首次建库的不一样。
+    """
+    return [{
+        "name": name, "rule_group": group, "calculation_type": ctype,
+        "calculation_basis": basis, "default_value": value,
+        "sort_order": order, "system_key": key,
+        "basis_config_json": basis_config, "is_cross_border": is_cross,
+        # V2.1 §11：跨境成本项默认关闭（现有利润数字一分钱不变）
+        "enabled": not is_cross,
+    } for (group, name, ctype, basis, value, order, key,
+           basis_config, is_cross) in DEFAULT_RULES]
+
+
 def ensure_defaults(db: Session) -> None:
     settings = db.get(AppSettings, 1)
     if settings is None:
@@ -64,28 +82,24 @@ def ensure_defaults(db: Session) -> None:
     if settings.backup_keep_count is None or settings.backup_keep_count > MAX_BACKUP_KEEP:
         settings.backup_keep_count = MAX_BACKUP_KEEP
 
-    # 规则：无 system_key 的默认优惠只在首次（规则表为空）种一次；
-    # 带 system_key 的成本项按 key 幂等补齐，保证老库升级后拿到新增项
-    has_any = db.query(PricingRuleDefinition).count() > 0
+    # 规则：只种/只查 **base 这一套**（基础素材=1688 方案视图）。
+    # v0.2.9 起每个平台方案各有一套完整规则集，由 pricing_service.ensure_plan_rules
+    # 在方案首次使用时从 base 深拷贝，这里若不带 platform 过滤会把方案规则集也算进来。
+    has_any = db.query(PricingRuleDefinition).filter(
+        PricingRuleDefinition.platform == BASE_PLATFORM).count() > 0
     existing_keys = {
         k for (k,) in db.execute(
             select(PricingRuleDefinition.system_key).where(
+                PricingRuleDefinition.platform == BASE_PLATFORM,
                 PricingRuleDefinition.system_key.is_not(None))).all()
     }
-    for (group, name, ctype, basis, value, order, key,
-         basis_config, is_cross) in DEFAULT_RULES:
+    for item in builtin_rule_dicts():
+        key = item["system_key"]
         if key and key in existing_keys:
             continue
         if key is None and has_any:
             continue
-        rule = PricingRuleDefinition(
-            name=name, rule_group=group, calculation_type=ctype,
-            calculation_basis=basis, default_value=value,
-            sort_order=order, system_key=key,
-            basis_config_json=basis_config, is_cross_border=is_cross,
-            # V2.1 §11：跨境成本项默认关闭（现有利润数字一分钱不变）
-            enabled=not is_cross)
-        db.add(rule)
+        db.add(PricingRuleDefinition(platform=BASE_PLATFORM, **item))
 
     # 平台定义（幂等：按 code 补齐）
     existing_platforms = {

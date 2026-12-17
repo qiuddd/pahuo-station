@@ -13,7 +13,7 @@ from app.models import (AppSettings, PRICE_ROUNDING_STRATEGIES,
 from app.models.pricing import EXTENDED_BASES, BASIS_WEIGHT
 from app.pricing.engine import suggest_min_list_price, yuan_to_cents
 from app.services import backup_service, exchange_rate_service
-from app.services.pricing_service import get_settings_row, resolve_rules
+from app.services.pricing_service import get_settings_row, rules_for_platform
 from app.services.settings_service import ensure_defaults
 
 router = APIRouter(prefix="/api", tags=["settings"])
@@ -31,7 +31,7 @@ class SettingsIn(BaseModel):
     backup_keep_count: Optional[int] = None
     backup_dir: Optional[str] = None              # 备份目录；空 = data/backups
     firecrawl_fallback_1688: Optional[bool] = None  # 1688 Firecrawl 兜底开关
-    skip_1688_human_verification: Optional[bool] = None  # 跳过人工验证弹窗
+    skip_1688_human_verification: Optional[bool] = None  # 旧设置兼容，采集流程不再跳过人工验证
     # V2.1：取整策略 / 数据陈旧阈值 / 商品库就绪度默认平台
     price_rounding_strategy: Optional[str] = None
     stale_source_days: Optional[int] = None
@@ -90,8 +90,22 @@ def put_settings(payload: SettingsIn, db: Session = Depends(get_db)):
 
 
 # ---------- 定价规则（PRD #60/#66/#127） ----------
+# v0.2.9：规则**按方案各存一套**（platform = base / 平台码），全部增删改都从
+# 商品库工具栏的「参数覆盖」弹窗发起；设置页里已无规则区块。
+
+def _validate_rule_platform(platform: str, db: Session) -> str:
+    """平台必须是 base / 已有模板码 / 自定义方案码。"""
+    from app.services import draft_service as ds
+    code = (platform or "base").strip() or "base"
+    if code == "base":
+        return code
+    if code in ds.template_map(db) or ds.is_custom_platform(code):
+        return code
+    raise HTTPException(400, f"不支持的方案平台：{platform}")
+
 
 class RuleIn(BaseModel):
+    platform: str = "base"     # base / ebay / xiaohongshu / custom-xxx
     name: str
     rule_group: str            # discount | cost
     calculation_type: str      # fixed_amount | percentage | system_formula
@@ -101,6 +115,7 @@ class RuleIn(BaseModel):
 
 
 class RulePatch(BaseModel):
+    platform: str = "base"
     name: Optional[str] = None
     calculation_type: Optional[str] = None
     calculation_basis: Optional[str] = None
@@ -150,18 +165,21 @@ def _validate_basis_config(basis: str, cfg: Optional[dict]) -> Optional[str]:
 
 
 @router.get("/pricing-rules")
-def list_rules(db: Session = Depends(get_db)):
-    rules = db.execute(select(PricingRuleDefinition).order_by(
-        PricingRuleDefinition.rule_group, PricingRuleDefinition.sort_order)
-    ).scalars().all()
-    return [{"id": r.id, "name": r.name, "rule_group": r.rule_group,
-             "calculation_type": r.calculation_type,
-             "calculation_basis": r.calculation_basis,
-             "default_value": r.default_value, "enabled": r.enabled,
-             "sort_order": r.sort_order, "system_key": r.system_key,
-             "basis_config": _parse_basis_config(r.basis_config_json),
-             "is_cross_border": bool(getattr(r, "is_cross_border", False))}
-            for r in rules]
+def list_rules(platform: str = "base", db: Session = Depends(get_db)):
+    """该方案的整套规则。方案还没建过规则集时，先从 base 深拷贝一份（幂等）。"""
+    from app.services.pricing_service import ensure_plan_rules, load_definitions
+    code = _validate_rule_platform(platform, db)
+    ensure_plan_rules(db, code)
+    rules = load_definitions(db, code)
+    return {"platform": code,
+            "rules": [{"id": r.id, "name": r.name, "rule_group": r.rule_group,
+                       "calculation_type": r.calculation_type,
+                       "calculation_basis": r.calculation_basis,
+                       "default_value": r.default_value, "enabled": r.enabled,
+                       "sort_order": r.sort_order, "system_key": r.system_key,
+                       "basis_config": _parse_basis_config(r.basis_config_json),
+                       "is_cross_border": bool(getattr(r, "is_cross_border", False))}
+                      for r in rules]}
 
 
 def _parse_basis_config(raw: Optional[str]) -> Optional[dict]:
@@ -182,7 +200,9 @@ def create_rule(payload: RuleIn, db: Session = Depends(get_db)):
         raise HTTPException(400, "名称不能为空")
     if payload.calculation_type == "system_formula":
         raise HTTPException(400, "系统公式规则不支持手工创建")
+    code = _validate_rule_platform(payload.platform, db)
     rule = PricingRuleDefinition(
+        platform=code,
         name=payload.name.strip(), rule_group=payload.rule_group,
         calculation_type=payload.calculation_type,
         calculation_basis=payload.calculation_basis,
@@ -191,16 +211,26 @@ def create_rule(payload: RuleIn, db: Session = Depends(get_db)):
                                                  payload.basis_config))
     db.add(rule)
     db.commit()
-    return {"id": rule.id}
+    return {"id": rule.id, "platform": code}
+
+
+def _get_rule_of_platform(db: Session, rule_id: int, platform: str):
+    """取规则并校验它确实属于该方案——否则会拿 base 的 id 在方案视图里改到底座。"""
+    code = _validate_rule_platform(platform, db)
+    rule = db.get(PricingRuleDefinition, rule_id)
+    if not rule:
+        raise HTTPException(404, "规则不存在")
+    if (rule.platform or "base") != code:
+        raise HTTPException(400, "该规则不属于当前方案，请刷新后重试")
+    return rule
 
 
 @router.patch("/pricing-rules/{rule_id}")
 def patch_rule(rule_id: int, payload: RulePatch,
                db: Session = Depends(get_db)):
-    rule = db.get(PricingRuleDefinition, rule_id)
-    if not rule:
-        raise HTTPException(404, "规则不存在")
+    rule = _get_rule_of_platform(db, rule_id, payload.platform)
     data = payload.model_dump(exclude_none=True)
+    data.pop("platform", None)
     if "calculation_type" in data and rule.system_key:
         raise HTTPException(400, "系统规则的计算类型不可修改")
     has_basis_cfg = "basis_config" in data
@@ -220,14 +250,27 @@ def patch_rule(rule_id: int, payload: RulePatch,
     return {"ok": True}
 
 
+@router.post("/pricing-rules/restore-defaults")
+def restore_default_rules(platform: str = "base",
+                          db: Session = Depends(get_db)):
+    """把该方案**缺失的内置规则**补回来（用户在弹窗里删掉的），已有的不动。
+
+    规则现在按方案各存一套、都能删，所以必须给一条回退路，否则误删了没法复原。
+    """
+    from app.services.pricing_service import restore_builtin_rules
+    code = _validate_rule_platform(platform, db)
+    return {"platform": code, "restored": restore_builtin_rules(db, code)}
+
+
 @router.delete("/pricing-rules/{rule_id}")
-def delete_rule(rule_id: int, db: Session = Depends(get_db)):
-    rule = db.get(PricingRuleDefinition, rule_id)
-    if not rule:
-        raise HTTPException(404, "规则不存在")
-    if rule.system_key:
-        raise HTTPException(400, "系统内置成本/优惠项不可删除，可禁用或修改数值")
-    db.delete(rule)  # 商品覆盖值级联删除
+def delete_rule(rule_id: int, platform: str = "base",
+                db: Session = Depends(get_db)):
+    """删除该方案的一条规则（**内置项也能删**，操作列与优惠组保持一致）。
+
+    删错了可以在弹窗里点「恢复默认规则」补回来（按 system_key 补齐）。
+    """
+    rule = _get_rule_of_platform(db, rule_id, platform)
+    db.delete(rule)
     db.commit()
     return {"ok": True}
 
@@ -235,6 +278,7 @@ def delete_rule(rule_id: int, db: Session = Depends(get_db)):
 # ---------- 建议价试算（利润率滑块实时计算） ----------
 
 class SuggestIn(BaseModel):
+    platform: str = "base"               # 用哪个方案的规则试算（抽屉跟随顶栏方案）
     source_price_cents: list[int]        # 去重后的货源价集合
     margin_bps: int                      # 目标成本加成率（bps）
     source_shipping_fee_cents: Optional[int] = None  # 商品级源运费（计入真实运费成本）
@@ -242,11 +286,15 @@ class SuggestIn(BaseModel):
 
 @router.post("/pricing/suggest")
 def suggest_prices(payload: SuggestIn, db: Session = Depends(get_db)):
-    """按指定目标成本加成率批量试算建议最低定价（不写库）。"""
+    """按指定目标成本加成率批量试算建议最低定价（不写库）。
+
+    入参只有货源价、没有商品 id，所以直接用**该方案那一套规则**试算。
+    """
     if not 0 <= payload.margin_bps <= 1_000_000:
         raise HTTPException(400, "加成率需在 0~10000% 之间")
     ensure_defaults(db)
-    rules, esettings = resolve_rules(db)
+    code = _validate_rule_platform(payload.platform, db)
+    rules, esettings = rules_for_platform(db, code)
     esettings.target_margin_bps = payload.margin_bps
     prices: dict[str, int | None] = {}
     for sp in set(payload.source_price_cents):
@@ -268,14 +316,18 @@ def auto_price(payload: AutoPriceIn, db: Session = Depends(get_db)):
     if not payload.product_ids:
         raise HTTPException(400, "请先选择商品")
     ensure_defaults(db)
-    rules, esettings = resolve_rules(db)
-    if payload.target_margin_bps:
-        esettings.target_margin_bps = payload.target_margin_bps
+    # 这个按钮写的是**底座**的售价（ProductSku.list_price_cents），所以固定用 base 规则集
+    # （v0.2.9：规则按方案各存一套，方案视图下改价请用方案自己的定价）
+    from app.models.pricing import BASE_PLATFORM
 
     rows: list[dict] = []
     skus_to_update: list[tuple[ProductSku, int]] = []
     products = db.execute(select(Product).where(
         Product.id.in_(payload.product_ids))).scalars().all()
+    rules, esettings = rules_for_platform(db, BASE_PLATFORM)
+    if payload.target_margin_bps:
+        esettings.target_margin_bps = payload.target_margin_bps
+
     for product in products:
         skus = db.execute(select(ProductSku).where(
             ProductSku.product_id == product.id).order_by(ProductSku.id)

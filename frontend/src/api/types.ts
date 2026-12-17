@@ -72,18 +72,6 @@ export interface ImageInfo {
   sort_order: number
 }
 
-export interface EffectiveRule {
-  id: number
-  name: string
-  rule_group: 'discount' | 'cost'
-  calculation_type: 'fixed_amount' | 'percentage' | 'system_formula'
-  calculation_basis: 'list_price' | 'sale_price' | 'none'
-  value: number
-  enabled: boolean
-  system_key: string | null
-  overridden: boolean
-}
-
 export interface PriceRange {
   min: number | null
   max: number | null
@@ -124,8 +112,6 @@ export interface Product {
   detail_image_count: number
   is_priced: boolean
   is_organized: boolean
-  has_override: boolean
-  override_rules: { rule_definition_id: number; override_value: number | null; enabled_override: boolean | null }[]
   created_at: string | null
   updated_at: string | null
   stock_summary: {
@@ -145,7 +131,6 @@ export interface Product {
   }
   skus: Sku[]
   images?: ImageInfo[]
-  effective_rules?: EffectiveRule[]
   // V2.1：就绪度列 + 数据陈旧标记（列表接口会带）
   readiness?: Record<string, ReadinessBrief> & { not_ready?: boolean }
   active_platform?: string
@@ -174,6 +159,8 @@ export interface ProductListResponse {
   page: number
   page_size: number
   sort: string
+  /** 库存总成本：范围内全部 SKU 的 库存 × 单件总成本 之和（含参数覆盖费用，随参数变动） */
+  stock_total_cost_cents: number
 }
 
 export interface Category {
@@ -346,7 +333,6 @@ export interface DraftSku extends Sku {
   is_listed: boolean
   draft_price_cents: number | null
   draft_stock: number | null
-  spec_text_override: string | null
   platform_sku_code: string | null
   draft_note: string | null
   localized_spec: SpecItem[]
@@ -364,10 +350,10 @@ export interface PlatformDraft {
   title: string | null
   subtitle: string | null
   description: string | null
-  spec_text: Record<string, string>
-  default_price_cents: number | null
+  /** 方案级「商品属性 / 包装信息」AI 本地化副本（null=未翻译，回落底座） */
+  attr_table: { highlights: SpecItem[]; items: SpecItem[] } | null
+  packaging: { headers: string[]; rows: string[][] } | null
   currency: string
-  default_stock: number | null
   status: DraftStatus
   ready_score: number | null
   note: string | null
@@ -375,6 +361,8 @@ export interface PlatformDraft {
   images: DraftImage[]
   listed_count: number
   total_count: number
+  /** 本方案的「运费叠加」（按方案平台的参数覆盖算出来的，抽屉运费列第二段数字用） */
+  shipping_addon_cents?: number
 }
 
 export interface SpecDim {
@@ -515,6 +503,11 @@ export interface SupplierOffer {
   supplier_name: string | null
   source_url: string | null
   source_price_cents: number | null
+  /** 该 listing 自己的价格区间（采集快照里有规格清单时才有） */
+  price_min_cents: number | null
+  price_max_cents: number | null
+  /** 该 listing 的规格价格清单快照（[{spec, price_cents, stock}]） */
+  skus_json: string | null
   shipping_fee_cents: number | null
   stock: number | null
   is_primary: boolean

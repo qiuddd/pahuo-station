@@ -301,6 +301,93 @@ def extract_embedded_json(html: str, min_size: int = 1000) -> list[dict]:
     return out
 
 
+def extract_range_ladder_from_html(html: str) -> list[dict]:
+    """页面级批发阶梯 orderParamModel.orderParam.skuParam.skuRangePrices。
+
+    2026-09 采样（A0022 / offer 654082285576）：开通「一件代发」的 offer，
+    XHR skuInfoMap 里 price/discountPrice 是**一件代发价**（¥3.76），而页面
+    真实成交阶梯（¥1.31@1 / ¥1.21@300 / ¥1.16@3000）只在内嵌 orderParam
+    的 skuParam.skuRangePrices 里（skuPriceType="rangePrice"，全 offer 一套）。
+    这个对象混在 JS 赋值里、不在纯 JSON script 块（extract_embedded_json
+    取不到），必须按键名定位 + 平衡括号精确提取。返回标准 tier 结构。
+    """
+    if not html:
+        return []
+    for m in re.finditer(r'"skuParam"\s*:\s*\{', html):
+        blob = _balanced_object(html, m.end() - 1)
+        if not blob:
+            continue
+        try:
+            data = json.loads(blob)
+        except Exception:
+            continue
+        if not isinstance(data, dict) or data.get("skuPriceType") != "rangePrice":
+            continue
+        rows = data.get("skuRangePrices")
+        if not isinstance(rows, list) or not rows:
+            continue
+        tiers: list[dict] = []
+        for entry in rows:
+            if not isinstance(entry, dict):
+                continue
+            price = parse_price_to_cents(entry.get("price"))
+            if price is None:
+                continue
+            try:
+                min_qty = int(float(str(entry.get("beginAmount", 1))))
+            except (TypeError, ValueError):
+                min_qty = 1
+            tiers.append({"min_qty": min_qty, "max_qty": None,
+                          "unit_price_cents": price})
+        if tiers:
+            tiers.sort(key=lambda t: (t["min_qty"] is None, t["min_qty"] or 0))
+            return tiers
+    return []
+
+
+def extract_selector_row_prices(html: str) -> list[dict]:
+    """规格展开列表（expand-view-item）的逐行成交价。
+
+    2026-09-21 用户采样（狗狗咬胶套装）：新版页面把每个规格行右侧的
+    真实成交价（¥1.9 / ¥2 / …）与库存直接渲染出来——单维商品全量渲染
+    （每行一个价，互不相同也照拿）；多维商品按当前选中项过滤（只出部分行）。
+    返回 [{"labels": [规格值...], "price_cents": int}]，价格解析失败的行丢弃。
+    """
+    if not html:
+        return []
+    rows: list[dict] = []
+    starts = [m.start() for m in re.finditer(
+        r'class="expand-view-item(?:\s[^\"]*)?"', html)]
+    # 多维规格的当前选中项是筛选按钮，行内只显示最后一维；两部分合起来
+    # 才能唯一对应一个 SKU。浏览器采集会逐个切换按钮，补齐其余组合。
+    active_labels = [clean_text(unescape_text(x)) for x in re.findall(
+        r'<button\b[^>]*class="[^"]*sku-filter-button[^"]*\bactive\b[^"]*"'
+        r'[^>]*>.*?<span\b[^>]*class="label-name"[^>]*>(.*?)</span>.*?</button>',
+        html, re.S)]
+    for i, start in enumerate(starts):
+        end = starts[i + 1] if i + 1 < len(starts) else min(len(html), start + 6000)
+        seg = html[start:end]
+        labels = re.findall(r'class="item-label"[^>]*title="([^"]+)"', seg)
+        pm = re.search(r'class="item-price-stock"[^>]*>([^<]+)</span>', seg)
+        if not labels or not pm:
+            continue
+        price = parse_visible_row_price(pm.group(1))
+        if price is None:
+            continue
+        rows.append({"labels": active_labels + [clean_text(unescape_text(x)) for x in labels],
+                     "price_cents": price})
+    return rows
+
+
+_VISIBLE_ROW_PRICE_RE = re.compile(r"\s*[¥￥]\s*([\d,]+(?:\.\d{1,2})?)\s*")
+
+
+def parse_visible_row_price(text: str) -> Optional[int]:
+    """只接受规格行明确显示的单一人民币价格，拒绝区间/起价等模糊文本。"""
+    match = _VISIBLE_ROW_PRICE_RE.fullmatch(text or "")
+    return parse_price_to_cents(match.group(1).replace(",", "")) if match else None
+
+
 _HTML_SALE_NUM_RE = re.compile(r'"saleNum":"([^"]{1,30})"')
 
 
@@ -1039,28 +1126,49 @@ def parse_product(raw: dict, url: str) -> ScrapedProduct:
     if not main_images:
         main_images = _collect_image_urls(blobs, limit=20)
 
-    # SKU
+    # SKU：采购价只认商品页每个规格行右侧显示的价格。
     skus: list[ScrapedSku] = _parse_skus_from_selector(biz) if biz else []
-    product_price, product_certain, product_tiers = parse_tier_prices(blobs)
+    _, _, product_tiers = parse_tier_prices(blobs)
+    range_tiers = extract_range_ladder_from_html(html)
     if not skus:
         skus = _parse_sku_map(blobs)
     if not skus:
         skus = [ScrapedSku(
             source_sku_id=f"{offer_id}-default",
             spec=[],
-            price_cents=product_price,
-            price_certain=product_certain,
+            price_cents=None,
+            price_certain=False,
             stock=None,
         )]
     else:
         for s in skus:
-            if s.price_cents is None and s.price_certain:
-                s.price_cents = product_price
-                s.price_certain = product_certain
-            elif not s.tier_prices:
-                s.price_certain = s.price_certain or product_certain
             if not s.tier_prices:
-                s.tier_prices = product_tiers
+                s.tier_prices = range_tiers or product_tiers
+            # XHR 和阶梯价只留作诊断/阶梯展示，绝不作为采购价写入。
+            s.price_cents = None
+            s.price_certain = False
+        observed: dict[str, set[int]] = {}
+        browser_rows = raw.get("sku_row_prices")
+        rows = extract_selector_row_prices(html) + (
+            browser_rows if isinstance(browser_rows, list) else [])
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            labels = [clean_text(x) for x in row.get("labels") or []]
+            price = row.get("price_cents")
+            if not labels or not isinstance(price, int):
+                continue
+            label_set = set(labels)
+            hits = [s for s in skus
+                    if len(labels) == len(s.spec)
+                    and label_set == {clean_text(i.get("value", "")) for i in s.spec}]
+            if len(hits) == 1:
+                observed.setdefault(hits[0].source_sku_id, set()).add(price)
+        for s in skus:
+            prices = observed.get(s.source_sku_id, set())
+            if len(prices) == 1:
+                s.price_cents = next(iter(prices))
+                s.price_certain = True
 
     # 供应商（允许为空，PRD #35）
     shop = ScrapedShop(

@@ -14,7 +14,6 @@ from sqlalchemy.orm import Session, selectinload
 
 from app.models import Product
 from app.pricing.engine import compute_pricing, suggest_min_list_price
-from app.services.pricing_service import resolve_rules
 from app.services.product_service import effective_status, parse_spec
 
 HEADERS = ["图片", "编码", "标题", "分类", "状态", "销量", "SKU编码", "规格",
@@ -46,8 +45,11 @@ def build_workbook(db: Session, library: str | None) -> tuple[BytesIO, str]:
         stmt = stmt.where(Product.source_platform != "1688")
     products = db.execute(stmt).scalars().unique().all()
 
-    rules, esettings = resolve_rules(db)
-    from app.services.pricing_service import get_settings_row
+    # 导出的是「基础素材」那一套数字（v0.2.9）：固定用 base 规则集，
+    # 否则在方案视图下导出的数字会与商品库对不上
+    from app.models.pricing import BASE_PLATFORM
+    from app.services.pricing_service import get_settings_row, rules_for_platform
+    rules, esettings = rules_for_platform(db, BASE_PLATFORM)
     threshold = get_settings_row(db).low_stock_threshold
 
     wb = Workbook()
@@ -70,7 +72,7 @@ def build_workbook(db: Session, library: str | None) -> tuple[BytesIO, str]:
         sales = product.sales_text or "无"
         first_row = True
         for sku in product.skus:
-            # 缓存键带源运费：不同商品同货源价但运费不同时建议价不同
+            # 全库共用 base 那一套规则，缓存键按货源价+运费即可
             ship = product.source_shipping_fee_cents
             cache_key = (sku.source_unit_price_cents, ship)
             if cache_key not in suggest_cache:

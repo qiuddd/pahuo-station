@@ -11,11 +11,12 @@ from pathlib import Path
 from typing import Optional
 
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, selectinload
 
 from app.config import DATA_DIR
 from app.models import (Product, ProductImage, ProductSku, PlatformDraft,
                         SourcePriceHistory)
+from app.models.pricing import BASE_PLATFORM
 from app.services.product_service import parse_spec
 
 # 广告法极限词 / 违禁词（V2.1 F17）：命中即提示，避免上架后被平台下架
@@ -209,12 +210,8 @@ def text_audit(db: Session, product: Product,
     if draft is not None:
         fields = [("标题", draft.title), ("副标题/卖点", draft.subtitle),
                   ("详情描述", draft.description)]
-        import json as _json
-        try:
-            for k, v in (_json.loads(draft.spec_text_json or "{}") or {}).items():
-                fields.append((f"规格文案 {k}", str(v)))
-        except (ValueError, TypeError):
-            pass
+        # v0.2.12：规格文案映射已下线，规格值不再进文案体检
+        #（AI 重写在 localization_service 有自己的禁用词/规格校验）
     else:
         fields = [("标题", product.work_title or product.source_title),
                   ("描述", product.work_description or product.source_description),
@@ -390,8 +387,9 @@ def overview_counts(db: Session, library: Optional[str] = None,
     口径与商品库筛选保持一致（同一份计算，避免"数字点进去对不上"）。
     """
     from app.services import draft_service as ds
-    from app.services.pricing_service import get_settings_row, resolve_rules
-    from app.services.product_service import serialize_product
+    from app.services.pricing_service import (get_settings_row,
+                                              rules_for_platform)
+    from app.services.product_service import serialize_for_view
 
     stmt = select(Product).order_by(Product.id)
     if library == "domestic":
@@ -428,11 +426,27 @@ def overview_counts(db: Session, library: Optional[str] = None,
                 "plan_platforms": plan_platforms}
 
     settings_row = get_settings_row(db)
+    # 视图平台（参数覆盖按方案各存一套）：空 = 基础素材视图；就绪度用的平台另外兜底
+    view_platform = platform or BASE_PLATFORM
     if not platform:
         platform = getattr(settings_row, "default_platform", None) or "xiaohongshu"
     stale_days = getattr(settings_row, "stale_source_days", 15) or 15
-    rules, esettings = resolve_rules(db)
     threshold = settings_row.low_stock_threshold
+
+    # 亏损计数必须与商品库当屏的序列化同源（v0.2.9）：按当前视图平台取那一套规则、
+    # 有方案的行按方案数据算，否则会出现「概览说亏 3 个、点进去只有 1 个」
+    plan_mode = view_platform != BASE_PLATFORM
+    view_rules, esettings = rules_for_platform(db, view_platform)
+    plan_map: dict[int, PlatformDraft] = {}
+    if plan_mode:
+        plan_map = {d.product_id: d for d in db.execute(
+            select(PlatformDraft).where(
+                PlatformDraft.product_id.in_(ids),
+                PlatformDraft.platform == view_platform)
+            .options(selectinload(PlatformDraft.skus))).scalars().all()}
+        # 2026-09-21 用户口径：方案视图只统计已建该方案的商品（与商品库列表同一口径，
+        # 概览条数字=点进去看到的条数；没建方案的商品属于底座，不进本方案的账）
+        products = [p for p in products if p.id in plan_map]
 
     # 各商品的货源刷新时间（ids 已在上面取过）
     hist = db.execute(select(SourcePriceHistory.product_id,
@@ -462,9 +476,13 @@ def overview_counts(db: Session, library: Optional[str] = None,
         no_spec = any(not s.local_sku_image_path for s in p.skus)
         if no_main or no_spec or not p.images:
             missing_images += 1
-        # 亏损：任一已定价 SKU 利润 < 0
+        # 亏损：任一已定价 SKU 利润 < 0（与商品库「亏损」筛选同一份序列化）
         if p.skus:
-            serialized = serialize_product(db, p, rules, esettings, threshold)
+            serialized = serialize_for_view(
+                db, p, plan_mode=plan_mode, plan=plan_map.get(p.id),
+                platform=view_platform,
+                plan_rules=view_rules,
+                esettings=esettings, threshold=threshold)
             if any(s["pricing"]["profit_cents"] is not None
                    and s["pricing"]["profit_cents"] < 0
                    for s in serialized["skus"]):

@@ -1,9 +1,9 @@
 import { useState } from 'react'
 import { App, InputNumber, Popconfirm, Tooltip } from 'antd'
-import { PlusOutlined, StarFilled } from '@ant-design/icons'
+import { PlusOutlined, StarFilled, SyncOutlined } from '@ant-design/icons'
 import { useProductOffers } from '../api/hooks'
 import { useSourceMutations } from '../api/planHooks'
-import type { Product } from '../api/types'
+import type { Product, SupplierOffer } from '../api/types'
 import { fmtCents } from '../utils/format'
 import { useCurrency } from '../utils/currency'
 
@@ -14,6 +14,8 @@ export default function OffersPane({ product }: { product: Product }) {
   const { fmt } = useCurrency()
   const { data: offers, isLoading } = useProductOffers(product.id)
   const mut = useSourceMutations()
+  /** 正在采集的货源行（按钮转圈用） */
+  const [scrapingId, setScrapingId] = useState<number | null>(null)
 
   const [adding, setAdding] = useState(false)
   const [url, setUrl] = useState('')
@@ -32,9 +34,18 @@ export default function OffersPane({ product }: { product: Product }) {
         note: note || null,
       },
     }, {
-      onSuccess: () => {
-        message.success('货已加入，可横向比价；需要的话把它设为主货源')
+      onSuccess: (list) => {
+        message.success('货已加入，正在自动采集该链接的数据（价格/运费/库存）…')
         setUrl(''); setPrice(null); setShip(null); setNote(''); setAdding(false)
+        // 新增货源自动采集（2026-09-24 用户口径：沿用导入的采集方式，只采数据不动素材）
+        const created = list.find((o) => o.source_url === url.trim())
+        if (created) {
+          setScrapingId(created.id)
+          mut.scrapeOffer.mutateAsync({ productId: product.id, offerId: created.id })
+            .then(() => message.success('该货源数据已采集完成'))
+            .catch((e: Error) => message.error(`自动采集失败：${e.message}（可点该行「采集」重试）`))
+            .finally(() => setScrapingId(null))
+        }
       },
       onError: (e) => message.error(e.message),
     })
@@ -62,6 +73,63 @@ export default function OffersPane({ product }: { product: Product }) {
     })
   }
 
+  /** 悬停提示：该 listing 的规格价格清单（采集快照） */
+  const specListTooltip = (o: SupplierOffer) => {
+    let snap: { spec: { name: string; value: string }[]; price_cents: number | null }[] = []
+    try {
+      snap = JSON.parse(o.skus_json ?? '[]')
+    } catch { snap = [] }
+    if (!snap.length) return '还没有采集快照（点该行「采集」获取）'
+    return (
+      <div style={{ maxHeight: 260, overflowY: 'auto', fontSize: 12 }}>
+        <div style={{ fontWeight: 600, marginBottom: 4 }}>该货源的规格价格（采集于 {o.last_captured_at ? new Date(o.last_captured_at).toLocaleString('zh-CN') : '—'}）</div>
+        {snap.map((s, i) => (
+          <div key={i} style={{ display: 'flex', justifyContent: 'space-between', gap: 16 }}>
+            <span>{(s.spec ?? []).map((x) => x.value).join(' / ') || '—'}</span>
+            <span>{s.price_cents === null || s.price_cents === undefined ? '—' : fmt(s.price_cents)}</span>
+          </div>
+        ))}
+      </div>
+    )
+  }
+
+  /** 重新采集指定货源（2026-09-24 用户口径修订）：与商品导入同一条采集通道
+   *  （规格旁价格优先），**素材一概不采**。主货源=数据应用到商品；
+   *  备选货源=只更新该行自己的快照（规格价格清单/运费/库存），商品不动。 */
+  const scrapeOffer = (offerId: number, isPrimary: boolean) => {
+    modal.confirm({
+      title: isPrimary ? '重新采集主货源数据？' : '采集这家货源的数据？',
+      width: 520,
+      content: (
+        <div style={{ fontSize: 12.5, lineHeight: 1.9 }}>
+          只采集<strong>数据</strong>：价格、运费、库存、属性、参数、包装信息。
+          <br />
+          <b>素材一张不动</b>——你做好的主图/规格图/详情图/视频不会被动。
+          <br />如弹出 1688 登录或人机验证，请在该窗口完成；采集会等待并自动继续。
+          {isPrimary
+            ? <>采集后数据应用到商品（成本口径跟随主货源）。</>
+            : <>只更新这一行的价格快照，<b>商品的规格列表不受影响</b>；
+              要把成本切到这家，先「设为主货源」再采集。</>}
+        </div>
+      ),
+      okText: '开始采集', cancelText: '取消',
+      onOk: () => {
+        setScrapingId(offerId)
+        return mut.scrapeOffer.mutateAsync({ productId: product.id, offerId })
+          .then((r) => {
+            const miss = (r.missing_fields ?? []) as string[]
+            message.success((isPrimary
+              ? '已重新采集并应用到商品'
+              : '已采集该货源快照')
+              + '（素材未动）'
+              + (miss.length ? `；本次未采到：${miss.join('、')}` : ''))
+          })
+          .catch((e: Error) => message.error(e.message))
+          .finally(() => setScrapingId(null))
+      },
+    })
+  }
+
   return (
     <div className="scroller">
       <div style={{ maxWidth: 1080, margin: '0 auto', display: 'flex', flexDirection: 'column', gap: 16 }}>
@@ -76,17 +144,6 @@ export default function OffersPane({ product }: { product: Product }) {
             <div className="sp">
               <button type="button" className="btn sm" onClick={() => setAdding((v) => !v)}>
                 <PlusOutlined /> 加一家货源
-              </button>
-              <button
-                type="button"
-                className="btn sm"
-                onClick={() => mut.refreshOne.mutate(product.id, {
-                  onSuccess: (r) => message.success(
-                    `已重新采集${r.change_labels.length ? `（${r.change_labels.join('、')}）` : '（无变化）'}`),
-                  onError: (e) => message.error(e.message),
-                })}
-              >
-                重新采集主货源
               </button>
             </div>
           </div>
@@ -155,9 +212,16 @@ export default function OffersPane({ product }: { product: Product }) {
                         ) : '—'}
                     </td>
                     <td className="r">
-                      <span className={o.is_cheapest ? 'price-suggest' : 'price-source'}>
-                        {o.source_price_cents === null ? '待确认' : fmt(o.source_price_cents)}
-                      </span>
+                      <Tooltip title={specListTooltip(o)}>
+                        <span className={o.is_cheapest ? 'price-suggest' : 'price-source'}>
+                          {o.source_price_cents === null
+                            ? '待确认'
+                            : (o.price_min_cents !== null && o.price_max_cents !== null
+                              && o.price_max_cents !== o.price_min_cents
+                              ? `${fmt(o.price_min_cents)} ~ ${fmt(o.price_max_cents)}`
+                              : fmt(o.source_price_cents))}
+                        </span>
+                      </Tooltip>
                       {o.is_cheapest && <span className="tag" style={{ marginLeft: 6 }}>最便宜</span>}
                     </td>
                     <td className="r">
@@ -175,6 +239,15 @@ export default function OffersPane({ product }: { product: Product }) {
                         : '还没采集过'}
                     </td>
                     <td className="r">
+                      <button
+                        type="button"
+                        className="txt"
+                        style={{ marginRight: 10 }}
+                        disabled={scrapingId !== null}
+                        onClick={() => scrapeOffer(o.id, o.is_primary)}
+                      >
+                        <SyncOutlined spin={scrapingId === o.id} /> 采集
+                      </button>
                       {!o.is_primary && (
                         <Popconfirm
                           title="删掉这家货源？"

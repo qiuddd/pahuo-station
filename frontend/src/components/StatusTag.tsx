@@ -25,16 +25,23 @@ export const STOCK_STATUS = {
   unknown: { color: 'default', text: '未知' },
 } as const
 
-export function StockTag({ status, stock }: { status: string; stock: number | null }) {
+export function StockTag({ status, stock, compact }: {
+  status: string
+  stock: number | null
+  /** 紧凑形态：不显示数字（旁边已有输入框），只留「低库存 / 缺货」字样 */
+  compact?: boolean
+}) {
   const conf = STOCK_STATUS[status as keyof typeof STOCK_STATUS] || STOCK_STATUS.unknown
-  const label = `${stock ?? '?'}${conf.text !== '有货' && stock !== null ? ` · ${conf.text}` : ''}`
+  const label = compact
+    ? conf.text
+    : `${stock ?? '?'}${conf.text !== '有货' && stock !== null ? ` · ${conf.text}` : ''}`
   // 有货 / 未知走中性文本：库存本身不是异常状态，铺满绿胶囊会让表格变成调色板；
   // 只有低库存、缺货才用状态胶囊（规范：颜色归语义）
   if (status !== 'low_stock' && status !== 'out_of_stock') {
     return <span className={`num-cell stock-calm${stock == null ? ' is-unknown' : ''}`}>{label}</span>
   }
   return (
-    <Tag className="pill-dot" color={conf.color}>
+    <Tag className="pill-dot" color={conf.color} style={compact ? { maxWidth: '100%', overflow: 'hidden', textOverflow: 'ellipsis' } : undefined}>
       {label}
     </Tag>
   )

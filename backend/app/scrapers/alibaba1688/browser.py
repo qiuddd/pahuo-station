@@ -3,8 +3,7 @@
 浏览器 profile 保存于 data/browser/1688/，用户第一次自行登录，
 后续复用 Cookies / LocalStorage / 登录状态。
 
-默认无头采集；检测到人机验证 / 登录时调用 switch_to_headed()
-切换为有头浏览器弹出，供用户接管完成后继续。
+使用同一个可见的持久化浏览器采集和人工验证，避免验证时重启浏览器。
 """
 import asyncio
 
@@ -16,10 +15,7 @@ logger = init_logging()
 _playwright = None
 _context = None
 _lock = asyncio.Lock()
-_headless = True   # 当前会话是否无头；一旦因人工验证切到有头，保持到重启
-
-UA = ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
-      "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36")
+_headless = False
 
 
 class BrowserLaunchError(Exception):
@@ -38,16 +34,14 @@ async def _launch(headless: bool):
     return await _playwright.chromium.launch_persistent_context(
         str(BROWSER_PROFILE_DIR),
         headless=headless,
-        user_agent=UA,
         viewport={"width": 1380, "height": 860},
         locale="zh-CN",
         timezone_id="Asia/Shanghai",
-        args=["--disable-blink-features=AutomationControlled"],
     )
 
 
 async def get_context():
-    """获取（惰性创建）持久化浏览器上下文。默认无头采集。"""
+    """获取（惰性创建）可见的持久化浏览器上下文。"""
     global _context
     async with _lock:
         if _context is not None:
@@ -72,15 +66,17 @@ async def get_context():
             raise BrowserLaunchError(f"浏览器启动失败：{msg}")
 
 
-async def switch_to_headed() -> None:
+async def switch_to_headed():
     """关闭无头上下文，改用有头浏览器（同一 profile，登录态保留）。
 
     persistent profile 同一时间只能被一个 context 使用，必须先关再开。
+    **返回切换后的上下文**：调用方要拿它开人工验证页（曾经漏了 return，
+    弹验证窗直接报 'NoneType' object has no attribute 'new_page'，2026-09-20 修）。
     """
     global _context, _headless
     async with _lock:
         if not _headless:
-            return
+            return _context
         if _context is not None:
             try:
                 await _context.close()
@@ -91,6 +87,7 @@ async def switch_to_headed() -> None:
             _context = await _launch(headless=False)
             _headless = False
             logger.info("已切换为有头浏览器，等待人工接管验证")
+            return _context
         except Exception as e:  # noqa: BLE001
             logger.exception("切换有头浏览器失败")
             raise BrowserLaunchError(f"切换有头浏览器失败：{e}")

@@ -20,6 +20,7 @@ import json
 import sys
 import time
 import urllib.request
+from typing import Optional
 
 from playwright.async_api import async_playwright
 
@@ -41,8 +42,12 @@ def check(name: str, cond: bool, detail: str = "") -> None:
         print(f"  [FAIL] {name} :: {detail}")
 
 
-def api(path: str, method: str = "GET"):
-    req = urllib.request.Request(f"{BASE}{path}", method=method)
+def api(path: str, method: str = "GET", body: Optional[dict] = None):
+    body_bytes = json.dumps(body).encode("utf-8") if body is not None else None
+    req = urllib.request.Request(f"{BASE}{path}", method=method,
+                                 data=body_bytes,
+                                 headers={"Content-Type": "application/json"}
+                                 if body_bytes else {})
     with urllib.request.urlopen(req, timeout=120) as r:
         return json.load(r)
 
@@ -85,12 +90,17 @@ async def wait_for(page, script: str, arg=None, timeout=15000) -> bool:
 
 
 async def main() -> int:
-    # 快照：记下跑之前就存在的方案 id —— 跑完只删「这次新增的」，绝不动用户已有的方案
+    # 快照：记下跑之前就存在的方案 id 与行状态 —— 跑完只删「这次新增的」，
+    # 用户已有的方案保留并按快照还原行库存/上架状态（§4b/§5 会动它们）
     test_pid = api("/api/products?library=domestic&page_size=1")["items"][0]["id"]
     pre_existing = api(f"/api/products/{test_pid}/plans")["drafts"]
     pre_ids = {d["id"] for d in pre_existing}
+    pre_rows = {d["id"]: {s["internal_sku_code"]: (s["source_stock"],
+                                                   s["manual_sale_status"])
+                          for s in d.get("skus", [])} for d in pre_existing}
     if pre_ids:
-        print(f"[提示] 这个商品本来就有 {len(pre_ids)} 个方案，只删本次新建的，不动它们")
+        print(f"[提示] 这个商品本来就有 {len(pre_ids)} 个方案，只删本次新建的，"
+              "行状态按快照还原")
     print("[清场] 本次从「没有方案」的商品开始跑")
 
     async with async_playwright() as pw:
@@ -338,6 +348,33 @@ async def main() -> int:
                                             .map(b => b.textContent.trim())""", DRAWER)
         check("方案里有成本明细开关", any('成本明细' in b for b in head_btns), str(head_btns))
 
+        # ─── 4b. 抽屉库存单元格：低库存行可编辑 + Enter 确认（2026-09-21 回归守卫） ───
+        # 历史 bug：116px 列里 78px 输入框 + 81px「5 · 低库存」胶囊 = 输入框被 flex 压剩 5px，
+        # 用户看到「只有胶囊没有输入框」→ 低库存行没法编辑；且旧实现没绑 Enter。
+        print()
+        print("=== 4b. 库存编辑（低库存行 + Enter 确认） ===")
+        stock_cell = page.locator(f"{DRAWER} .cell-edit .ant-input-number").first
+        stock_input = stock_cell.locator("input")
+        await stock_input.click(click_count=3)
+        await stock_input.type("2", delay=30)
+        await stock_input.press("Enter")
+        await page.wait_for_timeout(1800)      # 等保存 + refetch（库存 2 ≤ 阈值 50 → 出胶囊）
+        box_w = await stock_cell.evaluate("el => el.clientWidth")
+        print("      库存输入框宽度:", box_w, "px")
+        check("低库存行里输入框仍然可见（>30px）", box_w > 30, f"{box_w}px")
+        tag_text = await js(page, """(sel) => {
+            const t = document.querySelector(sel + ' .cell-edit .ant-tag')
+            return t ? t.textContent.trim() : null
+        }""", DRAWER)
+        print("      胶囊文案:", tag_text)
+        check("低库存胶囊是紧凑形态（不带数字）", tag_text == "低库存", str(tag_text))
+        await stock_input.click(click_count=3)
+        await stock_input.type("60", delay=30)
+        await stock_input.press("Enter")
+        await page.wait_for_timeout(1800)      # 60 > 50 → 有货 → 胶囊消失、数字保留
+        kept = await stock_input.input_value()
+        check("Enter 确认后输入值保持（60，未被弹回）", kept == "60", str(kept))
+
         # ─── 5. 在方案里改规格：底座不受影响 ───
         print()
         print("=== 5. 方案里改规格/定价：基础素材不受影响 ===")
@@ -435,16 +472,17 @@ async def main() -> int:
             const t = scope.textContent
             return {
                 target: (scope.querySelector('.pill.blue')||{}).textContent||'',
-                export: t.includes('导出素材包'),
+                export: t.includes('导出素材'),
+                copyFlow: t.includes('复制素材到该目录'),
                 import: t.includes('批量传回'),
                 batch: t.includes('多个商品一起传回'),
                 clear: t.includes('全部清空'),
-                specNaming: t.includes('按规格值命名'),
+                specNaming: t.includes('规格值'),
                 undo: t.includes('撤销'),
             }
         }""", DRAWER)
         check("能看到传回目标", "当前目标" in asset["target"], asset["target"])
-        check("有导出素材包", asset["export"])
+        check("有导出素材（目录直复制）", asset["export"] and asset["copyFlow"])
         check("有批量传回 + 预览", asset["import"])
         check("有多商品一起传回", asset["batch"])
         check("有清空/上传", asset["clear"])
@@ -461,7 +499,7 @@ async def main() -> int:
             return {
                 primary: t.includes('主货源'),
                 add: t.includes('加一家货源'),
-                refresh: t.includes('重新采集主货源'),
+                refresh: t.includes('采集'),
                 rows: scope ? scope.querySelectorAll('.tbl.auto tbody tr').length : 0,
             }
         }""", DRAWER)
@@ -570,45 +608,116 @@ async def main() -> int:
                 rounding: t.includes('售价取整方式'),
                 staleDays: t.includes('数据陈旧阈值'),
                 defaultPlatform: t.includes('就绪度默认平台'),
-                crossGroup: t.includes('跨境成本（未启用）'),
                 platformCard: t.includes('平台方案定义'),
-                crossCollapsed: !document.querySelector('.cross-group .tbl'),
-                crossCount: (document.querySelector('.cross-group .n')||{}).textContent||'',
+                ruleBlock: t.includes('定价规则') || t.includes('跨境成本（未启用）'),
             }
         }""")
         check("有取整方式选择", st["rounding"])
         check("有数据陈旧阈值", st["staleDays"])
         check("有就绪度默认平台", st["defaultPlatform"])
-        check("有「跨境成本（未启用）」分组", st["crossGroup"])
-        check("跨境分组默认收起（不干扰日常）", st["crossCollapsed"], str(st["crossCollapsed"]))
-        print("      跨境分组:", st["crossCount"])
         check("有平台方案定义卡片", st["platformCard"])
-        await click_text(page, "跨境成本（未启用）", ".cross-group", ".hd")
-        await page.wait_for_timeout(1500)
-        cross = await js(page, """() => {
-            const rows = [...document.querySelectorAll('.cross-group .tbl tbody tr')]
+        # v0.2.9：规则改按方案各存一套，设置页不再有规则区块（编辑入口在商品库「参数覆盖」）
+        check("设置页已无定价规则区块", not st["ruleBlock"], str(st["ruleBlock"]))
+        await page.screenshot(path=f"{SHOTS}/06-settings.png")
+
+        # ─── 11b. 商品库「参数覆盖」＝方案规则编辑器（v0.2.9） ───
+        print("\n=== 11b. 参数覆盖弹窗（方案规则集） ===")
+        await page.goto(f"{BASE}/#/library", wait_until="networkidle")
+        await page.wait_for_timeout(3000)
+        await wait_for(page, """() => [...document.querySelectorAll('.toolbar button')]
+                                      .some(b => b.textContent.includes('参数覆盖'))""")
+        opened = await click_text(page, "参数覆盖", ".toolbar", "button")
+        await wait_for(page, """() => [...document.querySelectorAll('.ant-modal-content')]
+                                     .some(x => x.textContent.includes('参数覆盖'))""")
+        rule = await js(page, """() => {
+            const m = [...document.querySelectorAll('.ant-modal-content')]
+                .find(x => (x.textContent || '').includes('参数覆盖'))
+            if (!m) return null
+            const rows = [...m.querySelectorAll('.tbl tbody tr')]
             return {
-                count: rows.length,
+                title: (m.querySelector('.ant-modal-title') || {}).textContent || '',
+                scopeAll: /全部 \\d+ 个商品/.test(m.textContent),
+                checkboxes: m.querySelectorAll('.ant-checkbox').length,
+                groups: ['优惠规则', '成本规则'].filter(g => m.textContent.includes(g)),
+                rows: rows.length,
                 names: rows.map(r => r.querySelector('td').textContent.trim()),
-                configs: [...document.querySelectorAll('.cross-group button')]
+                configs: [...m.querySelectorAll('button')]
                     .map(b => b.textContent.trim()).filter(x => x.startsWith('配置')),
-                switchesOff: [...document.querySelectorAll('.cross-group .ant-switch')]
+                switchesOff: [...m.querySelectorAll('.ant-switch')]
                     .filter(s => !s.classList.contains('ant-switch-checked')).length,
+                addRule: [...m.querySelectorAll('button')]
+                    .some(b => b.textContent.includes('新增规则')),
+                hasOvrTag: m.textContent.includes('已覆盖'),
+                // v0.2.10：删除操作对两组一视同仁（内置项也能删）
+                deleteBtns: [...m.querySelectorAll('.row-act button')]
+                    .filter(b => b.textContent.includes('删除')).length,
+                deleteInBothGroups: ['优惠规则', '成本规则'].every(g => {
+                    const card = [...m.querySelectorAll('.card')].find(c =>
+                        (c.querySelector('h3') || {}).textContent === g)
+                    return !!card && [...card.querySelectorAll('.row-act button')]
+                        .some(b => b.textContent.includes('删除'))
+                }),
+                restoreBtn: [...m.querySelectorAll('button')]
+                    .some(b => b.textContent.includes('恢复默认规则')),
             }
         }""")
-        print("      跨境成本项:", cross["names"])
-        print("      多值配置按钮:", cross["configs"])
-        check("跨境成本项齐全（≥7 项）", cross["count"] >= 7, f"{cross['count']} 项")
-        check("按重量/市场/平台的项有「配置」按钮", len(cross["configs"]) >= 2, str(cross["configs"]))
-        check("跨境项默认全部关闭", cross["switchesOff"] >= 7, f"关闭 {cross['switchesOff']} 个")
-        await page.screenshot(path=f"{SHOTS}/06-settings-cross.png")
+        check("工具栏「参数覆盖」能打开弹窗", opened and rule is not None)
+        if rule:
+            print("      弹窗标题:", rule["title"])
+            print("      规则行数:", rule["rows"], "| 多值配置按钮:", rule["configs"])
+            check("弹窗按优惠/成本两组展示", len(rule["groups"]) == 2, str(rule["groups"]))
+            check("有规则行", rule["rows"] >= 10, f"{rule['rows']} 行")
+            check("作用范围是「该方案下的全部商品」", rule["scopeAll"])
+            check("没有多余的勾选框", rule["checkboxes"] == 0, f"{rule['checkboxes']} 个")
+            check("没有「已覆盖」标记", not rule["hasOvrTag"])
+            check("跨境成本项齐全（≥7 项）",
+                  len([n for n in rule["names"]
+                       if any(k in n for k in ('支付/提现手续费', '跨境物流费',
+                                               '关税/增值税', '包装耗材', '汇率缓冲',
+                                               '仅退款/售后损耗', '海外仓储费'))]) >= 7,
+                  str(rule["names"]))
+            check("按重量/市场/平台的项有「配置」按钮",
+                  len(rule["configs"]) >= 2, str(rule["configs"]))
+            check("有「＋新增规则」入口", rule["addRule"])
+            # v0.2.10：优惠 / 成本两组的操作列一致（都能删，内置项也不锁）
+            check("优惠组与成本组都有删除按钮", rule["deleteInBothGroups"],
+                  f"删除按钮 {rule['deleteBtns']} 个 / 规则 {rule['rows']} 行")
+            check("删除按钮数与规则行数一致", rule["deleteBtns"] >= rule["rows"],
+                  f"{rule['deleteBtns']} vs {rule['rows']}")
+            check("有「恢复默认规则」入口", rule["restoreBtn"])
+        await page.screenshot(path=f"{SHOTS}/06b-plan-rules.png")
+        await js(page, """() => {
+            const b = document.querySelector('.ant-modal-content .ant-modal-close')
+            if (b) b.click()
+        }""")
+        await page.wait_for_timeout(1200)
 
         # ─── 12. 清场 ───
         print("\n=== 12. 清理测试中新建的方案 ===")
+        # 只删「这次新建的」；开头 snapshot 的 pre_ids 是承诺——2026-09-21 修：
+        # 以前这里把测试商品上所有方案全删，误删过用户在建的方案（A0022 的 eBay 方案实测被删）
         for d in api(f"/api/products/{test_pid}/plans")["drafts"]:
+            if d["id"] in pre_ids:
+                print(f"      保留用户已有：{d['platform_label']} id={d['id']}")
+                # §4b/§5 会改行库存与上架状态——按开头快照还原（2026-09-21 补）
+                for s in d.get("skus", []):
+                    orig = pre_rows.get(d["id"], {}).get(s["internal_sku_code"])
+                    if not orig:
+                        continue
+                    patch = {}
+                    if s["source_stock"] != orig[0]:
+                        patch["source_stock"] = orig[0]
+                    if s["manual_sale_status"] != orig[1]:
+                        patch["manual_sale_status"] = orig[1]
+                    if patch:
+                        api(f"/api/drafts/{d['id']}/skus/{s['id']}", "PATCH", patch)
+                        print(f"      已还原行 {s['internal_sku_code']}：{patch}")
+                continue
             api(f"/api/drafts/{d['id']}", "DELETE")
             print(f"      已删除：{d['platform_label']} id={d['id']}")
-        check("测试方案已清理", len(api(f"/api/products/{test_pid}/plans")["drafts"]) == 0)
+        left = [d for d in api(f"/api/products/{test_pid}/plans")["drafts"]
+                if d["id"] not in pre_ids]
+        check("测试方案已清理", not left, f"残留 {left}")
 
         await browser.close()
     return 0

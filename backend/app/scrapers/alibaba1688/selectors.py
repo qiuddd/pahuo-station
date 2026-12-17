@@ -2,6 +2,8 @@
 
 # --- 人机验证 / 登录检测（PRD #43）---
 LOGIN_URL_PATTERN = "login.1688.com"
+LOGIN_URL_PATTERNS = (LOGIN_URL_PATTERN, "login.taobao.com",
+                      "passport.1688.com", "passport.alibaba.com")
 CAPTCHA_URL_PATTERNS = ("slide.1688.com", "captcha", "punish", "verify")
 CAPTCHA_TEXTS = ("验证码", "滑动验证", "拖动滑块", "人机验证", "安全验证",
                  "访问异常", "当前访问可能存在风险", "请输入验证")

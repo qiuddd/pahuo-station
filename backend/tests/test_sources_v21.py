@@ -160,6 +160,107 @@ def test_refresh_adds_new_source_sku(db, product):
     assert "蓝色" in values
 
 
+# ---------- 采集指定货源（换货源配套，2026-09-24 用户口径）----------
+
+def test_scrape_offer_snapshot_only_for_backup(db, product, monkeypatch):
+    """采集**备选**货源：只更新该货源自己的快照（规格价格清单/运费/库存/上次采集），
+    商品的 source_* 与 SKU 列表**完全不动**——两家 listing 的规格混在一起
+    会把最低价搅乱（2026-09-24 用户实测 ¥2 贴片款拉低口径）。"""
+    import asyncio
+
+    from app.services import import_service as imp
+
+    async def _fake_scrape(url, **kwargs):
+        return _fake_scraped(title="备选货源新标题", price=800, stock=10,
+                             shipping=300), {}, []
+
+    monkeypatch.setattr(imp, "scrape_by_url", _fake_scrape)
+    monkeypatch.setattr(imp, "_allow_firecrawl_fallback", lambda db: False)
+
+    # 备选采集不能污染商品：先记录基准
+    before_title = product.source_title
+    before_shipping = product.source_shipping_fee_cents
+    before_skus = [(s.source_sku_id, s.source_unit_price_cents) for s in product.skus]
+
+    ss.add_offer(db, product, {"source_url": "https://detail.1688.com/offer/999.html",
+                               "source_price_cents": 999, "shipping_fee_cents": 999})
+    offers = ss.offers_for_product(db, product)
+    backup = next(o for o in offers if not o["is_primary"])
+
+    result = asyncio.run(ss.scrape_offer_to_product(db, product, backup["id"]))
+
+    assert result["mode"] == "snapshot"
+    db.refresh(product)
+    # 商品完全不动
+    assert product.source_title == before_title != "备选货源新标题"
+    assert product.source_shipping_fee_cents == before_shipping
+    assert [(s.source_sku_id, s.source_unit_price_cents) for s in product.skus] == before_skus
+    # 货源行快照更新（该 listing 自己的最低价 800，而非商品里混入的其他价）
+    offer = db.get(SupplierOffer, backup["id"])
+    assert offer.source_price_cents == 800
+    assert offer.shipping_fee_cents == 300
+    assert offer.stock == 20
+    snap = json.loads(offer.skus_json)
+    assert len(snap) == 2 and snap[0]["price_cents"] == 800
+    assert offer.last_captured_at is not None
+    assert offer.is_primary is False
+
+
+def test_scrape_offer_primary_applies_to_product(db, product, monkeypatch):
+    """采集**主**货源：数据应用到商品（红线 13 合并刷新），快照同步。"""
+    import asyncio
+
+    from app.services import import_service as imp
+
+    async def _fake_scrape(url, **kwargs):
+        return _fake_scraped(title="主货源新标题", price=1500, stock=25,
+                             shipping=700), {}, []
+
+    monkeypatch.setattr(imp, "scrape_by_url", _fake_scrape)
+    monkeypatch.setattr(imp, "_allow_firecrawl_fallback", lambda db: False)
+
+    offers = ss.offers_for_product(db, product)
+    primary = next(o for o in offers if o["is_primary"])
+    result = asyncio.run(ss.scrape_offer_to_product(db, product, primary["id"]))
+
+    assert result["mode"] == "primary"
+    db.refresh(product)
+    assert product.source_title == "主货源新标题"
+    assert product.source_shipping_fee_cents == 700
+    offer = db.get(SupplierOffer, primary["id"])
+    assert offer.source_price_cents == 1500
+    assert json.loads(offer.skus_json)[0]["stock"] == 25
+
+
+def test_new_primary_source_does_not_mix_old_sku_prices(db, product, monkeypatch):
+    """换成另一 listing 后保留旧工作行，但旧报价不参与当前货源价。"""
+    import asyncio
+    from app.services import import_service as imp
+
+    ss.add_offer(db, product, {
+        "source_url": "https://detail.1688.com/offer/999.html",
+        "source_price_cents": 800, "shipping_fee_cents": 300})
+    backup = next(o for o in ss.offers_for_product(db, product)
+                  if not o["is_primary"])
+    ss.set_primary_offer(db, product, backup["id"])
+
+    async def fake_scrape(url, **kwargs):
+        return _fake_scraped(title="新货源", price=800, stock=10,
+                             source_id="999", sku_ids=("new1", "new2")), {}, []
+
+    monkeypatch.setattr(imp, "scrape_by_url", fake_scrape)
+    result = asyncio.run(ss.scrape_offer_to_product(db, product, backup["id"]))
+    db.refresh(product)
+    assert result["new_price_cents"] == 800
+    assert product.source_product_id == "999"
+    assert product.work_title == "我的工作标题"
+    assert len(product.skus) == 4
+    assert all(s.source_unit_price_cents is None for s in product.skus
+               if s.source_sku_id in ("s1", "s2"))
+    assert all(s.source_unit_price_cents == 800 for s in product.skus
+               if s.source_sku_id in ("new1", "new2"))
+
+
 # ---------- F8 变更留痕 ----------
 
 def test_price_increase_logged_with_severity(db, product):
@@ -527,8 +628,9 @@ def test_overview_not_ready_matches_list_filter(db, product):
     from app.services import product_service as ps
     ss.apply_scrape_to_product(db, product, _fake_scraped())
     draft = ds.create_draft(db, product, "xiaohongshu")
-    ds.update_draft(db, draft, {"title": "好标题", "description": "描述",
-                               "default_price_cents": 9900})
+    for r in draft.skus:               # v0.2.12 起没有默认价兜底，直接给行定价
+        r.list_price_cents = 9900
+    ds.update_draft(db, draft, {"title": "好标题", "description": "描述"})
     db.refresh(draft)
     count = audit.overview_counts(db, library="domestic")["not_ready"]
     listed = ps.list_products(db, library="domestic", not_ready=True,

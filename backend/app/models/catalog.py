@@ -94,8 +94,6 @@ class Product(TimestampMixin, Base):
     images: Mapped[list["ProductImage"]] = relationship(
         back_populates="product", cascade="all, delete-orphan",
         order_by="ProductImage.sort_order")
-    rule_overrides: Mapped[list["ProductRuleOverride"]] = relationship(
-        back_populates="product", cascade="all, delete-orphan")
 
 
 class ProductSku(TimestampMixin, Base):

@@ -1,5 +1,6 @@
 """1688 商品采集器（Playwright 异步，串行采集 PRD #47）。"""
 import asyncio
+from itertools import product as combinations
 import re
 from typing import Optional
 
@@ -17,16 +18,15 @@ DETAIL_IMG_RE = re.compile(r'(?:src|data-src)=["\'](https?://[^"\']+\.(?:jpg|jpe
 # 宽松图片 URL 提取（详情内容在 JS 字符串中，引号转义，不能用引号锚定）
 LOOSE_IMG_RE = re.compile(r'(https?://cbu0\d\.alicdn\.com/[^"\\\s<>]+?\.(?:jpg|jpeg|png|webp))', re.I)
 
-# 因人机验证而保留的页面（等用户完成后由下次采集清理）
-_HUMAN_PAGES: list = []
+# 验证期间保留原标签页及已收到的接口响应；恢复时不能重新打开商品页。
+_HUMAN_PAGES: dict[str, tuple] = {}
 
 
-async def _close_stale_human_pages() -> None:
-    """关闭之前因验证保留的页面（用户已完成验证或放弃）。"""
-    while _HUMAN_PAGES:
-        p = _HUMAN_PAGES.pop()
+async def _discard_human_page(offer_id: str) -> None:
+    old = _HUMAN_PAGES.pop(offer_id, None)
+    if old:
         try:
-            await p.close()
+            await old[0].close()
         except Exception:
             pass
 
@@ -47,7 +47,7 @@ async def _any_selector(page, selectors: tuple[str, ...]) -> bool:
 
 async def _check_human(page) -> None:
     url = page.url or ""
-    if S.LOGIN_URL_PATTERN in url or any(p in url for p in S.CAPTCHA_URL_PATTERNS):
+    if any(p in url for p in S.LOGIN_URL_PATTERNS + S.CAPTCHA_URL_PATTERNS):
         raise HumanVerificationRequired("1688 需要登录或人工验证")
     if await _any_selector(page, S.CAPTCHA_SELECTORS):
         raise HumanVerificationRequired("检测到人机验证组件")
@@ -89,15 +89,70 @@ async def _wait_data_ready(page, captured: list, timeout_s: float = 20.0) -> Non
         for b in captured:
             if isinstance(b, dict) and b.get("api") == API_SKU_SELECTOR:
                 return
-        # 兜底：页面已出现标题区域且接口迟迟不来（结构可能再变）
-        try:
-            if await page.locator(S.TITLE[0]).first.is_visible():
-                if any(isinstance(b, dict) and b.get("api") for b in captured):
-                    return
-        except Exception:
-            pass
         await _check_human(page)
         await asyncio.sleep(0.5)
+
+
+async def _collect_sku_row_prices(page) -> list[dict]:
+    """逐个切换规格筛选项，读取每个可见规格行右侧的实际采购价。"""
+    group_sizes = await page.locator(
+        "#skuSelection .feature-item:has(.transverse-filter)").count()
+    filter_groups = page.locator("#skuSelection .feature-item:has(.transverse-filter)")
+    sizes = [await filter_groups.nth(i).locator(".sku-filter-button").count()
+             for i in range(group_sizes)]
+    total = 1
+    for size in sizes:
+        total *= size
+    if total > 1000:
+        raise ScrapeError("too_many_sku_filters", "规格组合超过 1000，无法逐行核对采购价")
+
+    async def read_rows() -> list[dict]:
+        return await page.evaluate("""() => {
+          const root = document.querySelector('#skuSelection');
+          if (!root) return [];
+          const active = [...root.querySelectorAll('.feature-item .transverse-filter')]
+            .map(group => group.querySelector('.sku-filter-button.active .label-name')?.textContent?.trim())
+            .filter(Boolean);
+          return [...root.querySelectorAll('.expand-view-item')].map(row => ({
+            labels: [...active, ...[...row.querySelectorAll('.item-label')]
+              .map(label => (label.getAttribute('title') || label.textContent || '').trim())],
+            price_text: row.querySelector('.item-price-stock')?.textContent?.trim() || ''
+          }));
+        }""")
+
+    from app.scrapers.alibaba1688.parsers import parse_visible_row_price
+    result: list[dict] = []
+    choices = combinations(*(range(size) for size in sizes)) if sizes else [()]
+    for choice in choices:
+        for i, index in enumerate(choice):
+            button = filter_groups.nth(i).locator(".sku-filter-button").nth(index)
+            if "active" not in (await button.get_attribute("class") or "").split():
+                await button.click(timeout=5000)
+                await asyncio.sleep(0.25)
+        for row in await read_rows():
+            price = parse_visible_row_price(row.get("price_text"))
+            if price is not None:
+                result.append({"labels": row["labels"], "price_cents": price})
+    return result
+
+
+async def wait_for_human(url: str) -> None:
+    """单次重采等待用户在保留的标签页完成登录/验证，不跳到下一条。"""
+    offer_id = extract_offer_id(url)
+    while offer_id in _HUMAN_PAGES:
+        page, _ = _HUMAN_PAGES[offer_id]
+        if page.is_closed():
+            await _discard_human_page(offer_id)
+            raise ScrapeError("verification_closed", "人工验证窗口已关闭，采集未继续")
+        try:
+            await _check_human(page)
+            if extract_offer_id(page.url) == offer_id:
+                return
+            # 验证后若回到首页，在确认已无验证组件后才返回原商品页。
+            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        except HumanVerificationRequired:
+            pass
+        await asyncio.sleep(2)
 
 
 async def _scroll_page(page) -> None:
@@ -280,18 +335,24 @@ async def scrape_product(url: str) -> tuple[ScrapedProduct, dict]:
     """采集单个商品。返回 (结果, 原始快照 raw)。
 
     检测到人机验证时保留页面（不关闭），供用户在浏览器中完成验证；
-    下次采集开始前再清理这些遗留页面。
+    下次调用同一商品时复用该页面，直到验证真正完成。
     """
     if not url or "1688.com" not in url:
         raise ScrapeError("invalid_url", "不是有效的 1688 链接")
     if not extract_offer_id(url):
         raise ScrapeError("invalid_url", "无法从链接中识别商品 ID（需要 offer/xxx.html 格式）")
 
-    await _close_stale_human_pages()
-
+    offer_id = extract_offer_id(url)
     context = await browser.get_context()
-    page = await context.new_page()
-    captured: list = []
+    retained = _HUMAN_PAGES.get(offer_id)
+    if retained and not retained[0].is_closed():
+        page, captured = retained
+        resumed = True
+    else:
+        await _discard_human_page(offer_id)
+        page = await context.new_page()
+        captured = []
+        resumed = False
 
     async def on_response(resp):
         try:
@@ -306,14 +367,22 @@ async def scrape_product(url: str) -> tuple[ScrapedProduct, dict]:
         except Exception:
             pass
 
-    page.on("response", on_response)
+    if not resumed:
+        page.on("response", on_response)
     raw: dict = {}
     human_required = False
     try:
-        await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        if not resumed:
+            await page.goto(url, wait_until="domcontentloaded", timeout=60000)
+        else:
+            # 点「继续」过早时仍停在验证页，直接再次暂停，绝不打开新页。
+            await _check_human(page)
+            if extract_offer_id(page.url) != offer_id:
+                await page.goto(url, wait_until="domcontentloaded", timeout=60000)
         await _wait_ready(page)
         await _check_human(page)
         await _wait_data_ready(page, captured)  # 就绪等待（替代固定 sleep）
+        sku_row_prices = await _collect_sku_row_prices(page)
         await _scroll_page(page)
         await _check_human(page)
         await _wait_detail_loaded(page)  # 详情懒加载渲染
@@ -332,7 +401,8 @@ async def scrape_product(url: str) -> tuple[ScrapedProduct, dict]:
         except Exception:
             html_content = ""
         raw = {"responses": captured, "globals": globals_data, "dom": dom,
-               "html": html_content, "document_title": document_title}
+               "html": html_content, "document_title": document_title,
+               "sku_row_prices": sku_row_prices}
         try:
             product = parse_product(raw, url)
         except ScrapeError as e:
@@ -349,9 +419,10 @@ async def scrape_product(url: str) -> tuple[ScrapedProduct, dict]:
                     context, product.source_product_id)
             if detail_url:
                 product.detail_images = await _fetch_detail_images(context, detail_url)
+        _HUMAN_PAGES.pop(offer_id, None)
         return product, raw
     except HumanVerificationRequired:
-        # 保留页面供人工完成验证（登录 / 滑块），不要关闭
+        # 保留页面供人工完成验证（登录 / 滑块），不要关闭或跳到下一条。
         human_required = True
         if browser.is_headless():
             # 无头模式下用户看不见页面 → 切换为有头浏览器并打开验证页供接管
@@ -362,12 +433,14 @@ async def scrape_product(url: str) -> tuple[ScrapedProduct, dict]:
             try:
                 headed = await browser.switch_to_headed()
                 vp = await headed.new_page()
+                captured = []
+                vp.on("response", on_response)
                 await vp.goto(url, wait_until="domcontentloaded", timeout=60000)
-                _HUMAN_PAGES.append(vp)
+                _HUMAN_PAGES[offer_id] = (vp, captured)
             except Exception as e:  # noqa: BLE001
                 logger.warning("弹出有头浏览器失败：%s", e)
         else:
-            _HUMAN_PAGES.append(page)
+            _HUMAN_PAGES[offer_id] = (page, captured)
         raise
     finally:
         if not human_required:

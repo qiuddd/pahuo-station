@@ -5,11 +5,10 @@ from urllib.parse import quote
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.db import get_db
-from app.models import Product, ProductRuleOverride
+from app.models import Product
 from app.services import product_service as ps
 
 router = APIRouter(prefix="/api/products", tags=["products"])
@@ -39,12 +38,6 @@ class BulkUpdateIn(BaseModel):
     params: dict = {}
 
 
-class OverrideIn(BaseModel):
-    rule_definition_id: int
-    override_value: Optional[int] = None   # 分 或 bps；null=清除值覆盖
-    enabled_override: Optional[bool] = None
-
-
 def _get_product(db: Session, product_id: int) -> Product:
     product = db.get(Product, product_id)
     if not product:
@@ -59,7 +52,6 @@ def list_products(
     status: Optional[str] = None,
     stock: Optional[str] = None,
     margin_below_target: bool = False,
-    has_override: bool = False,
     unorganized: bool = False,
     library: Optional[str] = None,
     # V2.1 F10/F19：就绪度 / 数据陈旧 / 亏损 / 缺图 / 疑似同款
@@ -76,7 +68,7 @@ def list_products(
 ):
     return ps.list_products(db, q=q, category_id=category_id, status=status,
                             stock=stock, margin_below_target=margin_below_target,
-                            has_override=has_override, unorganized=unorganized,
+                            unorganized=unorganized,
                             library=library,
                             not_ready=not_ready, stale_source=stale_source,
                             loss=loss, missing_images=missing_images,
@@ -165,44 +157,6 @@ def bulk_update(payload: BulkUpdateIn, db: Session = Depends(get_db)):
     except ValueError as e:
         raise HTTPException(400, str(e))
     return {"updated": count}
-
-
-@router.put("/{product_id}/overrides")
-def set_override(product_id: int, payload: OverrideIn,
-                 db: Session = Depends(get_db)):
-    _get_product(db, product_id)
-    ov = db.execute(select(ProductRuleOverride).where(
-        ProductRuleOverride.product_id == product_id,
-        ProductRuleOverride.rule_definition_id == payload.rule_definition_id)
-    ).scalars().first()
-    if payload.override_value is None and payload.enabled_override is None:
-        if ov:
-            db.delete(ov)
-            db.commit()
-        return {"ok": True}
-    if ov is None:
-        ov = ProductRuleOverride(product_id=product_id,
-                                 rule_definition_id=payload.rule_definition_id)
-        db.add(ov)
-    if payload.override_value is not None:
-        ov.override_value = payload.override_value
-    if payload.enabled_override is not None:
-        ov.enabled_override = payload.enabled_override
-    db.commit()
-    return ps.get_product_detail(db, product_id)
-
-
-@router.delete("/{product_id}/overrides/{rule_definition_id}")
-def clear_override(product_id: int, rule_definition_id: int,
-                   db: Session = Depends(get_db)):
-    ov = db.execute(select(ProductRuleOverride).where(
-        ProductRuleOverride.product_id == product_id,
-        ProductRuleOverride.rule_definition_id == rule_definition_id)
-    ).scalars().first()
-    if ov:
-        db.delete(ov)
-        db.commit()
-    return {"ok": True}
 
 
 # ---------- V2.1 F16/F17 体检与合规 ----------

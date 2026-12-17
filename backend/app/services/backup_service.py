@@ -7,6 +7,7 @@ import os
 import re
 import shutil
 import sqlite3
+import time
 import zipfile
 from datetime import datetime
 from pathlib import Path
@@ -21,6 +22,8 @@ from app.models import AppSettings
 logger = init_logging()
 
 SAFETY_KEEP = 3              # 还原前安全备份最多保留条数
+SWAP_RETRY_TIMES = 20        # 换库时文件被占用的重试次数（合计约 5 秒窗口）
+SWAP_RETRY_INTERVAL = 0.25   # 每次重试的间隔（秒）
 
 _BACKUP_NAME_RE = re.compile(r"backup-[\w.-]+?\.zip")
 
@@ -115,21 +118,14 @@ def restore_backup(db: Session, name: str) -> dict:
                 raise ValueError("备份包损坏：缺少数据库文件 app.db")
             zf.extractall(tmp)
 
-        # 3) 换数据库：释放连接池与当前会话连接后原子替换，失败回滚
-        _dispose_engine()
+        # 3) 换数据库：先释放连接，再整组替换，失败自动放回
+        #
+        # 顺序必须是「先 db.close() 再 dispose()」——请求会话的连接要先**还回连接池**
+        # 再随连接池一起关掉；反过来（dispose → close）连接会还进已被丢弃的旧池，
+        # SQLite 句柄一直攥着不放，Windows 上换库必然 WinError 32（2026-09-20 修）。
         db.close()
-        db_path = Path(DB_PATH)
-        for suffix in ("-wal", "-shm"):
-            Path(str(db_path) + suffix).unlink(missing_ok=True)
-        old_db = DATA_DIR / ".restore-old.db"
-        old_db.unlink(missing_ok=True)
-        os.replace(db_path, old_db)
-        try:
-            os.replace(tmp / "app.db", db_path)
-        except Exception:
-            os.replace(old_db, db_path)  # 换库失败，放回原库
-            raise
-        old_db.unlink(missing_ok=True)
+        _dispose_engine()
+        _swap_database(tmp / "app.db")
 
         # 4) 换图片目录（备份包里带 products/ 才覆盖，老备份可能只有库）
         new_products = tmp / "products"
@@ -142,6 +138,44 @@ def restore_backup(db: Session, name: str) -> dict:
         return {"restored": name, "safety_backup": safety_name}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _swap_database(new_db: Path) -> None:
+    """把当前库换成 new_db：旧的三件套（app.db / -wal / -shm）先整体挪走，失败全部放回。
+
+    只有「还有连接没释放」才会挪不动，而这类占用多是刚结束/在途的请求，等一会儿
+    连接归还并被 dispose 关掉后就松开了，所以留一个几秒的重试窗口。
+    全程先挪走 → 再放新库 → 最后删旧库，任何一步失败都不会丢数据。
+    """
+    db_path = Path(DB_PATH)
+    old_base = DATA_DIR / ".restore-old.db"
+    suffixes = ("", "-wal", "-shm")
+    last_err: OSError | None = None
+    for _ in range(SWAP_RETRY_TIMES):
+        moved: list[str] = []
+        try:
+            for suffix in suffixes:
+                src = Path(str(db_path) + suffix)
+                if src.exists():
+                    os.replace(src, str(old_base) + suffix)
+                    moved.append(suffix)
+            os.replace(new_db, db_path)
+        except OSError as e:
+            last_err = e
+            for suffix in reversed(moved):   # 放回原位：失败时数据一点都不能动
+                try:
+                    os.replace(str(old_base) + suffix, str(db_path) + suffix)
+                except OSError:
+                    logger.exception("回滚旧库文件失败：%s%s", old_base, suffix)
+            _dispose_engine()
+            time.sleep(SWAP_RETRY_INTERVAL)
+            continue
+        for suffix in suffixes:              # 换库成功，清掉挪走的旧文件
+            Path(str(old_base) + suffix).unlink(missing_ok=True)
+        return
+    if last_err is not None:
+        raise last_err
+    raise OSError("数据库文件替换失败")
 
 
 def _dispose_engine() -> None:

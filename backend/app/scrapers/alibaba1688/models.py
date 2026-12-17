@@ -7,8 +7,8 @@ from typing import Optional
 class ScrapedSku:
     source_sku_id: str
     spec: list[dict] = field(default_factory=list)      # [{name, value}]
-    price_cents: Optional[int] = None                   # 一件代发价；None=待确认
-    price_certain: bool = True                          # False=无法判断 1 件价格
+    price_cents: Optional[int] = None                   # 规格行显示的采购价；None=未取得
+    price_certain: bool = True                          # False=未能唯一匹配规格行价格
     stock: Optional[int] = None                         # None=未知
     image_url: Optional[str] = None
     tier_prices: list[dict] = field(default_factory=list)

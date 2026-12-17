@@ -1,8 +1,8 @@
-"""定价相关模型：规则定义 / 商品覆盖 / 全局设置。"""
+"""定价相关模型：规则定义（按方案各存一套） / 全局设置。"""
 from typing import Optional
 
-from sqlalchemy import Boolean, Float, ForeignKey, Integer, Text, UniqueConstraint
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy import Boolean, Float, Integer, Text
+from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db import Base
 from app.models.base import TimestampMixin
@@ -10,6 +10,8 @@ from app.models.base import TimestampMixin
 RULE_GROUPS = ("discount", "cost")
 CALCULATION_TYPES = ("fixed_amount", "percentage", "system_formula")
 CALCULATION_BASES = ("list_price", "sale_price", "none")
+# 规则集的归属标识：base = 基础素材（1688 方案视图）；其余为平台码（ebay / custom-xxx 等）
+BASE_PLATFORM = "base"
 # V2.1 §11：新增三种计算基准（按重量 / 按市场 / 按平台），多值配置存 basis_config_json
 BASIS_WEIGHT = "weight"
 BASIS_MARKET = "market"
@@ -42,9 +44,17 @@ CROSS_BORDER_KEYS = (
 
 
 class PricingRuleDefinition(TimestampMixin, Base):
+    """定价规则定义（v0.2.9 起**按方案各存一套**：platform = base 或平台码）。
+
+    基础素材（1688 方案视图）用 base 这一套；每个平台方案首次使用时从 base
+    深拷贝一整套（见 `pricing_service.ensure_plan_rules`），之后各改各的、互不影响。
+    """
     __tablename__ = "pricing_rule_definitions"
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    # 规则归属：BASE_PLATFORM（基础素材/1688 方案）或平台码（ebay / xiaohongshu / custom-xxx）
+    platform: Mapped[str] = mapped_column(
+        Text, default=BASE_PLATFORM, server_default=BASE_PLATFORM, index=True)
     name: Mapped[str] = mapped_column(Text)
     rule_group: Mapped[str] = mapped_column(Text)          # discount | cost
     calculation_type: Mapped[str] = mapped_column(Text)    # fixed_amount | percentage | system_formula
@@ -58,27 +68,8 @@ class PricingRuleDefinition(TimestampMixin, Base):
     #   market   → {"AU": 1000, "US": 0, "EU": 1900}                  bps
     #   platform → {"xiaohongshu": 500, "ebay": 1200}                 bps
     basis_config_json: Mapped[Optional[str]] = mapped_column(Text)
-    # 标记为跨境成本（设置页放进可折叠的「跨境成本（未启用）」分组，默认收起）
+    # 标记为跨境成本（默认关闭，关闭时不参与计算也不显示在成本明细）
     is_cross_border: Mapped[bool] = mapped_column(Boolean, default=False)
-
-
-class ProductRuleOverride(TimestampMixin, Base):
-    __tablename__ = "product_rule_overrides"
-    __table_args__ = (
-        UniqueConstraint("product_id", "rule_definition_id",
-                         name="uq_override_product_rule"),
-    )
-
-    id: Mapped[int] = mapped_column(primary_key=True)
-    product_id: Mapped[int] = mapped_column(
-        ForeignKey("products.id", ondelete="CASCADE"), index=True)
-    rule_definition_id: Mapped[int] = mapped_column(
-        ForeignKey("pricing_rule_definitions.id", ondelete="CASCADE"), index=True)
-    override_value: Mapped[Optional[int]] = mapped_column(Integer)      # 分 或 bps
-    enabled_override: Mapped[Optional[bool]] = mapped_column(Boolean)   # True/False 覆盖启用状态
-
-    product: Mapped["Product"] = relationship()
-    rule: Mapped["PricingRuleDefinition"] = relationship()
 
 
 class AppSettings(TimestampMixin, Base):
@@ -99,7 +90,7 @@ class AppSettings(TimestampMixin, Base):
     backup_keep_count: Mapped[int] = mapped_column(Integer, default=7)
     backup_dir: Mapped[Optional[str]] = mapped_column(Text)  # 备份目录；空 = data/backups
     firecrawl_fallback_1688: Mapped[bool] = mapped_column(Boolean, default=True)  # 1688 本地失败后用 Firecrawl 兜底（消耗配额）
-    skip_1688_human_verification: Mapped[bool] = mapped_column(Boolean, default=False)  # 跳过人工验证弹窗，直接走云端（风控拉黑浏览器时自动置真）
+    skip_1688_human_verification: Mapped[bool] = mapped_column(Boolean, default=False)  # 旧设置字段，仅保留数据库兼容
     # V2.1 §13 唯一需要改现有表的地方（两处，已写迁移）
     price_rounding_strategy: Mapped[str] = mapped_column(Text, default="step")  # step|integer|x99|x9|currency_tier
     stale_source_days: Mapped[int] = mapped_column(Integer, default=15)  # 超过 N 天未刷新 → 标「数据陈旧」

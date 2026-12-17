@@ -188,6 +188,27 @@ def set_primary(product_id: int, payload: PrimaryIn, db: Session = Depends(get_d
         raise HTTPException(400, str(e))
 
 
+@router.post("/products/{product_id}/offers/{offer_id}/scrape")
+async def scrape_offer(product_id: int, offer_id: int, db: Session = Depends(get_db)):
+    """重新采集**指定货源**（换货源配套，2026-09-23 用户口径）。
+
+    只采集数据（价格/运费/库存/属性/参数/包装），**素材一张不动**；
+    非主货源采集时顺带切换主货源。必须 async def（await 采集协程，红线 17）。
+    """
+    product = _get_product(db, product_id)
+    try:
+        return await ss.scrape_offer_to_product(db, product, offer_id)
+    except ValueError as e:
+        raise HTTPException(400, str(e))
+    except Exception as e:  # noqa: BLE001 — 采集失败统一给人话（同 refresh_single）
+        from app.scrapers.amazon.scraper import ScrapeError as AmazonScrapeError
+        from app.scrapers.ebay.scraper import ScrapeError as EbayScrapeError
+        from app.services.import_service import ScrapeError
+        if isinstance(e, (ScrapeError, AmazonScrapeError, EbayScrapeError)):
+            raise HTTPException(400, getattr(e, "message", str(e)))
+        raise HTTPException(500, f"重新采集失败：{e}")
+
+
 # ---------- F13 供应商管理 ----------
 
 class SupplierNotesIn(BaseModel):

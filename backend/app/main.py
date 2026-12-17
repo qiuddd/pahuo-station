@@ -83,7 +83,21 @@ async def generic_error_handler(request: Request, exc: Exception):
 
 # 本地图片静态服务：/files/products/A001/main/001.jpg
 ensure_dirs()
-app.mount("/files", StaticFiles(directory=str(DATA_DIR)), name="files")
+
+
+class _NoCacheStaticFiles(StaticFiles):
+    """/files/ 的图片会「同名换内容」——素材传回是原地覆盖（方案规格图
+    spec-英文名.jpg 内容变了 URL 不变），必须让浏览器每次协商新鲜度：
+    ETag 没变走 304（极快），变了立刻拿新图。否则启发式缓存会把旧图
+    一直顶在页面上（2026-09-23 用户实测：A0022 传回后页面仍显示旧图）。"""
+
+    async def get_response(self, path: str, scope):
+        response = await super().get_response(path, scope)
+        response.headers["Cache-Control"] = "no-cache"
+        return response
+
+
+app.mount("/files", _NoCacheStaticFiles(directory=str(DATA_DIR)), name="files")
 
 # 托管前端构建产物（frontend/dist），实现单 URL 访问 http://127.0.0.1:8000
 # 注意：SPA catch-all 必须最后注册，避免拦截 API 路由

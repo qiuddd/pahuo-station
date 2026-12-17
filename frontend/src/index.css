@@ -208,7 +208,6 @@
 
 /* ── 表格内的小标签 ── */
 .tbl .pill,.tbl .tag{flex:none}
-.tbl .tag.ovr{background:var(--purple-soft);color:var(--purple-ink)}
 
 /* ── 分页器里的页码按钮组（沿用原型 .pager .nums） ── */
 .pager .nums{display:flex;gap:2px;margin-left:auto;align-items:center}

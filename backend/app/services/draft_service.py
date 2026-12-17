@@ -19,10 +19,13 @@ from app.models import (ASSET_IMAGE_TYPES, DRAFT_STATUSES, DraftImage,
                         DraftSku, PlatformDraft, PlatformTemplate, Product,
                         ProductImage, ProductSku, SourceChangeLog, SupplierOffer)
 from app.pricing.engine import CostContext, parse_weight_kg, suggest_min_list_price
-from app.services.pricing_service import (get_settings_row, resolve_rules,
+from app.services.pricing_service import (drop_plan_rules_if_unused,
+                                          ensure_plan_rules, get_settings_row,
+                                          rules_for_platform,
                                           to_engine_settings)
 from app.services.product_service import (parse_spec, serialize_sku,
-                                          spec_display, stock_status)
+                                          shipping_addon_cents, spec_display,
+                                          stock_status)
 
 # 就绪度检查项分值（V2.1 §10，合计 100）
 READY_WEIGHTS = {
@@ -88,29 +91,12 @@ def update_template(db: Session, code: str, data: dict) -> PlatformTemplate:
     return t
 
 
-# ---------- 规格文案映射 ----------
+# ---------- 规格文案 ----------
 
-def spec_text_map(draft: PlatformDraft) -> dict[str, str]:
-    if not draft.spec_text_json:
-        return {}
-    try:
-        data = json.loads(draft.spec_text_json)
-        return {str(k): str(v) for k, v in data.items()} if isinstance(data, dict) else {}
-    except (ValueError, TypeError):
-        return {}
-
-
-def localized_spec(sku, draft: PlatformDraft) -> list[dict]:
-    """该行的规格（映射表已由 apply_spec_mapping 写进行里，这里只读取）。"""
-    if isinstance(sku, DraftSku):
-        return parse_spec(sku.work_specification_json) or parse_spec(
-            sku.source_specification_json)
-    spec = parse_spec(sku.work_specification_json) or parse_spec(
+def localized_spec(sku) -> list[dict]:
+    """该行的规格（读编辑稿，没有回落采集稿；v0.2.12 起不再有映射表一层）。"""
+    return parse_spec(sku.work_specification_json) or parse_spec(
         sku.source_specification_json)
-    mapping = spec_text_map(draft)
-    return [{"name": item.get("name", ""),
-             "value": mapping.get(item.get("value", ""), item.get("value", ""))}
-            for item in spec]
 
 
 BASE_PLATFORM = "base"   # 虚拟平台：基础素材（不落库，只作为前端视图标识）
@@ -193,6 +179,8 @@ def create_draft(db: Session, product: Product, platform: str,
 
     copy_skus_to_draft(db, product, draft, only_new=False)
     copy_images_to_draft(db, product, draft)
+    # 该平台第一次出现时，从 base 深拷贝一整套规则（v0.2.9：规则按方案各存一套）
+    ensure_plan_rules(db, platform)
     db.commit()
     db.refresh(draft)
     return draft
@@ -327,14 +315,41 @@ def sync_from_base(db: Session, product: Product, draft: PlatformDraft) -> dict:
 
 
 def delete_draft(db: Session, draft: PlatformDraft) -> None:
-    """删方案：只删方案自己的行与图片记录（级联），基础素材与其他方案完全不受影响。"""
+    """删方案：只删方案自己的行与图片记录（级联），基础素材与其他方案完全不受影响。
+
+    v0.2.9：该平台已经没有别的方案时，把它那套规则集也一起删掉（不留幽灵）。
+    """
+    platform = draft.platform
     db.delete(draft)
+    db.flush()
+    drop_plan_rules_if_unused(db, platform)
     db.commit()
 
 
+def delete_plans(db: Session, product_ids: list[int], platform: str) -> int:
+    """批量删方案（商品库切在某个平台方案时点「删除」），返回实际删掉的方案数。
+
+    2026-09-20 修：商品库在方案模式下点删除，走的原来是「删商品」接口——
+    一删就把底座（1688 商品、图片、其他方案）全带走了。方案是独立副本，
+    在方案视图里删除就只能删这个平台的方案。
+    """
+    drafts = db.execute(select(PlatformDraft).where(
+        PlatformDraft.product_id.in_(product_ids),
+        PlatformDraft.platform == platform)).scalars().all()
+    for draft in drafts:
+        db.delete(draft)
+    db.flush()
+    drop_plan_rules_if_unused(db, platform)
+    db.commit()
+    return len(drafts)
+
+
 def update_draft(db: Session, draft: PlatformDraft, data: dict) -> PlatformDraft:
-    allowed = {"title", "subtitle", "description", "default_price_cents",
-               "currency", "default_stock", "status", "note", "spec_text"}
+    """方案级字段编辑。v0.2.12 起 spec_text 映射与默认价/默认库存已下线
+    （规格文案走 AI 一键重写或 SKU 逐行编辑；价格库存一律以规格行为准，不再有方案级兜底），
+    字段仍保留在表里但不再读写。"""
+    allowed = {"title", "subtitle", "description",
+               "currency", "status", "note"}
     for k, v in data.items():
         if k not in allowed:
             continue
@@ -342,49 +357,11 @@ def update_draft(db: Session, draft: PlatformDraft, data: dict) -> PlatformDraft
             if v not in DRAFT_STATUSES:
                 raise ValueError(f"非法的方案状态：{v}")
             draft.status = v
-        elif k == "spec_text":
-            mapping = v if isinstance(v, dict) else {}
-            draft.spec_text_json = json.dumps(mapping, ensure_ascii=False)
-            _apply_spec_mapping(db, draft, mapping)
-        elif k == "default_price_cents":
-            draft.default_price_cents = None if v is None else int(v)
-        elif k == "default_stock":
-            draft.default_stock = None if v is None else int(v)
         else:
             setattr(draft, k, v)
     db.commit()
     db.refresh(draft)
     return draft
-
-
-def _apply_spec_mapping(db: Session, draft: PlatformDraft,
-                        mapping: dict[str, str]) -> int:
-    """把规格文案映射落到方案的行上（「黑色 → Black」），并记到 source_specification 之外的编辑稿。
-
-    只改本方案的行；基础素材与其他平台不动。
-    """
-    if not mapping:
-        return 0
-    changed = 0
-    for row in draft.skus:
-        spec = parse_spec(row.work_specification_json) or parse_spec(
-            row.source_specification_json)
-        if not spec:
-            continue
-        new_spec = []
-        hit = False
-        for item in spec:
-            value = item.get("value", "")
-            mapped = mapping.get(value)
-            if mapped and mapped != value:
-                hit = True
-                new_spec.append({"name": item.get("name", ""), "value": mapped})
-            else:
-                new_spec.append(item)
-        if hit:
-            row.work_specification_json = json.dumps(new_spec, ensure_ascii=False)
-            changed += 1
-    return changed
 
 
 # ---------- 规格行 CRUD（与基础 SKU 的接口一一对应） ----------
@@ -416,7 +393,9 @@ def update_draft_sku(db: Session, draft: PlatformDraft, row: DraftSku,
         row.list_price_cents = v if v is None else int(v)
     if "local_sku_image_path" in data:
         row.local_sku_image_path = data["local_sku_image_path"]
-        # 顺手把方案图片组里的规格图指向也更新（导出/上架包按规格值取图）
+        # 顺手把方案图片组里的规格图指向也更新（导出/上架包按规格值取图）。
+        # 已有规格图行（含「传回」生成的 own 行）也必须覆盖指向——只填空的话，
+        # 抽屉/导出/上架包读图片组时永远是旧图（2026-09-23 用户实测）。
         value = _primary_spec_value(row)
         if value:
             spec_img = next((i for i in draft.images
@@ -427,7 +406,7 @@ def update_draft_sku(db: Session, draft: PlatformDraft, row: DraftSku,
                                   local_path=data["local_sku_image_path"],
                                   spec_value=value,
                                   sort_order=_next_sort(db, draft.id, "spec")))
-            elif not spec_img.local_path:
+            else:
                 spec_img.local_path = data["local_sku_image_path"]
     if "source_stock" in data:
         v = data["source_stock"]
@@ -565,6 +544,25 @@ def draft_image_for_sku(draft: PlatformDraft, sku,
     return getattr(sku, "local_sku_image_path", None)
 
 
+def sync_spec_image_values(draft: PlatformDraft, pairs) -> int:
+    """规格值被改写（人工编辑 / 一键翻译 / AI 本地化）后，同步方案图片组里
+    规格图行的归属值。
+
+    图片行按 spec_value 与规格行匹配，值改了不同步的话，抽屉显示 / 素材包
+    导出 / 上架包会全部找不到专属规格图（2026-09-23 用户实测教训）。
+    pairs = [(旧值, 新值), …]；返回更新的行数。
+    """
+    changed = 0
+    for old, new in pairs:
+        if not old or not new or old == new:
+            continue
+        for img in draft.images:
+            if img.image_type == "spec" and (img.spec_value or "") == old:
+                img.spec_value = new
+                changed += 1
+    return changed
+
+
 def _resolve_image_path(img: DraftImage,
                         base_images: dict[int, ProductImage]) -> Optional[str]:
     if img.local_path:
@@ -668,12 +666,18 @@ def score_draft(db: Session, product: Product, draft: PlatformDraft) -> dict:
 
 
 def compute_ready_score(db: Session, product: Product, draft: PlatformDraft,
-                        suggest_cache: Optional[dict] = None) -> dict:
-    """纯计算（不落库）。列表、概览条、筛选必须共用这一份，否则数字会对不上。"""
+                        suggest_cache: Optional[dict] = None,
+                        rules=None, esettings=None) -> dict:
+    """纯计算（不落库）。列表、概览条、筛选必须共用这一份，否则数字会对不上。
+
+    v0.2.9：规则取**方案自己的那一套**；
+    rules / esettings 支持调用方预载，批量时别在商品循环里查库。
+    """
     tpl = template_for_draft(db, draft)
     base_images = {i.id: i for i in product.images}
     rows = list(draft.skus)
-    rules, esettings = resolve_rules(db, product.id)
+    if rules is None or esettings is None:
+        rules, esettings = rules_for_platform(db, draft.platform)
     if suggest_cache is None:
         suggest_cache = {}
 
@@ -696,7 +700,7 @@ def compute_ready_score(db: Session, product: Product, draft: PlatformDraft,
     need_latin = bool(tpl.require_latin_spec) if tpl else False
     cjk_values: list[str] = []
     for row in rows:
-        for item in localized_spec(row, draft):
+        for item in localized_spec(row):
             if _has_cjk(item.get("value", "")):
                 cjk_values.append(item.get("value", ""))
     if need_latin:
@@ -715,19 +719,15 @@ def compute_ready_score(db: Session, product: Product, draft: PlatformDraft,
     add("spec_images", bool(listed) and not missing_img,
         f"缺规格图：{len(missing_img)} 个规格" if missing_img else "")
 
-    # 6) 有定价
-    def price_of(row: DraftSku) -> Optional[int]:
-        return row.list_price_cents if row.list_price_cents is not None \
-            else draft.default_price_cents
-
-    unpriced = [r for r in listed if price_of(r) is None]
+    # 6) 有定价（v0.2.12 起不再有「方案默认售价」兜底：行没定价就如实报未定价）
+    unpriced = [r for r in listed if r.list_price_cents is None]
     add("priced", bool(listed) and not unpriced,
         f"{len(unpriced)} 个上架规格还没定价" if unpriced else "")
 
     # 7) 定价不低于建议价（建议价按货源价缓存，同一货源价只算一次）
     below: list[str] = []
     for row in listed:
-        price = price_of(row)
+        price = row.list_price_cents
         if price is None:
             continue
         ctx = _draft_cost_context(db, product, draft, row)
@@ -793,11 +793,16 @@ def ready_summary(db: Session, products: list[Product],
         by_product.setdefault(d.product_id, {})[d.platform] = d
 
     suggest_cache: dict = {}
+    # 现算的那个平台直接用**它自己那套规则**（v0.2.9：一个方案一套，与商品无关）
+    rules = esettings = None
+    if platform:
+        rules, esettings = rules_for_platform(db, platform)
     for p in products:
         per: dict = {}
         for code, d in by_product.get(p.id, {}).items():
             if code == platform:
-                fresh = compute_ready_score(db, p, d, suggest_cache)
+                fresh = compute_ready_score(db, p, d, suggest_cache,
+                                            rules=rules, esettings=esettings)
                 per[code] = {"score": fresh["score"], "status": d.status,
                              "listed": fresh["listed_count"],
                              "total": fresh["total_count"]}
@@ -832,10 +837,9 @@ def serialize_draft_sku(db: Session, product: Product, draft: PlatformDraft,
     在此之上多带几个方案专属字段（base_sku_id / platform_sku_code / is_synced）。
     """
     ctx = _draft_cost_context(db, product, draft, row)
-    # 生效价 = 行自己的定价，没有就用「方案默认售价」兜底（就绪度与导出早就是按这个口径，
-    # 这里同步传给成本/利润计算，避免表格显示「未定价」而体检说「有定价」）
-    price = row.list_price_cents if row.list_price_cents is not None \
-        else draft.default_price_cents
+    # 生效价 = 行自己的定价（v0.2.12 起不再有「方案默认售价」兜底：
+    # 没定价就如实显示未定价，就绪度/导出/表格同一口径）
+    price = row.list_price_cents
     base = serialize_sku(row, rules, esettings, threshold, suggest_cache,
                          product.source_shipping_fee_cents, ctx,
                          list_price_override=price)
@@ -854,7 +858,7 @@ def serialize_draft_sku(db: Session, product: Product, draft: PlatformDraft,
         "draft_below_min": (price is not None and suggested is not None
                             and price < suggested),
         "spec_image_url": f"/files/{image}" if image else None,
-        "localized_spec": localized_spec(row, draft),
+        "localized_spec": localized_spec(row),
         # 相对底座的差异（改名/改价/换图/改库存/改了上架状态），界面上可以标出来
         "edited_fields": _edited_fields(row, (base_sku_by_source or {}).get(
             row.base_source_sku_id or "")),
@@ -908,6 +912,17 @@ def serialize_product_plan(db: Session, product: Product, draft: PlatformDraft,
     priced = any(s["list_price_cents"] is not None for s in skus)
     source_prices = [s["source_unit_price_cents"] for s in skus]
     suggested = [s["pricing"]["recommended_min_list_price_cents"] for s in skus]
+    # 方案图片组优先（v0.2.12 用户口径：英文重做的图传回方案后，
+    # 商品库列表缩略图要跟着换；方案里没图才回落底座）
+    plan_main_rows = sorted([i for i in draft.images if i.image_type == "main"],
+                            key=lambda x: (x.sort_order, x.id))
+    plan_main_url = None
+    for row in plan_main_rows:
+        local = _resolve_image_path(row, base_images)
+        if local:
+            plan_main_url = f"/files/{local}"
+            break
+    plan_detail_rows = [i for i in draft.images if i.image_type == "detail"]
     quick_costs = []
     if skus:
         fixed_cost = sum(r.value for r in rules
@@ -941,7 +956,9 @@ def serialize_product_plan(db: Session, product: Product, draft: PlatformDraft,
         "source_min_order_quantity": product.source_min_order_quantity,
         "source_product_status": product.source_product_status,
         "source_shipping_fee_cents": product.source_shipping_fee_cents,
-        "shipping_addon_cents": 0,
+        # 方案自己的「运费叠加」（按本方案平台的规则取，别再写死 0：
+        # 写死会让方案视图的运费列永远显示 +0.00，而总成本里其实算了这一项）
+        "shipping_addon_cents": shipping_addon_cents(rules),
         "source_currency": product.source_currency or "CNY",
         "source_video_url": product.source_video_url,
         "sales_text": product.sales_text,
@@ -952,14 +969,14 @@ def serialize_product_plan(db: Session, product: Product, draft: PlatformDraft,
         "work_title": draft.title or product.work_title or product.source_title,
         "work_description": draft.description or product.work_description,
         "notes": draft.note,
-        "main_image_url": (f"/files/{main_images[0].local_path}"
-                           if main_images and main_images[0].local_path else None),
-        "main_image_count": len(main_images),
-        "detail_image_count": len(detail_images),
+        "main_image_url": (plan_main_url
+                           or (f"/files/{main_images[0].local_path}"
+                               if main_images and main_images[0].local_path
+                               else None)),
+        "main_image_count": len(plan_main_rows) or len(main_images),
+        "detail_image_count": len(plan_detail_rows) or len(detail_images),
         "is_priced": priced,
         "is_organized": True,
-        "has_override": False,
-        "override_rules": [],
         "created_at": product.created_at.isoformat() if product.created_at else None,
         "updated_at": product.updated_at.isoformat() if product.updated_at else None,
         "stock_summary": {
@@ -987,12 +1004,18 @@ def serialize_product_plan(db: Session, product: Product, draft: PlatformDraft,
     }
 
 
-def serialize_draft(db: Session, product: Product, draft: PlatformDraft) -> dict:
-    """单个方案的完整序列化（抽屉里切到某个方案时用）。"""
+def serialize_draft(db: Session, product: Product, draft: PlatformDraft,
+                    rules=None, esettings=None) -> dict:
+    """单个方案的完整序列化（抽屉里切到某个方案时用）。
+
+    v0.2.9：定价用**本方案自己那套**规则；
+    rules / esettings 支持预载，抽屉一次列全部方案时别重复查库。
+    """
     base_images = {i.id: i for i in product.images}
     base_sku_by_source = {s.source_sku_id: s for s in product.skus if s.source_sku_id}
     threshold = get_settings_row(db).low_stock_threshold
-    rules, esettings = resolve_rules(db, product.id)
+    if rules is None or esettings is None:
+        rules, esettings = rules_for_platform(db, draft.platform)
     suggest_cache: dict = {}
     rows = sorted(draft.skus, key=lambda r: (r.sort_order, r.id))
     skus = [serialize_draft_sku(db, product, draft, r, rules, esettings,
@@ -1007,15 +1030,20 @@ def serialize_draft(db: Session, product: Product, draft: PlatformDraft) -> dict
         "platform_label": draft_label(draft, tpl),
         "title": draft.title, "subtitle": draft.subtitle,
         "description": draft.description,
-        "spec_text": spec_text_map(draft),
-        "default_price_cents": draft.default_price_cents,
-        "currency": draft.currency, "default_stock": draft.default_stock,
+        # 方案级「商品属性 / 包装信息」本地化副本（AI 本地化写；null=未翻译，前端回落底座）
+        "attr_table": (json.loads(draft.attr_table_json)
+                       if draft.attr_table_json else None),
+        "packaging": (json.loads(draft.packaging_json)
+                      if draft.packaging_json else None),
+        "currency": draft.currency,
         "status": draft.status, "ready_score": draft.ready_score,
         "note": draft.note,
         "skus": skus,
         "images": serialize_draft_images(draft, base_images),
         "listed_count": listed_count,
         "total_count": len(rows),
+        # 本方案的「运费叠加」（抽屉里运费列显示第二段数字用；与上面的定价同源）
+        "shipping_addon_cents": shipping_addon_cents(rules),
     }
 
 
@@ -1027,9 +1055,14 @@ def product_plans(db: Session, product: Product) -> dict:
                  selectinload(PlatformDraft.images))).scalars().all()
     order = {t.code: t.sort_order for t in list_templates(db)}
     drafts = sorted(drafts, key=lambda d: order.get(d.platform, 999))
+    # 每个方案各取自己那套规则（v0.2.9：一个方案一套，与商品无关）
+    out_drafts = []
+    for d in drafts:
+        rules, esettings = rules_for_platform(db, d.platform)
+        out_drafts.append(serialize_draft(db, product, d, rules, esettings))
     return {
         "templates": [serialize_template(t) for t in list_templates(db)],
-        "drafts": [serialize_draft(db, product, d) for d in drafts],
+        "drafts": out_drafts,
         "spec_dims": unspec_value_options(product),
         "default_platform": getattr(get_settings_row(db), "default_platform", None)
                             or "xiaohongshu",

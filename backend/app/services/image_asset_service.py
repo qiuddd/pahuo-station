@@ -17,6 +17,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 from typing import Optional
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -111,6 +112,37 @@ def _spec_value_of(row) -> str:
     return (spec[0].get("value") if spec else "") or ""
 
 
+def _spec_value_of_source(row) -> str:
+    """规格行的**源采集**规格值（不取工作稿——翻译后工作稿是外文，
+    而规格图行 / 底座 SKU 挂的还是源值）。"""
+    spec = parse_spec(row.source_specification_json)
+    return (spec[0].get("value") if spec else "") or ""
+
+
+def _draft_value_map(draft) -> dict[str, str]:
+    """规格值归一表：{行出现过的任意值（源值/现值）→ 方案当前值}。
+
+    翻译把方案行的规格值改成了外文，而规格图行 / 底座 SKU 还挂着中文源值；
+    导出/传回按方案当前值匹配，历史值必须归一回来，否则规格图会被当成
+    孤儿过滤掉（2026-09-23 用户实测：翻译后规格图导出 0 张）。
+    """
+    m: dict[str, str] = {}
+    for r in draft.skus:
+        src = _spec_value_of_source(r)
+        work = _spec_value_of(r)
+        cur = work or src
+        if src:
+            m.setdefault(src, cur)
+        if work:
+            m.setdefault(work, cur)
+    return m
+
+
+def _norm_spec_value(vmap: dict[str, str], value: str) -> str:
+    """历史规格值 → 方案当前值（表里没有就原样返回）。"""
+    return vmap.get(value or "", value or "")
+
+
 def _spec_value_of_sku(sku: ProductSku) -> str:
     return _spec_value_of(sku)
 
@@ -168,6 +200,10 @@ def asset_items(db: Session, product: Product,
                 "local_path": product.local_video_path})
     else:
         base_images = {i.id: i for i in product.images}
+        # 方案现存行的规格值集合（v0.2.12 用户口径：方案里删掉的规格，
+        # 它的规格图不该再出现在素材包里——图片组里遗留的孤儿记录直接跳过）
+        plan_values = {v for v in (_spec_value_of(r) for r in draft.skus) if v}
+        vmap = _draft_value_map(draft)
         counters = {"main": 0, "detail": 0, "video": 0}
         for row in sorted(draft.images,
                           key=lambda x: (x.image_type, x.sort_order, x.id)):
@@ -187,10 +223,14 @@ def asset_items(db: Session, product: Product,
                 continue
             path = DATA_DIR / local
             if row.image_type == "spec":
+                # 图片行挂的可能是翻译前的旧值（如中文源值），先归一到方案当前值
+                value = _norm_spec_value(vmap, row.spec_value or "")
+                if value not in plan_values:
+                    continue          # 规格行已删，孤儿规格图不出包
                 out["spec"].append({
-                    "name": spec_image_name(row.spec_value or "",
+                    "name": spec_image_name(value,
                                             path.suffix or ".jpg"),
-                    "abs": path, "spec_value": row.spec_value or "",
+                    "abs": path, "spec_value": value,
                     "ref": ("draft_image", row.id), "local_path": local,
                     "own": bool(row.local_path)})
             elif row.image_type in ("main", "detail"):
@@ -201,6 +241,24 @@ def asset_items(db: Session, product: Product,
                 out[row.image_type].append({
                     "name": name, "abs": path, "ref": ("draft_image", row.id),
                     "local_path": local, "own": bool(row.local_path)})
+        # 方案里没有规格图记录的现存规格 → 回落底座对应 SKU 的规格图
+        #（「从基础素材同步」新增的行也能导出；与主图/详情图的回落同一思路）
+        have = {i.get("spec_value") for i in out["spec"]}
+        for sku in sorted(product.skus, key=lambda s: s.id):
+            # 底座 SKU 是中文源值，翻译过的方案要归一到方案当前值再匹配
+            value = _norm_spec_value(vmap, _spec_value_of_sku(sku))
+            if not value or value not in plan_values or value in have:
+                continue
+            if not sku.local_sku_image_path:
+                continue
+            path = DATA_DIR / sku.local_sku_image_path
+            if not path.is_file():
+                continue
+            out["spec"].append({
+                "name": spec_image_name(value, path.suffix or ".jpg"),
+                "abs": path, "spec_value": value,
+                "ref": ("sku", sku.id), "local_path": sku.local_sku_image_path,
+                "own": False})
     return out
 
 
@@ -310,6 +368,60 @@ def build_asset_package_batch(db: Session, products: list[Product],
     return buf, f"素材包-{len(products)}个商品-{stamp}.zip"
 
 
+def copy_asset_package(db: Session, product: Product,
+                       draft: Optional[PlatformDraft], dest: Path,
+                       include_video: bool = True) -> dict:
+    """把素材**直接复制**到本地目录（v0.2.12 用户口径：文件本来就在本机磁盘上，
+    没必要打包成 zip 再让浏览器下载一遍）。
+
+    目录结构与旧 zip 一致（01-主图 / 02-详情图 / 03-规格图 / 04-视频），
+    不带商品信息.txt；目标目录里这四个受管子目录先清后拷（防止上次导出的
+    旧文件混进下一次传回），目录里的其他用户文件一律不动。
+    """
+    items = asset_items(db, product, draft)
+    groups = [("01-主图", "main"), ("02-详情图", "detail"), ("03-规格图", "spec")]
+    if include_video:
+        groups.append(("04-视频", "video"))
+    copied = 0
+    for folder, kind in groups:
+        target = dest / folder
+        if target.is_dir():
+            for leftover in target.iterdir():
+                if leftover.is_file():
+                    leftover.unlink()
+        target.mkdir(parents=True, exist_ok=True)
+        for item in items[kind]:
+            if item["abs"].is_file():
+                shutil.copy2(item["abs"], target / item["name"])
+                copied += 1
+    return {"copied": copied, "dest": str(dest)}
+
+
+def copy_asset_package_batch(db: Session, products: list[Product],
+                             draft_platform: Optional[str], root: Path,
+                             include_video: bool = False) -> dict:
+    """批量复制：root 下每个商品一个子目录「货号-平台」，与批量传回的
+    货号匹配规则一致。指定了方案平台但没建方案的商品跳过（不导底座冒充）。"""
+    total = 0
+    done: list[dict] = []
+    skipped: list[str] = []
+    for product in products:
+        draft = None
+        if draft_platform:
+            draft = db.execute(select(PlatformDraft).where(
+                PlatformDraft.product_id == product.id,
+                PlatformDraft.platform == draft_platform)).scalars().first()
+            if draft is None:
+                skipped.append(product.product_code)
+                continue
+        sub = root / f"{product.product_code}-{draft.platform if draft else 'base'}"
+        r = copy_asset_package(db, product, draft, sub, include_video)
+        total += r["copied"]
+        done.append({"product_code": product.product_code,
+                     "copied": r["copied"], "folder": sub.name})
+    return {"copied": total, "products": done, "skipped": skipped}
+
+
 # ---------- F5 批量传回 ----------
 
 def _scan_folder(folder: Path) -> dict:
@@ -328,21 +440,39 @@ def _scan_folder(folder: Path) -> dict:
     return found
 
 
-def _match_spec_files(product: Product, spec_files: list[Path]) -> tuple[dict, list[str]]:
-    """规格图按规格值匹配：返回（{规格值: 文件}，缺失的规格值列表）。"""
+def _match_spec_files(product: Product, spec_files: list[Path],
+                      values: Optional[list[str]] = None,
+                      alias: Optional[dict[str, str]] = None
+                      ) -> tuple[dict, list[str]]:
+    """规格图按规格值匹配：返回（{规格值: 文件}，缺失的规格值列表）。
+
+    values=None 以基础素材全部 SKU 的规格值为准；传入方案现存行的值列表时
+    只认这些值——方案里删掉的规格，包里多出的规格图文件会被忽略，
+    而不是写回孤儿记录（v0.2.12 用户口径）。
+    alias = {净化后的旧文件名片段: 净化后的当前片段}，容忍翻译改值后
+    目录里还留着旧命名文件（如 spec-红色六爪球.jpg ↔ spec-Red Six-Claw Ball.jpg）。
+    """
     by_key: dict[str, Path] = {}
     for path in spec_files:
         stem = path.stem[len("spec-"):]
         by_key[stem] = path
+    if values is None:
+        values = [_spec_value_of_sku(s) for s in sorted(product.skus,
+                                                        key=lambda s: s.id)]
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for v in values:
+        if v and v not in seen:
+            seen.add(v)
+            uniq.append(v)
     matched: dict[str, Path] = {}
     missing: list[str] = []
     used: set[str] = set()
-    for sku in sorted(product.skus, key=lambda s: s.id):
-        value = _spec_value_of_sku(sku)
-        if not value:
-            continue
+    for value in uniq:
         key = sanitize_spec_value(value)
         hit = by_key.get(key)
+        if hit is None and alias:
+            hit = by_key.get(alias.get(key, ""))
         if hit is None:
             # 容忍带序号后缀的重复规格值（spec-黑色-2.jpg）
             for k, v in by_key.items():
@@ -358,11 +488,30 @@ def _match_spec_files(product: Product, spec_files: list[Path]) -> tuple[dict, l
     return matched, missing
 
 
+def _draft_spec_match_ctx(draft) -> tuple[Optional[list[str]],
+                                          Optional[dict[str, str]]]:
+    """方案目标的规格图匹配上下文：(现值列表, 旧命名别名表)。
+
+    base 目标返回 (None, None)，_match_spec_files 以底座全部规格值为准。
+    """
+    if draft is None:
+        return None, None
+    values = [v for v in (_spec_value_of(r) for r in draft.skus) if v]
+    vmap = _draft_value_map(draft)
+    # 查找方向：拿**当前值**的净化名找**旧值**命名的文件（目录里可能是旧导出的包）
+    alias = {sanitize_spec_value(cur): sanitize_spec_value(src)
+             for src, cur in vmap.items() if cur and src != cur}
+    return values, (alias or None)
+
+
 def preview_import(db: Session, product: Product, folder: str, target: str,
                    draft: Optional[PlatformDraft]) -> dict:
     """传回前预览：影响 N 个商品 / 各类图 M 张 / 规格图缺失项（V2.1 §7 安全机制）。"""
     found = _scan_folder(Path(folder))
-    _, missing = _match_spec_files(product, found["spec"])
+    # 方案目标只认方案现存行的规格值（删过的规格，包里多出的文件直接忽略）
+    spec_values, spec_alias = _draft_spec_match_ctx(draft)
+    _, missing = _match_spec_files(product, found["spec"], spec_values,
+                                   spec_alias)
     main_count = len([p for p in found["main"] if p.suffix.lower() in IMAGE_EXTS])
     detail_count = len([p for p in found["detail"] if p.suffix.lower() in IMAGE_EXTS])
     spec_count = len(found["spec"])
@@ -423,14 +572,20 @@ def import_asset_folder(db: Session, product: Product, folder: str, target: str,
     """
     src_dir = Path(folder)
     found = _scan_folder(src_dir)
-    batch_id = f"{datetime.now():%Y%m%d%H%M%S}-{product.product_code}"
+    # 方案目标只认方案现存行的规格值（v0.2.12：删过的规格，包里多出的
+    # spec-xxx 文件会被忽略，而不是写回孤儿记录）
+    spec_values, spec_alias = _draft_spec_match_ctx(draft)
+    matched_spec, missing = _match_spec_files(product, found["spec"],
+                                              spec_values, spec_alias)
+    vmap = _draft_value_map(draft) if draft is not None else {}
+    # uuid 后缀：秒级时间戳在「同一秒传回同一商品两次」时会撞唯一约束
+    batch_id = (f"{datetime.now():%Y%m%d%H%M%S}-"
+                f"{product.product_code}-{uuid4().hex[:6]}")
     snapshot = _snapshot_before_import(db, product, draft)
     batch = AssetImportBatch(batch_id=batch_id, product_id=product.id,
                              draft_id=draft.id if draft else None,
                              target=target, snapshot_json=snapshot)
     db.add(batch)
-
-    matched_spec, missing = _match_spec_files(product, found["spec"])
     moved = 0
 
     if target == "base":
@@ -537,8 +692,11 @@ def import_asset_folder(db: Session, product: Product, folder: str, target: str,
             db.add(DraftImage(draft_id=draft.id, image_type="video",
                               local_path=_rel(dest), sort_order=10))
         for value, src in matched_spec.items():
+            # 旧行按**归一后**的值比对：翻译改值前登记的中文旧值行也要删掉，
+            # 否则与新建的现值行并存（导出/显示都出重复）
             old = [r for r in draft.images
-                   if r.image_type == "spec" and (r.spec_value or "") == value]
+                   if r.image_type == "spec"
+                   and _norm_spec_value(vmap, r.spec_value or "") == value]
             for row in old:
                 if row.local_path:
                     db.add(AssetBackup(
@@ -552,6 +710,19 @@ def import_asset_folder(db: Session, product: Product, folder: str, target: str,
             db.add(DraftImage(draft_id=draft.id, image_type="spec",
                               spec_value=value, local_path=_rel(dest),
                               sort_order=10))
+        # 孤儿清理（v0.2.12）：方案里已删规格遗留的规格图记录一并移除，
+        # 让图片组与方案现存行保持一致（own 图先登记备份，可撤销）
+        plan_values_set = set(spec_values or [])
+        for row in [r for r in draft.images
+                    if r.image_type == "spec"
+                    and _norm_spec_value(vmap, r.spec_value or "")
+                    not in plan_values_set]:
+            if row.local_path:
+                db.add(AssetBackup(
+                    batch_id=batch_id, product_id=product.id,
+                    draft_id=draft.id, image_type="spec",
+                    original_local_path=row.local_path))
+            db.delete(row)
 
     db.commit()
     return {
@@ -568,12 +739,20 @@ def import_asset_folder(db: Session, product: Product, folder: str, target: str,
 
 
 def import_asset_batch(db: Session, root: str, target: str,
-                       draft: Optional[PlatformDraft] = None) -> dict:
-    """F5：选总目录、扫描子目录、按货号匹配商品，一次性全部归位。"""
+                       draft: Optional[PlatformDraft] = None,
+                       platform: Optional[str] = None,
+                       library: Optional[str] = None) -> dict:
+    """F5：选总目录、扫描子目录、按货号匹配商品，一次性全部归位。
+
+    platform 给定时（库页工具栏「传回素材」，v0.2.12）：每个匹配商品用**它自己的**
+    该平台方案归位，没建方案的商品跳过（绝不落底座冒充）；library 用于把
+    非本库的货号也跳过（如国内库视图里混进的海外商品目录）。
+    """
     root_dir = Path(root)
     if not root_dir.is_dir():
         raise ValueError(f"目录不存在：{root}")
     results = []
+    skipped: list[str] = []
     matched_products = 0
     for sub in sorted(root_dir.iterdir()):
         if not sub.is_dir():
@@ -587,12 +766,30 @@ def import_asset_batch(db: Session, root: str, target: str,
             results.append({"folder": sub.name, "product_code": code,
                             "matched": False, "message": "没有匹配的货号"})
             continue
+        if library == "domestic" and product.source_platform != "1688":
+            skipped.append(code)
+            continue
+        if library == "overseas" and product.source_platform == "1688":
+            skipped.append(code)
+            continue
         sub_draft = draft
-        if draft is not None and draft.product_id != product.id:
+        single_target = target
+        if platform is not None:
+            sub_draft = db.execute(select(PlatformDraft).where(
+                PlatformDraft.product_id == product.id,
+                PlatformDraft.platform == platform)).scalars().first()
+            if sub_draft is None:
+                skipped.append(code)
+                results.append({"folder": sub.name, "product_code": code,
+                                "matched": True, "skipped": True,
+                                "message": f"该商品没有 {platform} 方案，已跳过"})
+                continue
+            single_target = "draft"
+        elif draft is not None and draft.product_id != product.id:
             sub_draft = db.execute(select(PlatformDraft).where(
                 PlatformDraft.product_id == product.id,
                 PlatformDraft.platform == draft.platform)).scalars().first()
-        single_target = "draft" if sub_draft is not None else "base"
+            single_target = "draft" if sub_draft is not None else "base"
         try:
             res = import_asset_folder(db, product, str(sub), single_target, sub_draft)
             matched_products += 1
@@ -604,7 +801,7 @@ def import_asset_batch(db: Session, root: str, target: str,
             logger.exception("批量传回失败：%s", sub)
             results.append({"folder": sub.name, "product_code": code,
                             "matched": True, "error": str(e)})
-    return {"matched_products": matched_products,
+    return {"matched_products": matched_products, "skipped": skipped,
             "total_folders": len(results), "results": results}
 
 
@@ -841,12 +1038,11 @@ def build_listing_package(db: Session, draft: PlatformDraft
                          "internal_code": row.internal_sku_code,
                          "spec": " / ".join(
                              f"{i['name']}：{i['value']}"
-                             for i in localized_spec(row, draft)) or "—",
-                         "price_cents": (row.list_price_cents
-                                         if row.list_price_cents is not None
-                                         else draft.default_price_cents),
-                         "stock": (row.source_stock if row.source_stock is not None
-                                   else draft.default_stock),
+                             for i in localized_spec(row)) or "—",
+                         # v0.2.12 起不再有方案级默认价/默认库存兜底：
+                         # 行没定价/没库存就如实输出（上架信息.txt 里显示「未定价 / —」）
+                         "price_cents": row.list_price_cents,
+                         "stock": row.source_stock,
                          "spec_value": _spec_value_of(row)})
     db.commit()
 
@@ -871,12 +1067,6 @@ def build_listing_package(db: Session, draft: PlatformDraft
                          f"{price_txt}  库存 {row['stock'] if row['stock'] is not None else '—'}"
                          f"   （原编码 {row['internal_code']}）")
         lines.append("")
-        lines.append("规格文案映射：" if draft.spec_text_json else "规格文案映射：（未设置）")
-        try:
-            for k, v in (json.loads(draft.spec_text_json or "{}") or {}).items():
-                lines.append(f"  {k} → {v}")
-        except (ValueError, TypeError):
-            pass
         zf.writestr(f"{root}/上架信息.txt", "\n".join(lines) + "\n")
 
         # 已上架规格的规格图（沿用方案自己的选图规则：专属图优先）

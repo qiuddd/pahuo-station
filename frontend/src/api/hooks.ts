@@ -3,9 +3,10 @@ import { api, qs } from './client'
 import type {
   AppSettings, AssetPreview, AssetImportResult, AutoPriceRow, BackupInfo,
   Category, ChangeLogRow, DuplicateGroup, ImageAuditResult, ImportJob,
-  MonitorResponse, OverviewCounts, PlatformDraft, PlatformTemplate,
-  PricingRule, Product, ProductListResponse, ProductPlans, ReadinessResult,
-  RefreshResult, RefreshStatus, SupplierOffer, SupplierRow, TextAuditResult,
+  MonitorResponse, OverviewCounts, PlatformDraft,
+  PlatformTemplate, PricingRule, Product, ProductListResponse, ProductPlans,
+  ReadinessResult, RefreshResult, RefreshStatus, SupplierOffer, SupplierRow,
+  TextAuditResult,
 } from './types'
 
 // ---------- 查询 ----------
@@ -16,7 +17,6 @@ export interface ProductFilters {
   status?: string
   stock?: string
   margin_below_target?: boolean
-  has_override?: boolean
   unorganized?: boolean
   library?: string
   // V2.1 F10/F19：就绪度 / 数据陈旧 / 亏损 / 缺图 / 疑似同款
@@ -62,10 +62,13 @@ export function useSettings() {
   })
 }
 
-export function usePricingRules() {
+export function usePricingRules(platform: string) {
   return useQuery({
-    queryKey: ['pricing-rules'],
-    queryFn: () => api.get<PricingRule[]>('/api/pricing-rules'),
+    queryKey: ['pricing-rules', platform],
+    queryFn: () => api.get<{ platform: string; rules: PricingRule[] }>(
+      `/api/pricing-rules${qs({ platform })}`),
+    select: (data) => data.rules,
+    enabled: !!platform,
   })
 }
 
@@ -249,9 +252,14 @@ function useInvalidator() {
       qc.invalidateQueries({ queryKey: ['products'] })
     },
     invalidateRules: () => {
+      // 规则按方案各存一套：改完数字要全站重算（列表、概览、抽屉、方案、就绪度）
       qc.invalidateQueries({ queryKey: ['pricing-rules'] })
       qc.invalidateQueries({ queryKey: ['products'] })
       qc.invalidateQueries({ queryKey: ['product'] })
+      qc.invalidateQueries({ queryKey: ['overview'] })
+      qc.invalidateQueries({ queryKey: ['plans'] })
+      qc.invalidateQueries({ queryKey: ['readiness'] })
+      qc.invalidateQueries({ queryKey: ['readiness-all'] })
     },
     invalidateSettings: () => {
       qc.invalidateQueries({ queryKey: ['settings'] })
@@ -268,6 +276,9 @@ function useInvalidator() {
       qc.invalidateQueries({ queryKey: ['readiness'] })
       // ['readiness-all', productId] 是另一个键，前缀匹配不到，必须单独失效
       qc.invalidateQueries({ queryKey: ['readiness-all'] })
+      // 改规格/改文案都会改变体检结论，不失效会一直端旧结果（2026-09-23 用户实测）
+      qc.invalidateQueries({ queryKey: ['image-audit'] })
+      qc.invalidateQueries({ queryKey: ['text-audit'] })
       qc.invalidateQueries({ queryKey: ['product', productId] })
       qc.invalidateQueries({ queryKey: ['products'] })
       qc.invalidateQueries({ queryKey: ['overview'] })
@@ -380,26 +391,6 @@ export function useDeleteSku() {
   })
 }
 
-export function useSetOverride() {
-  const inv = useInvalidator()
-  return useMutation({
-    mutationFn: ({ productId, ...data }: {
-      productId: number; rule_definition_id: number
-      override_value?: number | null; enabled_override?: boolean | null
-    }) => api.put<Product>(`/api/products/${productId}/overrides`, data).then(() => productId),
-    onSuccess: (productId) => inv.invalidateProduct(productId),
-  })
-}
-
-export function useClearOverride() {
-  const inv = useInvalidator()
-  return useMutation({
-    mutationFn: ({ productId, ruleId }: { productId: number; ruleId: number }) =>
-      api.del(`/api/products/${productId}/overrides/${ruleId}`).then(() => productId),
-    onSuccess: (productId) => inv.invalidateProduct(productId),
-  })
-}
-
 export interface AutoPriceResult {
   apply: boolean
   updated_count: number
@@ -408,7 +399,7 @@ export interface AutoPriceResult {
 
 export function useSuggestPrices() {
   return useMutation({
-    mutationFn: (payload: { source_price_cents: number[]; margin_bps: number; source_shipping_fee_cents?: number | null }) =>
+    mutationFn: (payload: { platform: string; source_price_cents: number[]; margin_bps: number; source_shipping_fee_cents?: number | null }) =>
       api.post<{ prices: Record<string, number | null> }>('/api/pricing/suggest', payload),
   })
 }
@@ -459,7 +450,7 @@ export function usePutSettings() {
 export function useCreateRule() {
   const inv = useInvalidator()
   return useMutation({
-    mutationFn: (data: { name: string; rule_group: string; calculation_type: string; calculation_basis: string; default_value: number }) =>
+    mutationFn: (data: { platform: string; name: string; rule_group: string; calculation_type: string; calculation_basis: string; default_value: number; basis_config?: unknown }) =>
       api.post('/api/pricing-rules', data),
     onSuccess: () => inv.invalidateRules(),
   })
@@ -477,7 +468,19 @@ export function usePatchRule() {
 export function useDeleteRule() {
   const inv = useInvalidator()
   return useMutation({
-    mutationFn: (id: number) => api.del(`/api/pricing-rules/${id}`),
+    mutationFn: ({ id, platform }: { id: number; platform: string }) =>
+      api.del(`/api/pricing-rules/${id}${qs({ platform })}`),
+    onSuccess: () => inv.invalidateRules(),
+  })
+}
+
+/** 把该方案缺失的内置规则补回来（弹窗里的「恢复默认规则」）。 */
+export function useRestoreDefaultRules() {
+  const inv = useInvalidator()
+  return useMutation({
+    mutationFn: (platform: string) =>
+      api.post<{ platform: string; restored: number }>(
+        `/api/pricing-rules/restore-defaults${qs({ platform })}`),
     onSuccess: () => inv.invalidateRules(),
   })
 }
